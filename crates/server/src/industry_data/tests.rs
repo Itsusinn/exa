@@ -1,5 +1,5 @@
 use super::*;
-use exa_model::{block::STONE, ColumnDesign, DistillationSpec, TankSize};
+use exa_model::{block::STONE, ColumnDesign, DistillationSpec, EquipmentKind, TankSize};
 use exa_simulation::{
     equipment::{occupied_cells, routed_pipe, Placement, WorldHit},
     palette::CELLS,
