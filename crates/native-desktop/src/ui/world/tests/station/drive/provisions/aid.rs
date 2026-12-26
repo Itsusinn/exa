@@ -190,7 +190,7 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
     supplies(r)?;
     rest(r)?;
     ensure!(
-        body(r)?.needs.thermal.temperature == 3680 && r.frame()?.has("36.80°C"),
+        body(r)?.needs.thermal.temperature == 3680 && !r.frame()?.has("°C"),
         "Unsafe spawn temperature"
     );
     encounter(r)?;

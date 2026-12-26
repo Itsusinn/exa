@@ -140,12 +140,14 @@ impl Status {
             gi_ready,
         };
         // Reuse this frame's projection without updating the clock or surface again.
-        self.sound.present(
+        let projection = self.sound.present(
             game,
             options,
             elapsed,
             self.start.elapsed().as_millis() as u64,
-        )
+        );
+        self.world.weather = projection.as_ref().map(|p| p.weather);
+        projection
     }
 
     pub fn audio(&mut self, frame: &Frame<'_>, cue: Option<Cue>) {

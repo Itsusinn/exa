@@ -113,7 +113,7 @@ fn start_success_rejection_and_interruption_never_award_boards() {
     ] {
         craft_state(&mut d).result.as_mut().unwrap().status = status;
         d.idle();
-        assert!(d.labels.contains("木板 ×4 · 松木") && !d.labels.contains("下一步"));
+        assert!(d.labels.contains("木板 ×4 · 松木") && !d.labels.contains("采集石块"));
     }
     d.world.inventory.slots[2] = Some(stack("exa:plank"));
     d.idle();
@@ -322,4 +322,59 @@ fn receipts_expire_and_new_lives_or_refocus_do_not_replay_them() {
     d.world.survival.as_mut().unwrap().life.generation += 1;
     d.idle();
     assert!(!d.labels.contains("请落地后再制作") && !d.labels.contains("采得一份野果"));
+}
+
+#[test]
+fn crafting_progress_survives_simultaneous_feedback_and_yields_to_panels() {
+    let mut d = Driver::new();
+    d.pixels = [430, 370];
+    d.dpi = 1.25;
+    d.settings.scale = UiScale::Percent125;
+    let v = craft_state(&mut d);
+    v.active = Some(CraftActionView {
+        action_id: 5,
+        recipe_id: "exa:craft_stone_knife".into(),
+        target_slot: None,
+        total_ticks: 90,
+        remaining_ticks: 45,
+    });
+    d.world.container_error = "物品已变化。".into();
+    d.world.survival.as_mut().unwrap().needs.feedback = "采得一份野果。".into();
+    d.idle();
+    assert!(d.labels.contains("制作中 · 剩余 1.5 秒") && d.labels.contains("物品已变化"));
+    assert!(!d.labels.contains("采得一份野果"));
+    d.panel = Panel::Inventory;
+    d.idle();
+    assert!(!d.labels.contains("制作中 · 剩余") && !d.labels.contains("物品已变化"));
+    d.panel = Panel::None;
+    d.idle();
+    assert!(d.labels.contains("制作中 · 剩余") && !d.labels.contains("物品已变化"));
+    d.world.calendar.as_mut().unwrap().0 = GameMode::Sandbox;
+    d.idle();
+    assert!(
+        !d.labels.contains("制作中") && !d.labels.contains("开局目标") && d.labels.contains("沙盒")
+    );
+}
+
+#[test]
+fn stack_quantity_does_not_restart_the_caption_or_duplicate_the_placement_name() {
+    let mut d = Driver::new();
+    d.world.inventory.slots[0] = Some(stack("exa:plank"));
+    d.idle();
+    assert!(d.labels.contains("木板  ·  ×1"));
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.block = Some(exa_native_client::industry::BlockHint {
+        collect: Some(exa_protocol::STONE),
+        place: Some(exa_protocol::PLANK),
+    });
+    d.idle();
+    assert!(d.labels.contains("右键放置木板（消耗 1）") && !d.labels.contains("木板  ·  ×1"));
+    d.time += 2.;
+    d.block = None;
+    d.world.inventory.slots[0].as_mut().unwrap().quantity = 2;
+    d.idle();
+    assert!(!d.labels.contains("木板  ·  ×2"));
+    assert!(d.labels.lines().any(|text| text == "×2"));
 }

@@ -20,13 +20,20 @@ pub(super) fn line(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
 }
 
 fn reading(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
-    let width = ui
-        .painter()
-        .layout_no_wrap(text.into(), egui::FontId::proportional(size), tint)
-        .size()
-        .x;
-    let scale = ((rect.width() - 6.) / width).min(1.);
-    line(ui, rect, text, tint, size * scale);
+    // Font hinting rounds each glyph at the active DPI. Check the scaled line again.
+    let mut size = size.min(rect.height() * 0.75);
+    for _ in 0..3 {
+        let width = ui
+            .painter()
+            .layout_no_wrap(text.into(), egui::FontId::proportional(size), tint)
+            .size()
+            .x;
+        if width <= rect.width() - 5. || size <= 8. {
+            break;
+        }
+        size = (size * (rect.width() - 6.) / width - 0.25).max(8.);
+    }
+    line(ui, rect, text, tint, size);
 }
 
 fn row(rect: Rect, index: usize, count: usize) -> Rect {
@@ -39,23 +46,12 @@ fn centered(rect: Rect, top: f32, width: f32, height: f32) -> Rect {
     Rect::from_center_size(pos2(rect.center().x, top + height * 0.5), size)
 }
 
-// Keep complete shortcuts on one line. Drop trailing suggestions before shrinking the main action.
-fn shortcut_line(ui: &Ui, rect: Rect, mut text: &str, color: Color32, ordinary: bool) {
-    let width = rect.width() - 6.;
-    loop {
-        let galley =
-            ui.painter()
-                .layout_no_wrap(text.into(), egui::FontId::proportional(16.), color);
-        let size = (16. * width / galley.size().x).min(16.);
-        if ordinary && size < 13. {
-            if let Some((shorter, _)) = text.rsplit_once("    ") {
-                text = shorter;
-                continue;
-            }
-        }
-        line(ui, rect, text, color, size.max(11.));
-        break;
-    }
+fn text_width(ui: &Ui, text: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.into(), egui::FontId::proportional(size), PAPER)
+        .size()
+        .x
+        + 20.
 }
 
 fn sight(ui: &Ui, expanded: bool, invalid: bool) {
@@ -96,6 +92,9 @@ impl Pass<'_, '_> {
         let m = self.frame.world;
         let flight = if m.flying { "  飞行" } else { "" };
         let mut hp = format!("HP {}/100{flight}", m.hp);
+        if m.hp <= 30 {
+            hp.push_str("  生命垂危");
+        }
         if let Some(n) = self.needs() {
             let injury = vitals::injury(n);
             if !injury.is_empty() {
@@ -146,7 +145,10 @@ impl Pass<'_, '_> {
         let rect = centered(area, area.top() + 4., width, height);
         self.plate(ui, rect);
         if let Some(tip) = self.goal_tip().filter(|_| {
-            alerts.is_empty() && width >= 340. && self.needs().is_some_and(|n| n.rest.is_none())
+            self.frame.world.hp > 30
+                && alerts.is_empty()
+                && width >= 340.
+                && self.needs().is_some_and(|n| n.rest.is_none())
         }) {
             let size = (width / 34.).min(15.);
             line(ui, rect, &format!("{hp}    开局 · {tip}"), PAPER, size);
@@ -218,28 +220,16 @@ impl Pass<'_, '_> {
             }
         }
 
-        let bar = centered(area, area.bottom() - 62. * unit, 610., 62. * unit);
-        let wide = bar.left() - area.left() >= 270. && area.height() >= 480.;
-        let heading = Rect::from_min_size(
-            pos2((area.right() - 448.).max(area.left()), area.top()),
-            vec2(area.width().min(448.), 28. * unit),
-        );
-        self.plate(ui, heading);
-        line(ui, heading, &readings::heading(self.frame), PAPER, 16.);
-        let vitals = if wide {
-            let h = if self.needs().is_some() { 158. } else { 76. };
-            Rect::from_min_size(area.left_bottom() - vec2(0., h), vec2(260., h))
-        } else {
-            centered(area, heading.bottom() + 4., 560., 78. * unit)
-        };
-        self.vitals(ui, vitals, wide);
+        let width = (area.width() * 0.8).clamp(490., 610.);
+        let height = (area.height() * 0.13).clamp(48., 62.) * unit;
+        let bar = centered(area, area.bottom() - height, width, height);
         let captured = self.view.capture == Capture::Captured;
         // Reserve both a persistent tool warning and hover text even before the pointer moves.
         let mut pitch = bar.height() * 0.46 + 4.;
         if !captured {
             pitch = pitch.min((bar.top() - screen.center().y - 48. * unit) * 0.5);
         }
-        self.hotbar(ui, bar, pitch);
+
         let invalid = captured && self.view.hint.as_ref().is_some_and(|h| h.invalid);
         let hint = if self.frame.seat_pending {
             "等待服务器确认座位…".into()
@@ -250,182 +240,257 @@ impl Pass<'_, '_> {
         } else {
             "左键开始控制视角（首击不采集）    Esc 释放鼠标".into()
         };
+        self.corners(ui, area, hint.is_empty());
+        let caption = self.hotbar(ui, bar, pitch, &hint);
         if captured {
             sight(ui, !hint.is_empty(), invalid);
         }
         if !hint.is_empty() {
-            let rect = if captured {
-                centered(area, screen.center().y + 18. * unit, 548., 26. * unit)
+            let top = if captured {
+                screen.center().y + 18. * unit
             } else {
-                // Keep the aim point and nearby gauges clear when the pointer is free.
-                centered(area, bar.top() - 2. * pitch - 30. * unit, 390., 26. * unit)
+                bar.top() - (if caption { 2. } else { 1. }) * pitch - 30. * unit
             };
+            let width = text_width(ui, &hint, 16.).min(620.);
+            let tint = if invalid { DANGER } else { ACCENT };
+            let rect = centered(area, top, width, 26. * unit);
+            // Keep long pipe specifications, costs and cancellation keys readable in short windows.
+            if captured
+                && self.view.hint.is_some()
+                && self.view.utility.is_none()
+                && text_width(ui, &hint, 13.) > rect.width()
+            {
+                let space = bar.top() - pitch - top - 2.;
+                for size in [14., 13., 12., 11.] {
+                    let galley = ui.painter().layout(
+                        hint.clone(),
+                        egui::FontId::proportional(size),
+                        tint,
+                        rect.width() - 12.,
+                    );
+                    let height = galley.size().y + 4.;
+                    if height <= space {
+                        let plate = centered(area, top, width, height);
+                        self.plate(ui, plate);
+                        ui.painter_at(plate).galley(
+                            plate.center() - galley.size() * 0.5,
+                            galley,
+                            tint,
+                        );
+                        return;
+                    }
+                }
+            }
             self.plate(ui, rect);
-            shortcut_line(
-                ui,
-                rect,
-                &hint,
-                if invalid { DANGER } else { ACCENT },
-                captured && self.view.hint.is_none(),
-            );
+            reading(ui, rect, &hint, tint, 16.);
             if captured && !invalid && !self.frame.seat_pending {
                 if let Some(utility) = &self.view.utility {
-                    let mut space = if wide { bar } else { area };
+                    let mut space = area;
                     space.min.y = rect.bottom() + 3.;
-                    space.max.y = bar.top() - bar.height() * 0.46 - 6.;
+                    space.max.y = bar.top() - pitch - 2.;
                     utility.paint(ui, space);
                 }
             }
         }
-        let mut bottom = screen.center().y - 16.;
-        if let Some((text, color)) = self.hud.feedback.message(self.frame, self.now) {
-            let rect = centered(area, screen.center().y - 44. * unit, 484., 26. * unit);
-            self.plate(ui, rect);
-            shortcut_line(ui, rect, &text, color, false);
-            bottom = rect.top() - 2.;
-        }
-        if let Some(tip) = self.goal_tip() {
-            let mut space = area;
-            space.max.y = bottom;
-            if wide {
-                space.max.x = heading.left() - 4.;
-            } else {
-                space.min.y = vitals.bottom() + 2.;
-            }
-            self.goals(ui, space, &tip, wide);
+    }
+
+    fn fade(&self, until: f64) -> f32 {
+        if self.view.settings.motion {
+            ((until - self.now) / 0.35).clamp(0., 1.) as f32
+        } else {
+            1.
         }
     }
 
-    fn goals(&mut self, ui: &Ui, space: Rect, tip: &str, wide: bool) {
-        let folded = self.hud.goals.folded;
-        let steps = self.hud.goals.steps();
-        let count = steps.iter().filter(|&&done| done).count();
-        let total = steps.len();
-        let compact = space.height() < 50. || space.width() < 450.;
-        let (width, height) = if folded {
-            (130., 26.)
-        } else if compact {
-            (500., 26.)
-        } else {
-            (460., 50.)
-        };
-        if space.height() < 18. || space.width() < 260. {
-            return;
-        }
-        let mut rect = centered(space, space.top(), width, space.height().min(height));
-        if wide {
-            rect.set_left(space.left());
-            rect.set_right(space.left() + width);
-        }
-        self.plate(ui, rect);
-        if folded {
-            line(ui, rect, tip, MUTED, 15.);
-        } else if compact {
-            let size = (rect.width() / 30.).min(14.);
-            line(
-                ui,
-                rect,
-                &format!("F1  开局 {count}/{total}    {tip}"),
-                PAPER,
-                size,
-            );
-        } else {
-            let head = row(rect, 0, 2);
-            let mut title = head;
-            title.max.x = title.left() + 104.;
-            line(ui, title, &format!("开局目标 {count}/{total}"), ACCENT, 15.);
-            let mut toggle = head;
-            toggle.min.x = toggle.right() - 70.;
-            line(ui, toggle, "F1 收起", MUTED, 14.);
-            let width = (toggle.left() - title.right()) / total as f32;
-            for (i, label) in ["WASD", "左键采木", "Tab 背包", "C 制板", "石刀"]
-                .iter()
-                .enumerate()
+    fn notification(&mut self, ui: &Ui, rect: Rect, text: &str, color: Color32, alpha: f32) {
+        self.hud.regions.push(rect);
+        ui.painter()
+            .rect_filled(rect, 5, INK.gamma_multiply(0.94 * alpha));
+        reading(ui, rect, text, color.gamma_multiply(alpha), 15.);
+    }
+
+    fn corners(&mut self, ui: &Ui, area: Rect, idle_aim: bool) {
+        let mut hp = self.hp();
+        let alerts = self.alerts();
+        let mut status = Vec::new();
+        let survival = self.needs();
+        if let Some(n) = survival {
+            if self.can_rest(n)
+                && self.frame.world.hp > 30
+                && n.wounds.iter().all(|w| w.damage == 0)
             {
-                let min = pos2(title.right() + i as f32 * width, head.top());
-                let cell = Rect::from_min_size(min, vec2(width, head.height()));
-                line(ui, cell, label, if steps[i] { GOOD } else { MUTED }, 13.);
-                if steps[i] {
-                    ui.painter().hline(
-                        cell.shrink(6.).x_range(),
-                        cell.bottom(),
-                        Stroke::new(2., GOOD),
-                    );
+                if idle_aim && n.near_spawn && n.claim_in == 0 && alerts.is_empty() {
+                    hp.push_str("    K 领食水与绷带");
+                } else {
+                    hp.push_str("    Z 短休");
                 }
             }
-            line(ui, row(rect, 1, 2), tip, PAPER, 16.);
+            if let Some(rest) = self.rest(n) {
+                status.push((rest, PAPER));
+            }
+            if n.thermal.cold != exa_protocol::Cold::Normal || n.thermal.change != 0 {
+                status.push((readings::thermal(n), PAPER));
+            }
+            if let Some(progress) = self.hud.feedback.progress(self.frame) {
+                status.push((progress, ACCENT));
+            }
+        }
+        let message = self
+            .hud
+            .feedback
+            .message(self.now)
+            .map(|(text, color, until)| (text.to_owned(), color, self.fade(until)));
+        // Fit the two corners first. Longer warnings and receipts can then use the full width.
+        let left = if survival.is_some() {
+            (area.width() * 0.54).min(256.)
+        } else {
+            text_width(ui, &hp, 16.).min(area.width() * 0.54)
+        };
+        let mut right = area;
+        right.min.x += left + 6.;
+        let urgent = self.frame.world.hp <= 30 || alerts.iter().any(|a| a.color == DANGER);
+        let lines = self.clock_and_goal(right.width(), urgent);
+        let left_rows = if survival.is_some() { 2 } else { 1 };
+        let top_rows = lines.len().max(left_rows);
+        let count = top_rows + alerts.len() + status.len() + usize::from(message.is_some());
+        let pitch = ((area.height() * 0.5 - 14.) / count as f32).min(26.);
+        let rect = Rect::from_min_size(area.min, vec2(left, left_rows as f32 * pitch - 2.));
+        self.vitals(ui, rect, &hp);
+        let width = lines
+            .iter()
+            .map(|(text, _)| text_width(ui, text, 15.))
+            .fold(0., f32::max)
+            .min(right.width());
+        let rect = Rect::from_min_size(
+            right.right_top() - vec2(width, 0.),
+            vec2(width, pitch * lines.len() as f32 - 2.),
+        );
+        self.plate(ui, rect);
+        for (i, (text, color)) in lines.iter().enumerate() {
+            reading(ui, row(rect, i, lines.len()), text, *color, 15.);
+        }
+
+        let mut y = area.top() + top_rows as f32 * pitch;
+        for (text, color, alpha) in alerts
+            .into_iter()
+            .map(|a| (a.text, a.color, 1.))
+            .chain(status.into_iter().map(|(text, color)| (text, color, 1.)))
+            .chain(message)
+        {
+            let width = text_width(ui, &text, 15.).min(area.width()).min(480.);
+            let rect = Rect::from_min_size(pos2(area.left(), y), vec2(width, pitch - 2.));
+            self.notification(ui, rect, &text, color, alpha);
+            y += pitch;
         }
     }
 
-    fn vitals(&mut self, ui: &Ui, mut rect: Rect, wide: bool) {
-        let hp = self.hp();
-        let alerts = self.alerts();
-        let stacked = wide && self.needs().is_some();
-        let rows = if stacked { 1 + alerts.len() } else { 3 };
-        if stacked {
-            rect.min.y += 25. * (3 - rows) as f32;
+    fn clock_and_goal(&self, width: f32, urgent: bool) -> Vec<(String, Color32)> {
+        let heading = readings::heading(self.frame, self.view.weather);
+        let mut lines = vec![(heading, PAPER)];
+        let Some(tip) = self.goal_tip() else {
+            return lines;
+        };
+        let goals = &self.hud.goals;
+        let narrow = width < 235.;
+        let toggle = if goals.folded {
+            tip.as_str()
+        } else {
+            "F1 收起"
+        };
+        if !narrow {
+            lines[0].0.push_str(&format!("    ·    {toggle}"));
         }
-        self.plate(ui, rect);
-        let m = self.frame.world;
-        let critical = m.hp <= 30;
-        let color = if critical { DANGER } else { PAPER };
-        let mut left = rect.shrink(4.);
-        let mut right = left;
-        if let Some(n) = self.needs() {
-            if wide {
-                left.max.y = right.bottom() - 75.;
-                right.min.y = left.bottom();
-            } else {
-                left.max.x = rect.center().x - 6.;
-                right.min.x = rect.center().x;
+        if goals.folded {
+            if narrow {
+                lines.push((tip, MUTED));
             }
-            let mut food = row(right, 0, 3);
-            let mut water = food;
-            food.max.x = right.center().x - 4.;
-            water.min.x = right.center().x + 4.;
-            for (cell, label, value) in [(food, "饱食", n.food), (water, "水分", n.water)] {
-                let (_, tint) = vitals::supply(value);
-                let mut bar = cell;
-                bar.min.y = cell.bottom() - 3.;
-                bar.max.y -= 1.;
-                ui.painter().rect_filled(bar, 1, BORDER);
-                bar.max.x = bar.left() + bar.width() * f32::from(value) / 10000.;
-                ui.painter()
-                    .rect_filled(bar, 1, if tint == PAPER { MUTED } else { tint });
-                let mut text = cell;
-                text.max.y = bar.top();
-                reading(
-                    ui,
-                    text,
-                    &format!("{label} {}", vitals::percent(value)),
+            return lines;
+        }
+        let steps = goals.steps();
+        let count = steps.iter().filter(|&&done| done).count();
+        let title = format!("开局目标 {count}/{}", steps.len());
+        if narrow {
+            lines.push((format!("{title}  {toggle}"), MUTED));
+        }
+        if goals.complete {
+            if narrow {
+                lines.push(("移动 → 采木 → 制板 → 石刀".into(), GOOD));
+                lines.push(("备食水和绷带，天黑前找庇护".into(), ACCENT));
+            } else {
+                lines.push((
+                    format!("{title}   ·   WASD 移动 → 左键采木 → Tab 背包 → C 制板 → 石刀"),
+                    GOOD,
+                ));
+                lines.push((tip, ACCENT));
+            }
+        } else if !urgent {
+            lines.push((
+                if narrow {
+                    tip
+                } else {
+                    format!("{title}    {tip}")
+                },
+                ACCENT,
+            ));
+        } else if !narrow {
+            lines.push((title, MUTED));
+        }
+        lines
+    }
+
+    fn vitals(&mut self, ui: &Ui, rect: Rect, hp: &str) {
+        self.plate(ui, rect);
+        let hp_value = self.frame.world.hp;
+        let critical = hp_value <= 30;
+        let meter = |mut cell: Rect, text: &str, value: f32, tint, fill| {
+            cell.min.x += 4.;
+            cell.max.x -= 4.;
+            let mut bar = cell;
+            bar.min.y = cell.bottom() - 4.;
+            bar.max.y -= 1.;
+            ui.painter().rect_filled(bar, 1, BORDER);
+            bar.max.x = bar.left() + bar.width() * value.clamp(0., 1.);
+            if bar.is_positive() {
+                ui.painter().rect_filled(bar, 1, fill);
+            }
+            cell.max.y = bar.top();
+            reading(ui, cell, text, tint, 15.);
+        };
+        let needs = self.needs();
+        meter(
+            row(rect, 0, if needs.is_some() { 2 } else { 1 }),
+            hp,
+            hp_value as f32 / 100.,
+            if critical { DANGER } else { PAPER },
+            if critical { DANGER } else { GOOD },
+        );
+        if let Some(n) = needs {
+            let strip = row(rect, 1, 2);
+            let width = strip.width() / 3.;
+            for (i, (label, value, tint)) in [
+                ("饱食", n.food, vitals::supply(n.food).1),
+                ("水分", n.water, vitals::supply(n.water).1),
+                ("疲劳", n.fatigue, vitals::fatigue(n.fatigue).1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let cell = Rect::from_min_size(
+                    strip.min + vec2(i as f32 * width, 0.),
+                    vec2(width, strip.height()),
+                );
+                meter(
+                    cell,
+                    &format!("{label} {}", readings::percent(value)),
+                    f32::from(value) / 10000.,
                     tint,
-                    14.,
+                    if tint == PAPER { MUTED } else { tint },
                 );
             }
-            reading(
-                ui,
-                row(right, 1, 3),
-                &self.rest(n),
-                vitals::fatigue(n.fatigue).1,
-                14.,
-            );
-            reading(ui, row(right, 2, 3), &readings::thermal(n), PAPER, 15.);
-        }
-        let mut bar = row(left, 0, rows);
-        bar.min.y = bar.max.y - 3.;
-        ui.painter().rect_filled(bar, 1, BORDER);
-        bar.max.x = bar.left() + bar.width() * m.hp.clamp(0, 100) as f32 / 100.;
-        ui.painter()
-            .rect_filled(bar, 1, if critical { DANGER } else { GOOD });
-        let mut number = row(left, 0, rows);
-        number.max.y -= 3.;
-        reading(ui, number, &hp, color, 16.);
-        for (i, alert) in alerts.iter().enumerate() {
-            reading(ui, row(left, i + 1, rows), &alert.text, alert.color, 15.);
         }
     }
 
-    fn hotbar(&mut self, ui: &Ui, bar: Rect, pitch: f32) {
+    fn hotbar(&mut self, ui: &Ui, bar: Rect, pitch: f32, hint: &str) -> bool {
         self.hud.regions.push(bar);
         let width = bar.width() / HOTBAR_SLOTS as f32;
         let selected = self.frame.world.inventory.selected;
@@ -455,7 +520,16 @@ impl Pass<'_, '_> {
             }
             .paint(ui.painter(), rect, stack.as_ref());
             let worn = stack.as_ref().is_some_and(|s| s.worn());
-            let showing = chosen && (worn || self.now < self.hud.feedback.held_until);
+            let repeated = chosen
+                && stack.as_ref().is_some_and(|s| {
+                    hint.contains(s.name.as_ref())
+                        || self
+                            .hud
+                            .feedback
+                            .message(self.now)
+                            .is_some_and(|(text, _, _)| text.contains(s.name.as_ref()))
+                });
+            let showing = chosen && (worn || !repeated && self.now < self.hud.feedback.held_until);
             let hover = self.view.capture == Capture::Free && ui.rect_contains_pointer(rect);
             if showing || hover {
                 let text = stack.map_or_else(
@@ -473,21 +547,30 @@ impl Pass<'_, '_> {
         // Tooltips are paint-only. Preserve HUD hit areas and low-durability warnings.
         if let Some((text, worn)) = hovered {
             let above = if caption { 2. } else { 1. };
-            let r = centered(bar, bar.top() - pitch * above, 460., pitch - 4.);
+            let r = centered(
+                bar,
+                bar.top() - pitch * above,
+                text_width(ui, &text, 16.),
+                pitch - 4.,
+            );
             ui.painter().rect_filled(r, 5, INK);
             line(ui, r, &text, if worn { DANGER } else { PAPER }, 16.);
         }
+        caption
     }
 
     fn caption(&mut self, ui: &Ui, bar: Rect, pitch: f32, text: &str, worn: bool) {
-        let rect = centered(bar, bar.top() - pitch, 460., pitch - 4.);
-        self.plate(ui, rect);
-        let mut color = if worn { DANGER } else { PAPER };
-        if !worn && self.view.settings.motion {
-            color = color.gamma_multiply(
-                ((self.hud.feedback.held_until - self.now) / 0.3).clamp(0., 1.) as f32,
-            );
-        }
-        line(ui, rect, text, color, 16.);
+        let rect = centered(
+            bar,
+            bar.top() - pitch,
+            text_width(ui, text, 15.),
+            pitch - 4.,
+        );
+        let alpha = if worn {
+            1.
+        } else {
+            self.fade(self.hud.feedback.held_until)
+        };
+        self.notification(ui, rect, text, if worn { DANGER } else { PAPER }, alpha);
     }
 }

@@ -7,8 +7,7 @@ use exa_native_client::{
     Frame,
 };
 use exa_protocol::{
-    Cold, CraftResult, CraftStatus, GameMode, InventoryEntry, NeedsView, Shelter, UseEffect,
-    TICKS_PER_SECOND,
+    Cold, CraftResult, CraftStatus, GameMode, NeedsView, Shelter, UseEffect, TICKS_PER_SECOND,
 };
 
 /// Show published items independently of inventory access during seat waits.
@@ -21,7 +20,7 @@ pub(super) fn stack<'a>(f: &Frame<'a>, slot: u8) -> Option<Stack<'a>> {
 #[derive(Default)]
 pub(super) struct Feedback {
     hp: Option<i32>,
-    held: Option<(u8, Option<InventoryEntry>)>,
+    held: Option<(u8, Option<String>)>,
     needs: Option<(u64, String)>,
     craft: Option<CraftResult>,
     session_warning: String,
@@ -47,13 +46,18 @@ impl Feedback {
             .slots
             .get(usize::from(selected))
             .and_then(Option::as_ref);
+        let item = entry.map(|s| s.item_id.as_str());
+        // Stack changes already have a count and a receipt. Only announce a new selection.
         if self
             .held
             .as_ref()
-            .is_none_or(|(i, old)| *i != selected || old.as_ref() != entry)
+            .is_none_or(|(i, old)| *i != selected || old.as_deref() != item)
         {
-            self.held = Some((selected, entry.cloned()));
-            self.held_until = now + 1.8;
+            self.held = Some((selected, item.map(str::to_owned)));
+            self.held_until = if initialized { now + 1.8 } else { 0. };
+        }
+        if in_panel {
+            self.held_until = 0.;
         }
         if frame.demo || !frame.connected {
             self.message = None;
@@ -75,7 +79,8 @@ impl Feedback {
                 });
             }
         }
-        if let Some(s) = &m.survival {
+        let survival = matches!(m.calendar, Some((GameMode::Survival, _)));
+        if let Some(s) = m.survival.as_ref().filter(|_| survival) {
             let n = &s.needs;
             if self
                 .needs
@@ -83,12 +88,12 @@ impl Feedback {
                 .is_none_or(|(id, text)| *id != n.request_id || *text != n.feedback)
             {
                 self.needs = Some((n.request_id, n.feedback.clone()));
-                if initialized && !n.feedback.is_empty() {
+                if initialized && !n.feedback.is_empty() && !matches!(next, Some((_, DANGER))) {
                     next = Some((remedy(&n.feedback).into(), PAPER));
                 }
             }
         }
-        let craft = m.craft_view();
+        let craft = m.craft_view().filter(|_| survival);
         let active = craft.and_then(|v| v.active.as_ref());
         if let Some(job) = active {
             if self.job.as_ref().is_none_or(|(id, _)| *id != job.action_id) {
@@ -102,6 +107,7 @@ impl Feedback {
             if let Some(r) = result.filter(|_| initialized) {
                 match r.status {
                     CraftStatus::Success if active.is_some() => self.message = None,
+                    CraftStatus::Success if matches!(next, Some((_, DANGER))) => {}
                     CraftStatus::Success => {
                         let text = self
                             .job
@@ -140,19 +146,18 @@ impl Feedback {
         }
     }
 
-    pub fn message(&self, f: &Frame<'_>, now: f64) -> Option<(String, Color32)> {
-        if f.demo || !f.connected {
-            return None;
-        }
-        if let Some(message) = self.message.as_ref().filter(|_| now < self.until) {
-            return Some(message.clone());
-        }
+    pub fn message(&self, now: f64) -> Option<(&str, Color32, f64)> {
+        let (text, tint) = self.message.as_ref().filter(|_| now < self.until)?;
+        Some((text, *tint, self.until))
+    }
+
+    pub fn progress(&self, f: &Frame<'_>) -> Option<String> {
         if self.pending {
-            return Some(("制作请求已提交，等待确认…".into(), ACCENT));
+            return Some("制作请求已提交，等待确认…".into());
         }
         let job = f.world.craft_view()?.active.as_ref()?;
         let left = job.remaining_ticks as f32 / TICKS_PER_SECOND as f32;
-        Some((format!("制作中 · 剩余 {left:.1} 秒    Tab → C"), ACCENT))
+        Some(format!("制作中 · 剩余 {left:.1} 秒    Tab → C"))
     }
 }
 
@@ -176,26 +181,38 @@ fn remedy(text: &str) -> &str {
     }
 }
 
-pub(super) fn heading(f: &Frame<'_>) -> String {
-    let m = f.world;
-    let kind = if f.local_running {
-        "单人"
-    } else {
-        "已连接"
+pub(super) fn heading(
+    f: &Frame<'_>,
+    weather: Option<exa_native_client::weather::Weather>,
+) -> String {
+    let Some((mode, time)) = f.world.calendar else {
+        return "同步时间中…".into();
     };
-    let mut label = format!("{kind} · 玩家 {}", m.player_id);
-    if let Some((mode, time)) = m.calendar {
-        let (day, hour, minute) = time.calendar();
-        label.push_str(match mode {
-            GameMode::Sandbox => " · 沙盒",
-            GameMode::Survival => " · 生存",
+    let (day, hour, minute) = time.calendar();
+    let mut label = format!("第 {day} 天  {hour:02}:{minute:02}");
+    if let Some(w) = weather {
+        label.push_str(if w.snow > 0. {
+            "  雪"
+        } else if w.rain > 0. {
+            "  雨"
+        } else if w.cloud >= 0.5 {
+            "  多云"
+        } else {
+            "  晴"
         });
-        if let Some(s) = &m.survival {
-            label.push_str(&format!(" 第 {} 代", s.life.generation));
-        }
-        label.push_str(&format!("    第 {day} 天 {hour:02}:{minute:02}"));
+    }
+    if mode == GameMode::Sandbox {
+        label.push_str("  ·  沙盒");
     }
     label
+}
+
+pub(super) fn percent(value: u16) -> String {
+    if (1..100).contains(&value) {
+        "<1%".into()
+    } else {
+        format!("{}%", value / 100)
+    }
 }
 
 pub(super) fn thermal(n: &NeedsView) -> String {
@@ -217,10 +234,7 @@ pub(super) fn thermal(n: &NeedsView) -> String {
         Shelter::Covered => "遮顶",
         Shelter::Enclosed => "庇护",
     };
-    format!(
-        "{:.2}°C {trend} {cold}  {shelter}",
-        t.temperature as f32 / 100.
-    )
+    format!("{}°C {trend} {cold}  {shelter}", t.temperature / 100)
 }
 
 pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
@@ -238,67 +252,73 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
         let id = m.item_registry.as_ref()?.block_item_id(block)?;
         Some(exa_native_client::item_name(m, id))
     };
-    let open;
-    let collect;
-    let place;
-    let remains;
-    let forage;
-    let consume;
-    let mut parts = Vec::new();
-    match view.target {
-        Some(Target::Equipment { .. }) => parts.push("E 查看设备"),
-        Some(Target::Container(pos)) => {
-            open = format!("E 打开{}", name(m.terrain.get(pos)).unwrap_or("容器"));
-            parts.push(&open);
-        }
-        None => {
-            if let Some(item) = view.block.and_then(|b| b.collect).and_then(name) {
-                collect = format!("左键采集{item}");
-                parts.push(&collect);
-            }
-        }
-    }
+    let target = match view.target {
+        Some(Target::Equipment { .. }) => Some("E 查看设备".to_owned()),
+        Some(Target::Container(pos)) => Some(format!(
+            "E 打开{}",
+            name(m.terrain.get(pos)).unwrap_or("容器")
+        )),
+        None => None,
+    };
+    let collect = view
+        .block
+        .and_then(|b| b.collect)
+        .and_then(name)
+        .map(|item| format!("左键采集{item}"));
+    let place = view
+        .block
+        .and_then(|b| b.place)
+        .and_then(name)
+        .map(|item| format!("右键放置{item}（消耗 1）"));
     let survival = m
         .survival
         .as_ref()
         .filter(|_| matches!(m.calendar, Some((GameMode::Survival, _))));
-    if let Some(s) = survival {
+    let remains = survival
+        .and_then(|s| s.remains.iter().find(|bag| bag.reachable))
+        .map(|bag| format!("G 拾取遗物包 · {} 格", bag.stacks));
+    let gather = survival.and_then(|s| {
         let n = &s.needs;
-        if let Some(bag) = s.remains.iter().find(|bag| bag.reachable) {
-            remains = format!("G 拾取遗物包 · {} 格", bag.stacks);
-            parts.push(remains.as_str());
+        match view.gather? {
+            Gather::Drink if n.water >= 10_000 => None,
+            Gather::Drink if target.is_none() => Some("水面 · H 饮水".into()),
+            Gather::Drink => Some("H 饮水".into()),
+            Gather::Berries if n.forage_in == 0 => Some("H 采野果".into()),
+            Gather::Berries => Some(format!("采果还需 {} 秒", n.forage_in)),
         }
-        if let Some(held) = stack(frame, m.inventory.selected)
-            .filter(|i| i.entry.quantity > 0 && i.entry.instance.is_none())
-        {
-            let action = match held.definition.and_then(|d| d.effect) {
-                Some(UseEffect::Food(_)) if n.food < 10_000 => Some("进食"),
-                Some(UseEffect::Water(_)) if n.water < 10_000 => Some("饮水"),
-                _ => None,
-            };
-            if let Some(action) = action {
-                consume = format!("U {action}（{}）", held.name);
-                parts.push(&consume);
+    });
+    let consume = survival.and_then(|s| {
+        let held = stack(frame, m.inventory.selected)?;
+        if held.entry.quantity == 0 || held.entry.instance.is_some() {
+            return None;
+        }
+        match held.definition?.effect? {
+            UseEffect::Food(_) if s.needs.food < 10_000 => Some(format!("U 进食（{}）", held.name)),
+            UseEffect::Water(_) if s.needs.water < 10_000 => {
+                Some(format!("U 饮水（{}）", held.name))
             }
+            _ => None,
         }
-        match view.gather {
-            Some(Gather::Drink) if n.water >= 10_000 => {}
-            Some(Gather::Drink) if view.target.is_none() => parts.push("水面 · H 饮水"),
-            Some(Gather::Drink) => parts.push("H 饮水"),
-            Some(Gather::Berries) if n.forage_in == 0 => parts.push("H 采野果"),
-            Some(Gather::Berries) => {
-                forage = format!("采果还需 {} 秒", n.forage_in);
-                parts.push(&forage);
-            }
-            None => {}
-        }
-    }
-    if let Some(item) = view.block.and_then(|b| b.place).and_then(name) {
-        place = format!("右键放置{item}（消耗 1）");
-        parts.push(&place);
-    }
-    if survival.is_some_and(|s| s.needs.near_spawn && s.needs.claim_in == 0) {
-        parts.push("K 领食水与绷带");
-    }
-    parts.join("    ")
+    });
+    // Keep the cost next to the target, even on a surface that also offers gathering.
+    // Personal shortcuts yield to the two most relevant actions at the point of aim.
+    let cooldown =
+        survival.is_some_and(|s| s.needs.forage_in > 0) && view.gather == Some(Gather::Berries);
+    let surface = if cooldown {
+        [collect, gather]
+    } else {
+        [gather, collect]
+    };
+    let mut actions = [target, remains]
+        .into_iter()
+        .chain(surface)
+        .chain([consume])
+        .flatten();
+    let first = actions.next();
+    let second = place.or_else(|| actions.next());
+    first
+        .into_iter()
+        .chain(second)
+        .collect::<Vec<_>>()
+        .join("    ")
 }

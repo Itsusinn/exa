@@ -39,7 +39,13 @@ pub(crate) fn identity(frame: &Frame<'_>) -> Option<Identity> {
         session: frame.generation,
         source: frame.frontier_source,
         player: m.player_id,
-        life: m.survival.as_ref().map_or(0, |s| s.life.generation),
+        life: m
+            .survival
+            .as_ref()
+            .filter(|_| {
+                !frame.demo && matches!(m.calendar, Some((exa_protocol::GameMode::Survival, _)))
+            })
+            .map_or(0, |s| s.life.generation),
         dead: m.dead(),
     })
 }
@@ -59,6 +65,7 @@ pub struct View<'a> {
     block: Option<exa_native_client::industry::BlockHint>,
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
+    pub weather: Option<exa_native_client::weather::Weather>,
     craft_pending: bool,
     craft_prepared: bool,
     action: Option<(std::time::Instant, &'a controller::ActionNotice)>,
@@ -79,6 +86,7 @@ impl<'a> View<'a> {
             block: items.as_ref().and_then(|_| game.block_hint()),
             hint: None,
             utility: None,
+            weather: None,
             action: game.action_notice(),
             craft_prepared: panel == Panel::Craft && game.craft_state().selection.is_some(),
             craft_pending: game.frame().world.craft_view().is_some()

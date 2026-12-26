@@ -251,6 +251,7 @@ impl Status {
         let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
         let mut view = View::new(game, panel, &self.file.values);
         view.utility = preview;
+        view.weather = self.world.weather;
         super::frontier::hint(frame, &mut view);
         super::build::hint(
             &mut self.world.hints,

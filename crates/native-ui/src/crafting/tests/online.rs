@@ -499,6 +499,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
     let ctx = Context::default();
     theme::fonts::install_for_test(&ctx)?;
     let mut d = survival();
+    let mut weather = exa_native_client::weather::Driver::default();
     let mut capture = |d: &mut Driver,
                        panel: Panel,
                        name: &str,
@@ -506,14 +507,24 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
                        expected: &str,
                        fixture: Option<&Model>|
      -> anyhow::Result<()> {
+        let ratio = if panel == Panel::None {
+            let dpi = if size == [1280, 800] { 1.5 } else { 1.25 };
+            theme::pixels_per_point(exa_native_client::settings::UiScale::Percent125, size, dpi)
+        } else {
+            1.
+        };
         let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
-                vec2(size[0] as f32, size[1] as f32),
+                vec2(size[0] as f32, size[1] as f32) / ratio,
             )),
             focused: true,
             ..Default::default()
         };
+        raw.viewports
+            .get_mut(&raw.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(ratio);
         if name == "review" {
             raw.events.extend([true, false].map(|pressed| Raw::Key {
                 key: egui::Key::F1,
@@ -534,7 +545,16 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             d.page.reset();
         }
         let mut craft = (panel == Panel::Craft).then(|| d.page.begin(&d.game, &mut raw, false));
-        let view = hud::View::new(&d.game, panel, &d.settings);
+        let mut view = hud::View::new(&d.game, panel, &d.settings);
+        let options = exa_native_client::weather::Options {
+            settings: &d.settings,
+            focused: true,
+            menu_visible: false,
+            gi_ready: false,
+        };
+        view.weather = weather
+            .present(&d.game, options, 0., None)
+            .map(|p| p.weather);
         let mut pass = d.hud.begin(&ctx, &frame, &mut raw, view);
         let mut output = d.menu.run_with(&ctx, raw, &frame, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0, theme::SURFACE);
@@ -563,6 +583,8 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         };
         let mut ok = visible(expected);
         ok &= match name {
+            "spawn" => visible("晴") && !visible("°C") && !visible("耐久"),
+            "berries" | "berries-small" => visible("采果还需") && !visible("H 采野果"),
             "pine" => visible("采集 · 背包 松木 +1"),
             "pending" => visible("制作请求已提交") && !visible("已完成"),
             "working" => visible("制作中 · 剩余") && !visible("已完成"),
@@ -576,7 +598,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             ok &= match panel {
                 Panel::Inventory => !visible("开局") && visible("随身物品"),
                 Panel::Craft => !visible("开局") && visible("随身制作"),
-                _ => visible("开局") && visible("水分 0.01%"),
+                _ => visible("开局") && visible("水分 <1%"),
             };
         }
         probe.capture(
@@ -704,7 +726,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         "开局目标 4/5",
         None,
     )?;
-    capture(&mut d, Panel::None, "narrow", [430, 370], "下一步", None)?;
+    capture(&mut d, Panel::None, "narrow", [430, 370], "采集石块", None)?;
     // Select the actual output slot and place one board beside the player.
     assert_eq!(click(&mut d.game, input::Button::Left), None);
     let f = d.game.frame();
@@ -769,6 +791,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
     n.wounds[4].bleeding = 1;
     for (panel, name, expected) in [
         (Panel::None, "risk-hud", "流血 · Tab → 身体 B"),
+        (Panel::None, "risk-scaled", "流血 · Tab → 身体 B"),
         (Panel::Inventory, "risk-bag", "流血 · B 身体 → 包扎"),
         (Panel::Craft, "risk-craft", "流血 · C 返回背包 → B"),
     ] {
@@ -776,7 +799,12 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             panel,
             ..Default::default()
         });
-        capture(&mut d, panel, name, [430, 370], expected, Some(&risk))?;
+        let size = if name == "risk-scaled" {
+            [1280, 800]
+        } else {
+            [430, 370]
+        };
+        capture(&mut d, panel, name, size, expected, Some(&risk))?;
     }
     // Read-only held tool fixture. The desktop natural_crafting route checks actual settlement.
     let _ = d.game.set_ui(controller::Ui::default());
@@ -810,6 +838,14 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
     capture(
         &mut d,
         Panel::None,
+        "knife-small",
+        [430, 370],
+        "F1 开局回顾",
+        Some(&knife),
+    )?;
+    capture(
+        &mut d,
+        Panel::None,
         "review",
         [1280, 800],
         "食水和绷带",
@@ -823,6 +859,45 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         "天黑前",
         Some(&knife),
     )?;
+    // Aim at a real forage surface in the same world. Observe one server receipt at both scales.
+    d.hud = hud::Hud::default();
+    assert_eq!(click(&mut d.game, input::Button::Left), None);
+    let scope = d.game.frame().scope;
+    assert_eq!(
+        d.game.dispatch(scope, Command::SelectSlot(0)).dispatch,
+        Some(Ok(()))
+    );
+    wait(&mut d.game, |g| g.frame().world.inventory.selected == 0);
+    let mut found = false;
+    'aim: for pitch in [-1.4, -1., -0.8, -0.6] {
+        for i in 0..16 {
+            let view = d.game.camera().unwrap().view;
+            let _ = d.game.event(
+                input::Event::Motion {
+                    dx: f64::from(std::f32::consts::TAU * i as f32 / 16. - view.yaw) / 0.0025,
+                    dy: f64::from(view.pitch - pitch) / 0.0025,
+                },
+                false,
+            );
+            if d.game.inventory().unwrap().gather_hint()
+                == Some(exa_native_client::inventory::Gather::Berries)
+            {
+                found = true;
+                break 'aim;
+            }
+        }
+    }
+    assert!(found, "No natural berry surface");
+    capture(&mut d, Panel::None, "forage", [1280, 800], "H 采野果", None)?;
+    let gather = d.game.inventory().unwrap().gather().unwrap();
+    assert_eq!(
+        d.game.dispatch(scope, Command::Inventory(gather)).dispatch,
+        Some(Ok(()))
+    );
+    wait(&mut d.game, |g| count(g, "exa:berries") == 1);
+    for (name, size) in [("berries", [1280, 800]), ("berries-small", [430, 370])] {
+        capture(&mut d, Panel::None, name, size, "采得一份野果", None)?;
+    }
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

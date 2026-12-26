@@ -138,44 +138,39 @@ impl Pass<'_, '_> {
         let world = self.frame.world;
         let craft = world.craft_view();
         let tip = if self.view.craft_pending {
-            "等待制作确认，先别移动".into()
+            "等待制作确认，保持站立".into()
         } else if self.view.craft_prepared {
             "核对材料和次数，确认开工或撤销准备".into()
         } else if craft.is_some_and(|v| v.active.is_some()) {
-            "请站稳等候，移动或受伤会打断制作".into()
+            "站稳等候，避免受伤".into()
         } else if panel == Panel::None && !g.moved {
-            match self.view.capture {
-                Capture::Captured => "按 WASD 或方向键，向附近的树移动".into(),
-                _ => "左键控制视角，按 WASD 向树走几步".into(),
-            }
+            "按 WASD 向树走几步".into()
         } else if g.supplies.plank && !g.supplies.stone {
-            "下一步 · 采集石块，用石块和木板各 1 块做石刀".into()
+            "采集石块做石刀".into()
         } else if !g.supplies.plank && g.supplies.wood.is_none() {
             match panel {
-                _ if g.boards => "做石刀还缺木板，取回 1 块或采木再制板".into(),
-                _ if g.gathered => "随身没有木料，取回 1 块或再点树干采木".into(),
-                Panel::None if self.view.capture == Capture::Captured => {
-                    "靠近树，瞄准树干点左键，采一块木料".into()
-                }
-                Panel::None => "左键控制视角，靠近并瞄准树干再点左键".into(),
+                _ if g.boards => "还缺木板，取回或再制 1 块".into(),
+                _ if g.gathered => "取回木料或再点树干采木".into(),
+                Panel::None if self.view.capture == Capture::Captured => "左键点击树干采木".into(),
+                Panel::None => "靠近树干，左键采木".into(),
                 _ => "按 Tab 返回，左键控制视角，再点树干采木".into(),
             }
         } else if !g.bag {
-            "按 Tab 打开背包，查看随身物品".into()
+            "按 Tab 打开背包".into()
         } else if craft.is_none() {
             "制作暂不可用，请等配方就绪".into()
         } else if g.supplies.plank {
             match panel {
                 Panel::Inventory => "按 C 进入制作，选「石刀」，准备后开始".into(),
                 Panel::Craft => "选「石刀」，点准备，再点开始".into(),
-                _ => "材料已齐，Tab → C 选「石刀」，准备后开始".into(),
+                _ => "材料已齐，Tab → C 做石刀".into(),
             }
         } else {
             let wood = item_name(world, g.supplies.wood?);
             match panel {
                 Panel::Inventory => format!("按 C 进入制作，选「木板 ×4 · {wood}」"),
                 Panel::Craft => format!("选「木板 ×4 · {wood}」，点准备，再点开始"),
-                _ => format!("Tab → C 选「木板 ×4 · {wood}」，准备后开始"),
+                _ => format!("Tab → C 制木板 ×4 · {wood}"),
             }
         };
         Some(tip)

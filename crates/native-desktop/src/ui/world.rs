@@ -58,6 +58,7 @@ fn scene_text_stays_out_of_hud_and_pause_layouts() {
 #[derive(Default)]
 pub(super) struct World {
     pub(super) hud: Hud,
+    pub(super) weather: Option<exa_native_client::weather::Weather>,
     panels: panels::Panels,
     frontier: frontier::Page,
     inspection: inspection::Page,

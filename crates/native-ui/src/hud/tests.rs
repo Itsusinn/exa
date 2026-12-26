@@ -429,6 +429,7 @@ fn first_text_replaces_the_hint_immediately_and_sends_once() {
             "Unexpected chat placeholder"
         );
         assert_eq!(d.hud.journal.draft, "w7");
+        assert!(d.labels.contains("玩家 27 · 生存 第 1 代"));
         assert!(d.ctx.memory(|m| m.has_focus(d.hud.edit_id())));
         d.redraw = true;
         let request = d.send(key(Key::Enter)).request.unwrap();
@@ -704,7 +705,11 @@ fn danger_order_temperature_and_recovery_follow_owner() {
     d.world.hp = 1;
     d.world.survival.as_mut().unwrap().needs = n.clone();
     assert!(
-        d.alerts() == ["失温 · 1 秒后扣血 · 留在庇护处", "流血 · 先结束短休"],
+        d.alerts()
+            == [
+                "失温 · 1 秒后扣血    脱水 · 5 秒后扣血",
+                "流血 · 先结束短休"
+            ],
         "Wrong cold and bleeding alert order"
     );
     d.world.survival.as_mut().unwrap().needs.damage_in = 1;
@@ -714,11 +719,15 @@ fn danger_order_temperature_and_recovery_follow_owner() {
     );
     d.world.hp = 30;
     assert!(
-        d.alerts() == ["流血 · 先结束短休", "生命垂危"],
+        d.alerts()
+            == [
+                "流血 · 先结束短休",
+                "脱水 · 1 秒后扣血    失温 · 1 秒后扣血"
+            ],
         "Wrong bleeding and low health alert order"
     );
     assert!(
-        readings::thermal(&n) == "32.99°C ↓ 严重失温  庇护",
+        readings::thermal(&n) == "32°C ↓ 严重失温  庇护",
         "Wrong temperature, trend or shelter status"
     );
     n.thermal.change = 1;
@@ -842,8 +851,8 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     });
     let f = frame(&d.game, &d.world, false, d.generation);
     assert!(
-        readings::heading(&f).contains("生存 第 1 代    第 1 天 08:00"),
-        "Wrong survival generation or clock"
+        readings::heading(&f, None) == "第 1 天  08:00",
+        "Wrong clock"
     );
     let cap = readings::stack(&f, 0)
         .unwrap()
@@ -881,13 +890,23 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     d.idle();
     assert!(d.labels.contains("耐久"), "Missing durability label");
     assert!(!d.labels.contains("使用补给"), "Unexpected supply shortcut");
-    let worn_regions = d.hud.regions.len();
+    let mut warning = None;
+    let _ = d.layout(vec![], None, |out| {
+        warning = out.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text().contains("耐久") => {
+                Some(shape.clip_rect.center())
+            }
+            _ => None,
+        });
+    });
+    assert!(d.hud.consumes(warning));
     assert!(d.hud.feedback.held_until < d.time && d.hud.feedback.hurt_until < d.time);
     d.world.inventory.selected = 8;
     d.idle();
     d.time += 2.;
     d.idle();
-    assert_eq!(d.hud.regions.len() + 1, worn_regions);
+    assert!(!d.hud.consumes(warning));
+    assert!(!d.labels.contains("耐久") && d.labels.contains("U 进食"));
 }
 
 #[test]

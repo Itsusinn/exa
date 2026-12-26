@@ -104,13 +104,16 @@ fn check(d: &mut Driver, clock: WorldClock) {
         assert!(visible(out, "左键开始控制视角").top() > center.y);
         assert!(visible(out, "开局目标 0/5").bottom() < center.y);
         visible(out, "F1 收起");
-        visible(out, "按 WASD 向树走几步");
+        assert!(!out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text().contains("WASD"))));
         for text in [
-            "第 9 代    第 21 天 23:59",
+            "第 21 天  23:59",
             "HP 30/100  飞行",
             "生命垂危",
             "失温 · 5 秒后扣血",
-            "32.99°C ↓ 严重失温",
+            "32°C ↓ 严重失温",
             "短休 158 秒 · 暂停回血",
             "撬棍  ·  耐久 1/60",
         ] {
@@ -137,7 +140,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
     n.thermal.damage_in = 0;
     n.thermal.shelter = Shelter::Enclosed;
     let _ = d.layout(vec![], None, |out| {
-        visible(out, "35.50°C ↑ 寒冷  庇护");
+        visible(out, "35°C ↑ 寒冷  庇护");
         visible(out, "脱水且饥饿 · 60 秒后扣血");
         assert!(out.shapes.iter().any(|s| {
             matches!(&s.shape, Shape::Circle(c) if c.fill == PAPER
@@ -181,7 +184,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
                 .iter()
                 .any(|s| matches!(s.shape, Shape::Circle(_))));
         });
-        assert!(!d.labels.contains("脱水") && !d.labels.contains("耐久"));
+        assert!(d.labels.contains("脱水且饥饿 · 60 秒后扣血") && !d.labels.contains("耐久"));
         assert!(!d.labels.contains("开局"));
         let area = d.content.unwrap();
         assert!(
@@ -283,6 +286,17 @@ fn narrow_shortcuts_keep_full_names_and_cost() {
             .game
             .event(input::Event::Button(Button::Left, edge), false);
     }
+    let _ = d.layout(vec![], None, |out| {
+        let hp = visible(out, "HP 100");
+        assert_eq!(hp, visible(out, "K 领食水与绷带"));
+    });
+    d.dpi = 1.25;
+    let text = "右键提交 · 需32/有64 · 2弯 · 起点 #18446744073709551615·口3 · Esc/P 取消";
+    let _ = d.layout(vec![], Some((Hint { text, invalid: false }, None)), |out| {
+        let pipe = visible(out, text);
+        assert!(pipe.top() > 148. && pipe.bottom() < 230.);
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == text && t.galley.rows.len() > 1)));
+    });
     d.block = Some(exa_native_client::industry::BlockHint {
         collect: Some(exa_protocol::BIRCH_WOOD),
         place: Some(exa_protocol::BIRCH_LEAVES),
@@ -326,9 +340,9 @@ fn narrow_warnings_fit_before_goals_and_panels() {
                     assert!(result.top() > visible(out, "生命垂危").bottom());
                     assert!(result.bottom() < visible(out, "左键开始控制视角").top());
                     visible(out, "短休 158 秒 · 暂停回血");
-                    visible(out, "饱食 0.00%");
-                    visible(out, "水分 0.00%");
-                    visible(out, "32.99°C ↓ 严重失温");
+                    visible(out, "饱食 0%");
+                    visible(out, "水分 0%");
+                    visible(out, "32°C ↓ 严重失温");
                 }
             });
             if panel != Panel::None {
@@ -362,5 +376,88 @@ fn survival_overlay() {
             check(&mut d, clock);
             eprintln!("Checked survival HUD {pixels:?} {scale:?}");
         }
+    }
+}
+
+#[test]
+fn healthy_corners_and_transient_feedback_leave_the_aim_clear() {
+    for (pixels, dpi) in [([1280, 800], 1.5), ([430, 370], 1.25)] {
+        for motion in [true, false] {
+            let mut d = Driver::new();
+            d.pixels = pixels;
+            d.dpi = dpi;
+            d.settings.scale = UiScale::Percent125;
+            d.settings.motion = motion;
+            d.redraw = true;
+            d.world.survival.as_mut().unwrap().needs.feedback = "采得一份野果。".into();
+            let receipt = |out: &FullOutput| {
+                let label = visible(out, "采得一份野果");
+                let center = vec2(pixels[0] as f32, pixels[1] as f32) / (2. * out.pixels_per_point);
+                let hp = visible(out, "HP 100");
+                let clock = visible(out, "第 1 天");
+                assert!(hp.right() < clock.left() && hp.top() < center.y * 0.25);
+                assert!(clock.left() > center.x && clock.top() < center.y * 0.25);
+                assert!(label.left() <= hp.left() && label.bottom() < center.y - 12.);
+                for name in ["饱食 98%", "水分 96%", "疲劳 0%", "WASD", "F1 收起"] {
+                    visible(out, name);
+                }
+                let mut opacity = [0; 2];
+                for shape in &out.shapes {
+                    match &shape.shape {
+                        Shape::Text(t) if t.galley.text().contains("采得一份野果") => {
+                            opacity[0] = t.galley.job.sections[0].format.color.a();
+                        }
+                        Shape::Rect(r) if r.rect == label => opacity[1] = r.fill.a(),
+                        _ => {}
+                    }
+                }
+                assert!(opacity.iter().all(|&alpha| alpha > 0));
+                opacity
+            };
+            let mut initial = [0; 2];
+            let _ = d.layout(vec![], None, |out| initial = receipt(out));
+            assert!(
+                !d.labels.contains("°C")
+                    && !d.labels.contains("玩家")
+                    && !d.labels.contains("空手")
+            );
+            d.time += 2.8;
+            let _ = d.layout(vec![], None, |out| {
+                for (before, after) in initial.into_iter().zip(receipt(out)) {
+                    if motion {
+                        assert!(after < before);
+                    } else {
+                        assert_eq!(after, before);
+                    }
+                }
+            });
+            d.time += 0.2;
+            d.idle();
+            assert!(!d.labels.contains("采得一份野果"));
+        }
+    }
+}
+
+#[test]
+fn clock_uses_projected_precipitation_and_never_infers_it_from_temperature() {
+    use exa_native_client::weather::Weather;
+    let mut d = Driver::new();
+    d.world.survival.as_mut().unwrap().needs.thermal.temperature = 3200;
+    let f = frame(&d.game, &d.world, false, d.generation);
+    for (rain, snow, cloud, expected) in [
+        (0., 0., 0., "晴"),
+        (0., 0., 1., "多云"),
+        (0.5, 0., 1., "雨"),
+        (0., 0.5, 1., "雪"),
+    ] {
+        let w = Weather {
+            seconds: 0.,
+            rain,
+            snow,
+            cloud,
+            wind: 0.,
+            wetness: 0.,
+        };
+        assert!(readings::heading(&f, Some(w)).ends_with(expected));
     }
 }

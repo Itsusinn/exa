@@ -74,35 +74,26 @@ impl Pass<'_, '_> {
         }
     }
 
-    pub(super) fn rest(&self, n: &NeedsView) -> String {
-        let value = vitals::percent(n.fatigue);
-        if let Some(r) = n.rest {
-            let mut text = format!("短休 {} 秒", r.remaining_seconds);
-            if self.controlling() {
-                text.push_str("   Z 结束");
-            }
-            if r.healing_blocked {
-                text.push_str(" · 暂停回血");
-            } else if self.frame.world.hp < 100 && r.heal_in < r.remaining_seconds {
-                text.push_str(&format!(" · {} 秒后回血", r.heal_in));
-            } else {
-                text.push_str(&format!(" · 疲劳 {value}"));
-            }
-            return text;
+    pub(super) fn rest(&self, n: &NeedsView) -> Option<String> {
+        let r = n.rest?;
+        let mut text = format!("短休 {} 秒", r.remaining_seconds);
+        if self.controlling() {
+            text.push_str("   Z 结束");
         }
-        if n.fatigue >= 5500 {
-            let interval = f32::from(n.melee_ticks) / TICKS_PER_SECOND as f32;
-            return format!("疲劳 {value}    近战间隔 {interval:.2} 秒");
+        if r.healing_blocked {
+            text.push_str(" · 暂停回血");
+        } else if self.frame.world.hp < 100 && r.heal_in < r.remaining_seconds {
+            text.push_str(&format!(" · {} 秒后回血", r.heal_in));
         }
-        let hint = if self.controlling()
+        Some(text)
+    }
+
+    pub(super) fn can_rest(&self, n: &NeedsView) -> bool {
+        n.rest.is_none()
+            && n.fatigue < 5500
+            && self.controlling()
             && vitals::care_blocker(self.frame).is_none()
             && !n.wounds.iter().any(|w| w.bleeding > 0)
-        {
-            "Z 短休"
-        } else {
-            ""
-        };
-        format!("疲劳 {value}    {hint}")
     }
 
     fn supply_step(&self, n: &NeedsView, water: bool) -> &'static str {
@@ -162,50 +153,53 @@ impl Pass<'_, '_> {
             }
         };
         let Some(n) = self.needs() else {
-            if hp <= 30 {
-                push("生命垂危".into(), DANGER);
-            } else if hurt {
+            if hp > 30 && hurt {
                 push("受伤".into(), DANGER);
             }
             return rows;
         };
         let t = n.thermal;
-        let mut food = (n.damage_in > 0).then(|| {
-            let (depletion, step) = match (n.water, n.food) {
-                (0, 0) => ("脱水且饥饿", "补水并进食"),
-                (0, _) => ("脱水", "快饮水"),
-                _ => ("饥饿", "快进食"),
-            };
-            format!("{depletion} · {} 秒后扣血 · {step}", n.damage_in)
-        });
-        let mut cold = (t.damage_in > 0).then(|| {
-            let step = if t.shelter == exa_protocol::Shelter::Enclosed {
-                "留在庇护处"
+        let (depletion, step) = match (n.water, n.food) {
+            (0, 0) => ("脱水且饥饿", "补水并进食"),
+            (0, _) => ("脱水", "快饮水"),
+            _ => ("饥饿", "快进食"),
+        };
+        let bleeding = n.wounds.iter().any(|w| w.bleeding > 0);
+        // Both timers deal two HP. Keep both deadlines even when bleeding needs the other row.
+        let cold_first = t.damage_in < n.damage_in;
+        let mut timers = Vec::new();
+        if n.damage_in > 0 && t.damage_in > 0 && bleeding {
+            let food = format!("{depletion} · {} 秒后扣血", n.damage_in);
+            let cold = format!("失温 · {} 秒后扣血", t.damage_in);
+            timers.push(if cold_first {
+                format!("{cold}    {food}")
             } else {
-                "找庇护"
-            };
-            format!("失温 · {} 秒后扣血 · {step}", t.damage_in)
-        });
-        // Both timers deal two HP. Preserve the shared food/water timer on a tie.
-        if hp <= 2 {
-            let first = if cold.is_some() && (food.is_none() || t.damage_in < n.damage_in) {
-                cold.take()
-            } else {
-                food.take()
-            };
-            if let Some(text) = first {
-                push(text, DANGER);
+                format!("{food}    {cold}")
+            });
+        } else {
+            if n.damage_in > 0 {
+                timers.push(format!("{depletion} · {} 秒后扣血 · {step}", n.damage_in));
+            }
+            if t.damage_in > 0 {
+                let step = if t.shelter == exa_protocol::Shelter::Enclosed {
+                    "留在庇护处"
+                } else {
+                    "找庇护"
+                };
+                timers.push(format!("失温 · {} 秒后扣血 · {step}", t.damage_in));
+            }
+            if cold_first {
+                timers.reverse();
             }
         }
-        let bleeding = n.wounds.iter().any(|w| w.bleeding > 0);
-        if bleeding {
+        if bleeding && hp > 2 {
             push(self.bleeding(n), DANGER);
         }
-        if hp <= 30 {
-            push("生命垂危".into(), DANGER);
-        }
-        for text in cold.into_iter().chain(food) {
+        for text in timers {
             push(text, DANGER);
+        }
+        if bleeding && hp <= 2 {
+            push(self.bleeding(n), DANGER);
         }
 
         let injured = n.wounds.iter().any(|w| w.damage > 0);

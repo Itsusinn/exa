@@ -87,7 +87,7 @@ fn low_supplies_use_actual_slot_and_controls_without_guessing_a_deadline() {
     }
     d.needs().food = 6001;
     d.idle();
-    assert!(d.labels.contains("饱食 60.01%") && d.labels.contains("水分 0.01%"));
+    assert!(d.labels.contains("饱食 60%") && d.labels.contains("水分 <1%"));
     d.time += 2.;
     d.panel = Panel::Craft;
     assert_eq!(d.alerts(), ["水分告急 · 背包饮水"]);

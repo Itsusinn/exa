@@ -202,7 +202,22 @@ impl Pass<'_, '_> {
         }
         let result = scroll.show(&mut scroller(ui, log), |ui| {
             ui.set_width((ui.available_width() - 12.).max(1.));
-            let [x, y, z] = self.frame.world.body.position;
+            let world = self.frame.world;
+            if !self.frame.demo {
+                let kind = if self.frame.local_running {
+                    "单人"
+                } else {
+                    "联机"
+                };
+                let mut identity = format!("{kind} · 玩家 {}", world.player_id);
+                if matches!(world.calendar, Some((exa_protocol::GameMode::Survival, _))) {
+                    if let Some(s) = &world.survival {
+                        identity.push_str(&format!(" · 生存 第 {} 代", s.life.generation));
+                    }
+                }
+                ui.colored_label(MUTED, identity);
+            }
+            let [x, y, z] = world.body.position;
             ui.colored_label(MUTED, format!("X {x:.1}   Y {y:.1}   Z {z:.1}"));
             for entry in &self.frame.world.log {
                 let [_, r, g, b] = entry.color.to_be_bytes();
