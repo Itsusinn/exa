@@ -228,6 +228,55 @@ fn warm_up(w: &mut VoxelWorld, rx: &mut Receiver) {
 }
 
 #[test]
+fn invalid_driver_identity_health_or_seat_never_consumes_a_queued_step() {
+    let (mut w, mut rx) = seated();
+    let _peer = login(&mut w, 2);
+    queue(&mut w, 1, gas());
+    let car = w.frontier.fleet.driven_by(1).unwrap();
+    let before = (
+        car.revision,
+        car.state,
+        car.assembly,
+        w.frontier.energy.driven_mj(),
+    );
+    let body = w.players[&1].character.body;
+    let health = w.players[&1].character.hp;
+    let second = w.players[&2].profile.uuid;
+    let reject = |w: &mut VoxelWorld, reason: &str| {
+        let error = w.drive_player(1, PlayerInput::default()).unwrap_err();
+        assert_eq!(error.to_string(), reason);
+        let car = w.frontier.fleet.driven_by(1).unwrap();
+        assert_eq!(
+            (
+                car.revision,
+                car.state,
+                car.assembly,
+                w.frontier.energy.driven_mj()
+            ),
+            before
+        );
+        let fifo = &w.players[&1].connection.inputs;
+        assert_eq!(fifo.snapshot_seq(), 0);
+        assert_eq!(fifo.inbox.len(), 1);
+        assert_eq!(fifo.inbox.front(), Some(&(1, gas())));
+    };
+
+    let profile = "invalid driver binding or profile";
+    w.players.get_mut(&2).unwrap().profile.uuid = w.players[&1].profile.uuid;
+    w.players.get_mut(&1).unwrap().character.body.position[0] += 0.25;
+    reject(&mut w, profile);
+    w.players.get_mut(&2).unwrap().profile.uuid = second;
+    w.players.get_mut(&1).unwrap().character.hp = 101;
+    reject(&mut w, profile);
+    w.players.get_mut(&1).unwrap().character.hp = health;
+    reject(&mut w, "invalid driver seat");
+
+    w.players.get_mut(&1).unwrap().character.body = body;
+    assert_eq!(advance(&mut w, &mut rx).state.speed_mm_s(), 150);
+    assert!(w.players[&1].connection.inputs.inbox.is_empty());
+}
+
+#[test]
 fn first_input_moves_the_bound_vehicle_instead_of_walking() {
     let (mut w, mut rx) = seated();
     queue(&mut w, 1, gas());

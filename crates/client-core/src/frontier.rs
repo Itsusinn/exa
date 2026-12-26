@@ -7,7 +7,7 @@ use exa_protocol::{
     column_at,
     frontier::{self, PublicScene},
     valid_column,
-    vehicle::VehicleSnapshot,
+    vehicle::{VehicleSnapshot, VehicleTarget},
     Actor3d, GameMode, NearColumns, CHUNK_EDGE, VIEW_RADIUS, WORLD_HEIGHT,
 };
 use exa_simulation::{
@@ -32,7 +32,6 @@ mod tests;
 const PLAYERS: usize = 16;
 const NPCS: usize = 10_000;
 const FIRST_NPC: u32 = 1 << 31;
-const MAX_REVISION: u64 = i64::MAX as u64;
 type Feet = [f32; 3];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,8 +101,9 @@ impl PreparedScene {
             if let Some(driver) = row.driver {
                 // Fleet::prepare_replace reserves the final revision for
                 // leaving and parks the last drive even after an impact.
-                if row.target.revision == MAX_REVISION
-                    || (row.target.revision == MAX_REVISION - 1 && state.speed_mm_s() != 0)
+                if row.target.revision == VehicleTarget::MAX_REVISION
+                    || (row.target.revision == VehicleTarget::MAX_OCCUPIED_REVISION
+                        && state.speed_mm_s() != 0)
                 {
                     return Err(Error::Revision(id));
                 }

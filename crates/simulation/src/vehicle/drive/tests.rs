@@ -53,6 +53,45 @@ fn at(z: f32, speed: i32) -> DriveState {
     DriveState::new(VehiclePose::new([0.5, 4., z], 0.).unwrap(), speed).unwrap()
 }
 
+#[test]
+fn driver_velocity_uses_signed_speed_and_keeps_the_float_operation_order() {
+    let yaw = -0.71_f32;
+    let pose = VehiclePose::new([-16., 4., 0.5], yaw).unwrap();
+    for speed in [-REVERSE_MM_S, -1, 0, 1, 9_673, BOOST_MM_S] {
+        let driver = DriveState::new(pose, speed).unwrap().driver_body();
+        assert_eq!(
+            driver.position,
+            [-16., 4. + crate::vehicle::DRIVER_FLOOR, 0.5]
+        );
+        assert!(!driver.grounded);
+        let expected = [yaw.sin(), 0., -yaw.cos()].map(|v| v * speed as f32 / 1000.);
+        assert_eq!(
+            driver.velocity.map(f32::to_bits),
+            expected.map(f32::to_bits)
+        );
+    }
+}
+
+#[test]
+fn last_drive_keeps_the_powered_destination_but_reserves_a_stationary_exit() {
+    let map = road();
+    let start = at(-8., PEDAL_MM_S);
+    let trial = step(
+        &local(&map),
+        start,
+        car(FUEL_CAPACITY_MILLIJOULES),
+        powered(),
+    )
+    .unwrap();
+    assert!(trial.spent_millijoules > 0 && trial.state.speed_mm_s() > PEDAL_MM_S);
+    assert_ne!(trial.state.pose, start.pose);
+    let last = i64::MAX as u64 - 1;
+    assert_eq!(trial.state_for_revision(last - 1), trial.state);
+    let parked = trial.state_for_revision(last);
+    assert_eq!(parked, DriveState::parked(trial.state.pose));
+    assert_eq!(parked.driver_body().velocity, [0.; 3]);
+}
+
 fn keys(forward: f32, strafe: f32, sprint: bool) -> PlayerInput {
     PlayerInput {
         forward,

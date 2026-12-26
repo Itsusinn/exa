@@ -4,7 +4,7 @@
 //! Only the server refreshes neighbors between drivers and commits changes.
 
 use super::{
-    actor_bounds, CollisionBox, DriveState, Feet, PreparedScene, VehicleSnapshot, MAX_REVISION,
+    actor_bounds, CollisionBox, DriveState, Feet, PreparedScene, VehicleSnapshot, VehicleTarget,
 };
 use exa_protocol::{valid_voxel, Body, PlayerInput, MAX_PENDING_INPUTS};
 use exa_simulation::{
@@ -86,7 +86,7 @@ impl Sample {
         // PreparedScene and the last drive guarantee a parked seat here.
         // Like tick_driver, keep gaze after validating the start, even if
         // the discarded motion trial would enter an unknown section.
-        if row.target.revision == MAX_REVISION - 1 {
+        if row.target.revision == VehicleTarget::MAX_OCCUPIED_REVISION {
             return Ok((Self { row, ..self }, None));
         }
         if step.stop == Some(Stop::Blocked(Blocked::Unknown))
@@ -97,12 +97,7 @@ impl Sample {
         let mut state = self.state;
         if step.state != state || step.assembly != assembly {
             row.target.revision += 1;
-            // Fleet::prepare_replace overrides only speed on the last drive.
-            state = if row.target.revision == MAX_REVISION - 1 {
-                DriveState::parked(step.state.pose)
-            } else {
-                step.state
-            };
+            state = step.state_for_revision(row.target.revision);
             row = VehicleSnapshot::new(
                 row.target,
                 state.pose.position(),
@@ -115,7 +110,7 @@ impl Sample {
         }
         let sample = Self {
             state,
-            body: seated_body(state),
+            body: state.driver_body(),
             row,
         };
         Ok((sample, step.stop))
@@ -141,17 +136,6 @@ fn impact_area_known(map: &Grid, center: Feet) -> bool {
         }
     }
     true
-}
-
-fn seated_body(state: DriveState) -> Body {
-    Body {
-        position: state.pose.driver_feet(),
-        velocity: state
-            .pose
-            .forward()
-            .map(|v| v * state.speed_mm_s() as f32 / 1000.),
-        grounded: false,
-    }
 }
 
 // At most two trials per drive::step. Each moves <= MAX_STEP_DISTANCE
@@ -186,7 +170,7 @@ impl Prediction {
             return Err(BindError::WrongReceiver);
         }
         let (&row, state) = scene.driven_by(receiver).ok_or(BindError::NotDriving)?;
-        if body != seated_body(state) {
+        if body != state.driver_body() {
             return Err(BindError::BodyMismatch);
         }
         let anchor = Sample { row, state, body };

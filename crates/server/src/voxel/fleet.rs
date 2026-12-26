@@ -7,7 +7,9 @@
 use crate::items;
 use exa_model::{
     item::ItemRegistry,
-    vehicle::{ServiceContext, VehicleAssembly, VehicleError, VehicleSlot, CARGO_SLOTS},
+    vehicle::{
+        ServiceContext, VehicleAssembly, VehicleError, VehicleSlot, VehicleTarget, CARGO_SLOTS,
+    },
 };
 use exa_protocol::InventoryEntry;
 use exa_simulation::{
@@ -27,9 +29,9 @@ use spatial::Spatial;
 #[cfg(test)]
 mod tests;
 
-pub const MAX_VEHICLES: usize = 4096;
-pub const MAX_ID: u64 = i64::MAX as u64;
-pub const MAX_REVISION: u64 = i64::MAX as u64;
+pub use exa_model::vehicle::MAX_VEHICLES;
+pub const MAX_ID: u64 = VehicleTarget::MAX_ID;
+pub const MAX_REVISION: u64 = VehicleTarget::MAX_REVISION;
 
 pub type Cargo = [Option<InventoryEntry>; CARGO_SLOTS];
 
@@ -39,7 +41,7 @@ pub struct VehicleId(u64);
 
 impl VehicleId {
     pub fn new(id: u64) -> Result<Self, FleetError> {
-        if !(1..=MAX_ID).contains(&id) {
+        if !VehicleTarget::valid_id(id) {
             return Err(FleetError::InvalidId);
         }
         Ok(Self(id))
@@ -349,7 +351,6 @@ impl Fleet {
                 if driver != Some(player) {
                     return Err(WrongDriver);
                 }
-                state = step.state;
                 assembly = step.assembly;
                 // A collision may disable a mounted axle at rest. Driving
                 // never installs or removes parts, even on an empty vehicle.
@@ -360,15 +361,10 @@ impl Fleet {
                         return Err(Assembly(VehicleError::WrongPart));
                     }
                 }
-                if state.speed_mm_s() != 0 || state.pose != old.state.pose {
+                if step.state.speed_mm_s() != 0 || step.state.pose != old.state.pose {
                     assembly.check_pedal()?;
                 }
-                // Leave needs a stationary vehicle. No revision remains for
-                // a braking tick after this one. Keep the full B2b outcome
-                // (pose, assist debit and impact), changing only exit speed.
-                if revision == MAX_REVISION - 1 {
-                    state = DriveState::parked(state.pose);
-                }
+                state = step.state_for_revision(revision);
             }
             Change::Service(next) => {
                 old.require_parked()?;

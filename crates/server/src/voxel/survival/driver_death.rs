@@ -2,7 +2,6 @@
 //! Keep the body at its true death coordinate. Only the public bag uses a door.
 use super::*;
 use crate::frontier_data::Restored;
-use exa_model::vehicle::VehicleSlot;
 use exa_simulation::vehicle::Blocked;
 
 #[cfg(test)]
@@ -41,10 +40,7 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<(Option<Par
     // A closed sender does not release the registered body. The offline
     // generation can predate succession. retire checks the live roster.
     anyhow::ensure!(
-        uuid != [0; 16]
-            && w.players
-                .iter()
-                .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
+        w.unique_driver_uuid(id, uuid)
             && w.saved_players
                 .get(&uuid)
                 .is_none_or(|old| old.uuid == uuid)
@@ -56,11 +52,8 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<(Option<Par
     let pose = car.state.pose;
     // Broken axles at rest still permit leaving the seat.
     anyhow::ensure!(
-        car.assembly
-            .durability(VehicleSlot::Seat)
-            .is_some_and(|hp| hp > 0)
-            && (car.state.speed_mm_s() == 0 || car.assembly.check_pedal().is_ok())
-            && p.character.body.position == pose.driver_feet(),
+        car.has_seat_at(p.character.body.position)
+            && (car.state.speed_mm_s() == 0 || car.assembly.check_pedal().is_ok()),
         "invalid fatal driver seat or assembly"
     );
     let local = w

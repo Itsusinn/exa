@@ -12,8 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
 
-const _: () = assert!(fleet::MAX_VEHICLES == exa_protocol::frontier::MAX_VEHICLES);
-
 impl VoxelWorld {
     /// Call after player, NPC and resident updates, with the complete output of
     /// npcs.actors for this viewer. Keep the same world borrow until the rows
@@ -133,9 +131,7 @@ impl VoxelWorld {
                         .fleet
                         .driven_by(id)
                         .is_some_and(|v| std::ptr::eq(v, car))
-                    && p.life_phase() == LifePhase::Alive
-                    && (1..=100).contains(&p.character.hp)
-                    && p.character.death_cause.is_none()
+                    && p.alive_for_driving()
                     && p.character.body.position == pose.driver_feet(),
                 "invalid occupied seat for player {id}"
             );

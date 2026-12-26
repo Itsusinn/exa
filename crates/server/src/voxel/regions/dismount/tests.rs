@@ -2,6 +2,7 @@
 //! the production fleet, drive solver, ledger, world writer and login path.
 use super::*;
 use crate::{frontier_data::Transfer, player_data::PlayerData};
+use exa_model::vehicle::VehicleSlot;
 use exa_simulation::vehicle::{drive, VehiclePose};
 use fleet::{Change, VehicleId};
 

@@ -2,9 +2,9 @@
 //! No motion, driver connection, column membership or tool index survives.
 use super::{
     check_item, Cargo, DriveState, Fleet, FleetError, Grid, Vehicle, VehicleAssembly, VehicleId,
-    VehiclePose, MAX_ID, MAX_REVISION, MAX_VEHICLES,
+    VehiclePose, MAX_ID, MAX_VEHICLES,
 };
-use exa_model::vehicle::{AssemblyFields, VehicleError};
+use exa_model::vehicle::{AssemblyFields, VehicleError, VehicleTarget};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParkedVehicle {
@@ -71,7 +71,7 @@ impl Fleet {
             if fleet.records.contains_key(&id) {
                 return Err(DuplicateId);
             }
-            if !(1..=MAX_REVISION).contains(&v.revision) {
+            if !VehicleTarget::valid_revision(v.revision) {
                 return Err(InvalidRevision);
             }
             let pose = VehiclePose::new(v.position, v.yaw).map_err(Blocked)?;

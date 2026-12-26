@@ -1,15 +1,42 @@
 //! Advance an existing seat in the sorted player loop. No boarding or session
 //! changes here. Keep the input queued until every fallible check has passed.
-use super::{fleet, Body, GameMode, LifePhase, PlayerInput, VoxelWorld};
+use super::{fleet, GameMode, LifePhase, Player, PlayerInput, VoxelWorld};
 use crate::frontier_data::Transfer;
 use anyhow::{ensure, Context, Result};
-use exa_model::vehicle::VehicleSlot;
+use exa_model::vehicle::{VehicleSlot, VehicleTarget};
 use exa_simulation::vehicle::drive::{self, Stop};
 
 #[cfg(test)]
 mod tests;
 
+impl Player {
+    /// A closed sender does not invalidate the driver before unregistration.
+    pub(super) fn alive_for_driving(&self) -> bool {
+        self.life_phase() == LifePhase::Alive
+            && (1..=100).contains(&self.character.hp)
+            && self.character.death_cause.is_none()
+    }
+}
+
+impl fleet::Vehicle {
+    /// A broken axle at rest still permits a safe exit.
+    pub(super) fn has_seat_at(&self, feet: [f32; 3]) -> bool {
+        self.state.pose.driver_feet() == feet
+            && matches!(self.assembly.durability(VehicleSlot::Seat), Some(1..))
+    }
+}
+
 impl VoxelWorld {
+    // The caller reads uuid from this registered player. A previous offline
+    // record for the same identity may exist across succession.
+    pub(super) fn unique_driver_uuid(&self, id: u32, uuid: [u8; 16]) -> bool {
+        uuid != [0; 16]
+            && self
+                .players
+                .iter()
+                .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
+    }
+
     pub(super) fn tick_driver(&mut self, id: u32, idle: PlayerInput) {
         if let Err(error) = self.drive_player(id, idle) {
             tracing::error!(player_id = id, tick = self.tick, %error, "driver step rejected");
@@ -30,23 +57,13 @@ impl VoxelWorld {
             self.mode == GameMode::Survival
                 && car.driver == Some(id)
                 && fleet.get(car.id).is_some_and(|v| std::ptr::eq(v, car))
-                && uuid != [0; 16]
-                && self
-                    .players
-                    .iter()
-                    .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
-                && p.life_phase() == LifePhase::Alive
-                && (1..=100).contains(&p.character.hp)
-                && p.character.death_cause.is_none(),
+                && self.unique_driver_uuid(id, uuid)
+                && p.alive_for_driving(),
             "invalid driver binding or profile"
         );
         self.check_returning_profile(uuid, p.character.life)?;
         ensure!(
-            p.character.body.position == car.state.pose.driver_feet()
-                && car
-                    .assembly
-                    .durability(VehicleSlot::Seat)
-                    .is_some_and(|hp| hp > 0),
+            car.has_seat_at(p.character.body.position),
             "invalid driver seat"
         );
 
@@ -69,7 +86,7 @@ impl VoxelWorld {
 
         let p = self.players.get_mut(&id).context("missing driver")?;
         let mut state = car.state;
-        if car.revision == fleet::MAX_REVISION - 1 {
+        if car.revision == VehicleTarget::MAX_OCCUPIED_REVISION {
             // Fleet forced the last drive to park. Look and acknowledge
             // controls normally, but never spend the revision reserved for Leave.
             ensure!(state.speed_mm_s() == 0, "moving at final seat revision");
@@ -108,20 +125,13 @@ impl VoxelWorld {
             // Only committed impact damage adds an immediate save request.
             self.survival_dirty |= step.impact.is_some_and(|hit| hit.damage > 0);
         }
-        let feet = state.pose.driver_feet();
-        let moved = exa_simulation::distance(p.character.body.position, feet) > 0.001;
+        let driver = state.driver_body();
+        let moved = exa_simulation::distance(p.character.body.position, driver.position) > 0.001;
         p.connection.inputs.execute(idle, |input| {
             p.character.yaw = input.yaw;
             p.character.pitch = input.pitch;
             p.actions.flying = false;
-            p.character.body = Body {
-                position: feet,
-                velocity: state
-                    .pose
-                    .forward()
-                    .map(|v| v * state.speed_mm_s() as f32 / 1000.),
-                grounded: false,
-            };
+            p.character.body = driver;
         });
         // Only displacement counts. Space brakes and no walking action fires.
         p.tick_vitals(&self.terrain, self.clock, idle, moved, false);

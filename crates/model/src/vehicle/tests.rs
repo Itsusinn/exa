@@ -38,6 +38,34 @@ fn rejected<T: std::fmt::Debug>(
 }
 
 #[test]
+fn request_identity_only_names_an_existing_vehicle() {
+    use VehicleAction::*;
+    let target = VehicleTarget {
+        id: 23,
+        revision: 17,
+    };
+    for action in [
+        Inspect { id: 23 },
+        Board { target },
+        Leave { id: 23 },
+        Operate {
+            target,
+            inventory_revision: 12,
+            operation: VehicleOperation::RecoverFrame,
+        },
+    ] {
+        assert_eq!(action.requested_id(), Some(23));
+    }
+    let create = PlaceFrame {
+        ground: [23, 4, -3],
+        source: 1,
+        inventory_revision: 17,
+    };
+    assert_eq!(create.requested_id(), None);
+    assert_eq!(Close.requested_id(), None);
+}
+
+#[test]
 fn stable_item_ids_are_exact_and_distinct_from_mounts() {
     let ids = [
         "exa:vehicle/frame",

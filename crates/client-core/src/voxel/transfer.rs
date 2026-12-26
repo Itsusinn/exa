@@ -82,11 +82,7 @@ impl Receipt {
     ) -> Result<Effect, FrameError> {
         use VehicleAction::*;
         let conflict = FrameError::ConflictingResult(self.number);
-        let requested = match action {
-            Inspect { id } | Leave { id } => Some(id),
-            Board { target } | Operate { target, .. } => Some(target.id),
-            PlaceFrame { .. } | Close => None,
-        };
+        let requested = action.requested_id();
         let creates = self.success && matches!(action, PlaceFrame { .. });
         if !creates && self.id != requested {
             return Err(conflict);

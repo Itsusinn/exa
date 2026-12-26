@@ -20,8 +20,7 @@ mod tests;
 mod wire;
 pub mod world;
 
-/// Fleet capacity, including vehicles outside the receiver's near columns.
-pub const MAX_VEHICLES: usize = 4096;
+pub use exa_model::vehicle::MAX_VEHICLES;
 /// At most one resident per faction per home column.
 pub const MAX_RESIDENTS: usize = MAX_LOADED_COLUMNS * 2;
 

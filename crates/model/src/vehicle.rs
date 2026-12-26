@@ -10,6 +10,8 @@ pub use interaction::{VehicleAction, VehicleInteraction, VehicleOperation, Vehic
 
 /// One coal ore, four logs or sixteen planks. Independent of generator stock.
 pub const FUEL_CAPACITY_MILLIJOULES: u64 = 960_000_000;
+/// World capacity, including vehicles outside the current view.
+pub const MAX_VEHICLES: usize = 4096;
 pub const CARGO_SLOTS: usize = 9;
 pub const MAX_DURABILITY: u8 = 100;
 pub const REPAIR_POINTS: u8 = 50;

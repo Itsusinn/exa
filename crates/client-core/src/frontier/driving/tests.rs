@@ -12,6 +12,8 @@ use exa_simulation::vehicle::VehiclePose;
 mod neighbors;
 mod replay;
 
+const MAX_REVISION: u64 = i64::MAX as u64;
+
 fn fill(map: &mut Grid, z: i32) {
     let mut blocks = [AIR; 4096];
     blocks[3 * 256..4 * 256].fill(GRAVEL);

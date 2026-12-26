@@ -243,10 +243,10 @@ pub struct VehicleResult {
 impl VehicleResult {
     pub fn valid(&self) -> bool {
         positive(self.request_id)
-            && self.id.is_none_or(positive)
+            && self.id.is_none_or(VehicleTarget::valid_id)
             && self
                 .revision
-                .is_none_or(|r| self.id.is_some() && positive(r))
+                .is_none_or(|r| self.id.is_some() && VehicleTarget::valid_revision(r))
             && message::valid(&self.message)
     }
 }

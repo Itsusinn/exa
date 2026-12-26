@@ -5,10 +5,6 @@ use serde::{Deserialize, Serialize};
 
 const MAX: u64 = i64::MAX as u64;
 
-fn positive(value: u64) -> bool {
-    (1..=MAX).contains(&value)
-}
-
 /// Aiming and action data used for both preview and authoritative resolution.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleInteraction {
@@ -25,8 +21,21 @@ pub struct VehicleTarget {
 }
 
 impl VehicleTarget {
+    pub const MAX_ID: u64 = MAX;
+    pub const MAX_REVISION: u64 = MAX;
+    /// A driver must always be able to spend one more revision to leave.
+    pub const MAX_OCCUPIED_REVISION: u64 = Self::MAX_REVISION - 1;
+
+    pub fn valid_id(id: u64) -> bool {
+        (1..=Self::MAX_ID).contains(&id)
+    }
+
+    pub fn valid_revision(revision: u64) -> bool {
+        (1..=Self::MAX_REVISION).contains(&revision)
+    }
+
     pub fn valid(self) -> bool {
-        positive(self.id) && positive(self.revision)
+        Self::valid_id(self.id) && Self::valid_revision(self.revision)
     }
 }
 
@@ -56,6 +65,17 @@ pub enum VehicleAction {
     Leave {
         id: u64,
     },
+}
+
+impl VehicleAction {
+    /// Identity carried by the request. Creating a frame assigns its ID on success.
+    pub fn requested_id(self) -> Option<u64> {
+        match self {
+            Self::Inspect { id } | Self::Leave { id } => Some(id),
+            Self::Board { target } | Self::Operate { target, .. } => Some(target.id),
+            Self::PlaceFrame { .. } | Self::Close => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +154,7 @@ impl VehicleInteraction {
                     source,
                     inventory_revision,
                 } => valid_voxel(ground) && carried(source) && inventory_revision <= MAX,
-                Inspect { id } | Leave { id } => positive(id),
+                Inspect { id } | Leave { id } => VehicleTarget::valid_id(id),
                 Close => true,
                 Operate {
                     target,

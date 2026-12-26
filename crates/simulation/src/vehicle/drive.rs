@@ -5,8 +5,8 @@
 use super::{Blocked, Neighborhood, VehiclePose, MAX_STEP_DISTANCE, MAX_STEP_TURN};
 use crate::DT;
 use exa_model::{
-    player::PlayerInput,
-    vehicle::{VehicleAssembly, VehicleError, VehicleSlot},
+    player::{Body, PlayerInput},
+    vehicle::{VehicleAssembly, VehicleError, VehicleSlot, VehicleTarget},
 };
 use std::f32::consts::TAU;
 
@@ -49,6 +49,18 @@ impl DriveState {
 
     pub fn speed_mm_s(self) -> i32 {
         self.speed_mm_s
+    }
+
+    /// The driver's gaze is independent of the direction of travel.
+    pub fn driver_body(self) -> Body {
+        Body {
+            position: self.pose.driver_feet(),
+            velocity: self
+                .pose
+                .forward()
+                .map(|v| v * self.speed_mm_s as f32 / 1000.),
+            grounded: false,
+        }
     }
 }
 
@@ -96,6 +108,18 @@ pub struct DriveStep {
     pub boost: Boost,
     pub stop: Option<Stop>,
     pub impact: Option<Impact>,
+}
+
+impl DriveStep {
+    /// Use the new revision after validating the trial. On the final drive
+    /// keep the pose, fuel debit and impact, but stop before the reserved exit.
+    pub fn state_for_revision(&self, revision: u64) -> DriveState {
+        if revision == VehicleTarget::MAX_OCCUPIED_REVISION {
+            DriveState::parked(self.state.pose)
+        } else {
+            self.state
+        }
+    }
 }
 
 fn slow(speed: i32, decrement: i32) -> i32 {

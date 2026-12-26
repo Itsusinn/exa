@@ -1,7 +1,6 @@
 //! Live transfers only. Checkpoint projection and disconnect have different
 //! fallback rules and must never choose the destination of a normal Leave.
 use super::*;
-use exa_model::vehicle::VehicleSlot;
 use exa_simulation::vehicle::interaction::InteractionError;
 use fleet::Change;
 
@@ -16,18 +15,13 @@ impl VoxelWorld {
     fn seat_user(&self, id: u32) -> Outcome<&Player> {
         let p = &self.players[&id];
         let uuid = p.profile.uuid.ok_or(PROFILE)?;
-        if uuid == [0; 16]
-            || self
-                .players
-                .iter()
-                .any(|(&other, q)| other != id && q.profile.uuid == Some(uuid))
+        if !self.unique_driver_uuid(id, uuid)
             || self
                 .saved_players
                 .get(&uuid)
                 .is_some_and(|old| old.uuid != uuid)
             || self.frontier.fleet.tool_owner(&uuid).is_some()
-            || !(1..=100).contains(&p.character.hp)
-            || p.character.death_cause.is_some()
+            || !p.alive_for_driving()
         {
             return Err(PROFILE);
         }
@@ -107,8 +101,7 @@ impl VoxelWorld {
             || !fleet
                 .driven_by(id)
                 .is_some_and(|bound| std::ptr::eq(car, bound))
-            || p.character.body.position != car.state.pose.driver_feet()
-            || !matches!(car.assembly.durability(VehicleSlot::Seat), Some(1..))
+            || !car.has_seat_at(p.character.body.position)
         {
             return Err("你不在这辆车的驾驶座上。");
         }

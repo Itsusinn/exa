@@ -82,13 +82,7 @@ impl VoxelWorld {
         let result = self.apply_vehicle(&request);
         let p = self.players.get_mut(&id).expect("authenticated connection");
         let session = &mut p.actions.garage;
-        let requested = match request.action {
-            VehicleAction::Inspect { id } | VehicleAction::Leave { id } => Some(id),
-            VehicleAction::Operate { target, .. } | VehicleAction::Board { target } => {
-                Some(target.id)
-            }
-            _ => None,
-        };
+        let requested = request.action.requested_id();
         let success = result.is_ok();
         let (id, revision, message) = match result {
             Ok(done) => {

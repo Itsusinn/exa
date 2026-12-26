@@ -1,7 +1,6 @@
 //! Checkpoint projection and disconnect share the occupied-pose checks.
 //! Only disconnect commits a live seat change.
 use super::*;
-use exa_model::vehicle::VehicleSlot;
 use exa_simulation::vehicle::Blocked;
 use fleet::Vehicle;
 
@@ -66,25 +65,14 @@ impl VoxelWorld {
         let p = self.players.get(&id).context("unregistered driver")?;
         let uuid = p.profile.uuid.context("anonymous driver")?;
         anyhow::ensure!(
-            uuid != [0; 16]
-                && self
-                    .players
-                    .iter()
-                    .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
-                && p.life_phase() == LifePhase::Alive
-                && (1..=100).contains(&p.character.hp)
-                && p.character.death_cause.is_none(),
+            self.unique_driver_uuid(id, uuid) && p.alive_for_driving(),
             "invalid or duplicate driver profile"
         );
         // An offline record can predate succession. The live life and roster
         // are authoritative, just as in captured_survival.
         self.check_returning_profile(uuid, p.character.life)?;
-        // An impact may have disabled an axle. Do not require propulsion.
         anyhow::ensure!(
-            car.assembly
-                .durability(VehicleSlot::Seat)
-                .is_some_and(|hp| hp > 0)
-                && p.character.body.position == car.state.pose.driver_feet(),
+            car.has_seat_at(p.character.body.position),
             "invalid driver seat"
         );
         Ok(uuid)
