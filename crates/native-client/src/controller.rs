@@ -4,11 +4,12 @@ use crate::{
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
     inspection,
     inventory::{Chest, Inventory, Shortcut},
-    terrain, utility, Command, CommandError, Destination, Flow, Frame, Host, Scope,
+    terrain, utility, CommandError, Destination, Flow, Frame, Host, Scope,
 };
-use exa_client::session::{FrontierEvents, SubmittedEdit};
+use exa_client::session::FrontierEvents;
 use std::time::Instant;
 
+mod commands;
 mod feedback;
 pub use feedback::{ActionNotice, Contact, Feedback};
 mod startup;
@@ -339,75 +340,6 @@ impl Controller {
         self.consume(out)
     }
 
-    pub fn dispatch(&mut self, scope: Scope, command: Command) -> Effects<'static> {
-        let result = if self.context.focused
-            && (!matches!(command, Command::Craft(_)) || self.context.panel == Panel::Craft)
-            && (!matches!(command, Command::EditBlock { .. } | Command::SelectSlot(_))
-                || self.capture() == Capture::Captured)
-        {
-            self.submit(scope, command)
-        } else {
-            Err(CommandError::Unavailable)
-        };
-        Effects {
-            dispatch: Some(result),
-            ..self.sync()
-        }
-    }
-
-    fn submit(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
-        if scope != self.host.frame().scope || self.capture() != Capture::Captured {
-            return self.host.dispatch(scope, command);
-        }
-        let edit = match &command {
-            Command::EditBlock { .. } => true,
-            Command::Inventory(action) if action.world_request() => false,
-            _ => return self.host.dispatch(scope, command),
-        };
-        let result = self.host.dispatch_with_edit(scope, command);
-        let now = Instant::now();
-        match &result {
-            Err(error) => {
-                let message = match error {
-                    CommandError::NotSent(e) if e.starts_with("未瞄准") => {
-                        "未发送 · 靠近并瞄准方块表面"
-                    }
-                    CommandError::NotSent(e) if e.starts_with("请按 J") => {
-                        "未发送 · 按 J 准备塔体设计"
-                    }
-                    CommandError::Unavailable if edit => "未发送 · 等快捷栏同步后再试",
-                    CommandError::Stale => "未发送 · 目标或物品已变化，请重选",
-                    _ => "未发送 · 检查连接，稍后重试",
-                };
-                self.observer.report(ActionNotice::Problem(message), now);
-            }
-            Ok(Some(SubmittedEdit::Block {
-                target,
-                face,
-                place,
-                yaw,
-            })) => {
-                self.observer.observe(
-                    &self.host.frame(),
-                    feedback::Intent::Edit {
-                        target: *target,
-                        face: *face,
-                        place: *place,
-                        yaw: *yaw,
-                    },
-                    now,
-                );
-            }
-            Ok(Some(SubmittedEdit::Equipment)) => self
-                .observer
-                .report(ActionNotice::Waiting("设备操作已提交，等待同步…"), now),
-            Ok(None) => self
-                .observer
-                .report(ActionNotice::Waiting("行动已提交，等待确认…"), now),
-        }
-        result.map(|_| ())
-    }
-
     pub fn take_frontier_events(&mut self) -> FrontierEvents {
         self.host.take_frontier_events()
     }
@@ -533,98 +465,5 @@ impl Controller {
         }
         self.host.sync_slot(&mut self.input);
         self.consume(out)
-    }
-
-    fn consume<'a>(&mut self, out: input::Output<'a>) -> Effects<'a> {
-        use input::Command as Key;
-        // Every input event and sync (including each tick) ends the shared HUD/renderer query.
-        self.crosshair.take();
-        self.preview_suppressed = self.input.shift_held()
-            && (self.preview_suppressed || out.command.is_some() || self.frame().world.flying);
-        self.update_preview(false);
-        if out.release_controls {
-            self.gesture = None;
-            self.observer = Default::default();
-
-            self.host.release_inputs();
-        } else if out.cancel_route {
-            self.host.cancel_route();
-        }
-        if self.context.route_active {
-            self.host.sync_route(&mut self.input, &mut self.context);
-        }
-        let mut effects = Effects {
-            cursor: out.cursor,
-            cancel_route: out.cancel_route,
-            ..Effects::default()
-        };
-        if let Some(command) = out.command {
-            let scope = self.host.frame().scope;
-            let view = self.input.view();
-            let action = match command {
-                // A read-only scene cannot submit edits or change slots. Avoid retry prompts.
-                Key::Mine | Key::Place | Key::SelectSlot(_) | Key::TogglePipe | Key::Rotate
-                    if self.context.world.is_some_and(|world| world.demo) =>
-                {
-                    return effects;
-                }
-                Key::TogglePipe | Key::PipePoint | Key::Rotate => {
-                    effects.dispatch = Some(self.host.industry_key(view, command));
-                    self.host.sync_route(&mut self.input, &mut self.context);
-                    return effects;
-                }
-                Key::Mine | Key::Place => {
-                    let place = command == Key::Place;
-                    self.gesture = Some(if place { Gesture::Place } else { Gesture::Mine });
-                    Command::EditBlock {
-                        yaw: view.yaw,
-                        pitch: view.pitch,
-                        place,
-                    }
-                }
-                Key::SelectSlot(slot) => Command::SelectSlot(slot),
-                _ => {
-                    let inventory = self
-                        .inventory()
-                        .and_then(|i| i.shortcut(self.context.panel, command));
-                    if inventory == Some(Shortcut::Unavailable) && self.context.panel == Panel::None
-                    {
-                        let reason = match command {
-                            Key::Gather | Key::ClaimProvisions | Key::UseSlot(_)
-                                if self.inventory().is_some_and(|v| v.provision_pending()) =>
-                            {
-                                return effects;
-                            }
-                            Key::UseSlot(i)
-                                if self
-                                    .inventory()
-                                    .and_then(|v| v.portion(i))
-                                    .is_some_and(|p| p.gain == 0) =>
-                            {
-                                "已经满了，无需使用。"
-                            }
-                            Key::Interact => "未找到目标 · 靠近并瞄准容器或设备再按 E",
-                            Key::Gather => "未找到采集点 · 瞄准近处水面、草地或树叶再按 H",
-                            Key::UseSlot(_) => "快捷栏为空 · 选中食物或饮用水再按 U",
-                            _ => "当前无法操作，请稍后重试",
-                        };
-                        self.observer
-                            .report(ActionNotice::Problem(reason), Instant::now());
-                    }
-                    effects.intent = Some(Intent {
-                        scope,
-                        view,
-                        command,
-                        inventory,
-                    });
-                    return effects;
-                }
-            };
-            effects.dispatch = Some(self.submit(scope, action));
-            if matches!(command, Key::SelectSlot(_)) {
-                self.host.sync_slot(&mut self.input);
-            }
-        }
-        effects
     }
 }
