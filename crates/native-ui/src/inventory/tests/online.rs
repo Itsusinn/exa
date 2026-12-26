@@ -2,6 +2,7 @@
 mod aid;
 mod pages;
 mod scales;
+mod target;
 
 use super::*;
 use exa_native_client::input::{Button, Direction};
@@ -32,7 +33,7 @@ impl Driver {
         }
     }
 
-    fn open_chest(&mut self) -> [i32; 3] {
+    fn aim_chest(&mut self) -> [i32; 3] {
         for edge in [Edge::Press, Edge::Release] {
             let _ = self
                 .game
@@ -56,6 +57,11 @@ impl Driver {
             },
             false,
         );
+        target
+    }
+
+    fn open_chest(&mut self) -> [i32; 3] {
+        let target = self.aim_chest();
         self.key(Key::E);
         assert_eq!(self.panel, Panel::RequestingChest);
         self.wait(|f| {

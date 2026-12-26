@@ -10,7 +10,7 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-pub use blocks::{narrow_pit, BlockHint, Blocked, Placement};
+pub use blocks::{narrow_pit, BlockHint, Blocked, Harvest, Placement};
 pub use exa_client::presentation::{equipment_ports, process_capacity_m3};
 pub(super) use route::State;
 pub use route::{Anchor, Operation, Receipt, Request, Route};

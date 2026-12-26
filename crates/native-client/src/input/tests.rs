@@ -164,12 +164,16 @@ fn physical_movement_aliases_modifiers_and_consumed_releases() {
     let step = input.take_frame().unwrap();
     assert_eq!((step.forward, step.strafe), (1.0, 0.0));
     assert!(step.jump && step.descend && step.sprint);
+    assert!(input.shift_held());
     for key in [W, A, ShiftRight, Space, CtrlRight] {
         let _ = input.event(keyboard(key, key, Edge::Release), true);
     }
     let step = input.take_frame().unwrap();
     assert_eq!((step.forward, step.strafe), (1.0, 1.0));
     assert!(!step.jump && step.descend && !step.sprint);
+    assert!(input.shift_held());
+    let _ = input.event(keyboard(ShiftLeft, ShiftLeft, Edge::Release), true);
+    assert!(!input.shift_held() && !input.take_frame().unwrap().descend);
     let _ = press(&mut input, S);
     assert_eq!(input.take_frame().unwrap().forward, 0.0);
     let _ = input.event(keyboard(Arrow(Up), Arrow(Up), Edge::Release), false);
@@ -334,6 +338,7 @@ fn blur_seat_death_and_source_changes_drop_unconsumed_actions_and_holds() {
             _ => next.focus = Focus::Text,
         }
         let out = input.sync(next);
+        assert!(!input.shift_held());
         assert!(out.release_controls);
         assert_eq!(out.cursor, None);
         assert_eq!(input.capture(), Capture::Free);

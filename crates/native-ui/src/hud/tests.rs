@@ -5,6 +5,7 @@ use crate::{theme, Menu};
 use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton};
 use exa_client::session::Model;
 use exa_native_client::{
+    industry::{BlockHint, Harvest},
     input::{self, Button, Edge},
     settings::{Startup, UiScale},
 };
@@ -70,6 +71,20 @@ fn key(key: Key) -> Vec<Event> {
 }
 
 impl Driver {
+    fn aim(&mut self, block: u8, harvest: Harvest) {
+        let cell = [1, if harvest == Harvest::Floor { 0 } else { 2 }, 3];
+        self.world
+            .terrain
+            .apply_chunk([0; 3], &[exa_protocol::AIR; 4096]);
+        self.world.terrain.set(cell, block);
+        self.block = Some(BlockHint {
+            cell,
+            block,
+            harvest: Some(harvest),
+            place: None,
+        });
+    }
+
     fn new() -> Self {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -237,14 +252,14 @@ impl Driver {
 #[test]
 fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
     let mut d = Driver::new();
+    d.aim(exa_protocol::BIRCH_WOOD, Harvest::Available);
     d.block = Some(exa_native_client::industry::BlockHint {
-        collect: Some(exa_protocol::BIRCH_WOOD),
         place: Some(exa_native_client::industry::Placement {
             cell: [0; 3],
             block: exa_protocol::PLANK,
             blocked: None,
         }),
-        ..Default::default()
+        ..d.block.unwrap()
     });
     d.idle();
     assert!(d.labels.contains("首击不采集") && d.labels.contains("Esc 释放鼠标"));
@@ -260,7 +275,9 @@ fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
         "Offline controller offered an edit"
     );
     d.idle();
-    assert!(d.labels.contains("左键采集白桦原木") && d.labels.contains("右键放置木板（消耗 1）"));
+    assert!(d.labels.contains("左键采集    右键放置木板（消耗 1）"));
+    assert_eq!(d.labels.matches("白桦原木").count(), 1);
+    assert!(d.labels.contains("可采集 ×1"));
     for text in [
         "铺管 · 右键选起点",
         "储罐 · 位置被占用",
@@ -273,11 +290,12 @@ fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
         };
         let _ = d.layout(vec![], Some((hint, None)), |_| {});
         assert!(d.labels.contains(text));
+        assert!(!d.labels.contains("白桦原木"));
         assert!(!d.labels.contains("左键采集") && !d.labels.contains("右键放置"));
     }
     d.panel = Panel::Inventory;
     d.idle();
-    assert!(!d.labels.contains("右键放置"));
+    assert!(!d.labels.contains("右键放置") && !d.labels.contains("白桦原木"));
     d.panel = Panel::None;
     d.focused = false;
     d.idle();
@@ -285,6 +303,7 @@ fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
     d.focused = true;
     d.demo = true;
     d.idle();
+    assert!(!d.labels.contains("白桦原木"));
     assert!(!d.labels.contains("左键采集") && !d.labels.contains("右键放置"));
 }
 
@@ -1219,7 +1238,7 @@ fn pit_driver() -> Driver {
     d.block = Some(BlockHint {
         cell: [4, 1, 4],
         block: STONE,
-        collect: Some(STONE),
+        harvest: Some(Harvest::Available),
         place: Some(Placement {
             cell: [4, 2, 4],
             block: STONE,

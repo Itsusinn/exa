@@ -18,7 +18,94 @@ fn visible(out: &FullOutput, needle: &str) -> Rect {
         );
         return s.clip_rect;
     }
-    panic!("Required HUD text missing");
+    panic!("Missing HUD label: {needle}");
+}
+
+fn shift(d: &mut Driver, edge: Edge) {
+    let key = input::Key::ShiftLeft;
+    let _ = d.game.event(
+        input::Event::Key {
+            physical: key,
+            logical: key,
+            edge,
+            modifiers: Default::default(),
+        },
+        edge == Edge::Release,
+    );
+}
+
+#[test]
+fn cards_follow_the_surface_and_login_catalog_without_retaining_details() {
+    use exa_protocol::{FurnitureFacing, FurnitureKind, CHEST, STONE};
+    let mut d = Driver::new();
+    d.redraw = true;
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    let mut rows: Vec<_> = d
+        .world
+        .item_registry
+        .take()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    let id = "exa:furniture/chair";
+    rows.iter_mut().find(|r| r.id == id).unwrap().name = "木椅".into();
+    d.world.item_registry = Some(rows.try_into().unwrap());
+    for i in [1, 34] {
+        d.world.inventory.slots[i] = Some(InventoryEntry {
+            item_id: id.into(),
+            quantity: 3,
+            instance: None,
+        });
+    }
+    d.aim(
+        FurnitureKind::Chair.block(FurnitureFacing::NegX),
+        Harvest::Available,
+    );
+    d.idle();
+    assert!(d.labels.contains("木椅") && d.labels.contains("Shift 详情"));
+    shift(&mut d, Edge::Press);
+    d.idle();
+    assert!(d.labels.contains("随身 6    坐标 1, 2, 3") && !d.labels.contains("Shift 详情"));
+    for (block, harvest, name, summary) in [
+        (
+            FurnitureKind::MedicalCabinet.block(FurnitureFacing::PosX),
+            Harvest::EmptyFirst { bag_full: true },
+            "医疗柜",
+            "背包已满 · 拆前须取空",
+        ),
+        (
+            CHEST,
+            Harvest::EmptyFirst { bag_full: false },
+            "箱子",
+            "取空后可拆回 ×1",
+        ),
+        (STONE, Harvest::Floor, "石块", "世界底层 · 不可采集"),
+        (STONE, Harvest::Full, "石块", "背包已满 · 无法采集"),
+    ] {
+        d.aim(block, harvest);
+        d.idle();
+        assert!(d.labels.contains(name) && d.labels.contains(summary));
+        assert!(d.labels.contains("随身 0") && !d.labels.contains("左键采集"));
+    }
+    d.block = None;
+    d.idle();
+    assert!(!d.labels.contains("坐标") && !d.labels.contains("石块"));
+    d.aim(STONE, Harvest::Available);
+    d.idle();
+    assert!(d.labels.contains("坐标"));
+    shift(&mut d, Edge::Release);
+    d.idle();
+    assert!(!d.labels.contains("坐标") && d.labels.contains("Shift 详情"));
+    d.world.terrain.set([1, 2, 3], exa_protocol::AIR);
+    d.idle();
+    assert!(!d.labels.contains("Shift 详情") && !d.labels.contains("左键采集"));
+    d.aim(STONE, Harvest::Available);
+    let _ = d.game.release();
+    d.idle();
+    assert!(!d.labels.contains("Shift 详情") && d.labels.contains("首击不采集"));
 }
 
 fn critical(d: &mut Driver, clock: WorldClock) {
@@ -297,19 +384,20 @@ fn narrow_shortcuts_keep_full_names_and_cost() {
         assert!(pipe.top() > 148. && pipe.bottom() < 230.);
         assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == text && t.galley.rows.len() > 1)));
     });
+    d.aim(exa_protocol::BIRCH_WOOD, Harvest::Available);
     d.block = Some(exa_native_client::industry::BlockHint {
-        collect: Some(exa_protocol::BIRCH_WOOD),
         place: Some(exa_native_client::industry::Placement {
             cell: [0; 3],
             block: exa_protocol::BIRCH_LEAVES,
             blocked: None,
         }),
-        ..Default::default()
+        ..d.block.unwrap()
     });
     for dpi in [1., 1.25] {
         d.dpi = dpi;
         let _ = d.layout(vec![], None, |out| {
-            let rect = visible(out, "左键采集白桦原木");
+            let rect = visible(out, "左键采集");
+            assert!(visible(out, "白桦原木").bottom() < rect.top());
             assert_eq!(rect, visible(out, "右键放置白桦树叶（消耗 1）"));
         });
     }
@@ -485,7 +573,8 @@ fn pit_and_blocked_cost() -> anyhow::Result<()> {
                 "右键垫脚",
                 "挖台阶",
                 "角色挡住了位置",
-                "左键采集石块",
+                "左键采集",
+                "可采集 ×1",
                 "石块 ×1 暂不可放",
                 "自己挡住",
             ] {
@@ -493,6 +582,76 @@ fn pit_and_blocked_cost() -> anyhow::Result<()> {
             }
             frame = out.clone();
         });
+        probe.capture(
+            &d.ctx,
+            &mut frame,
+            name,
+            pixels,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires Vulkan, CJK fonts and a fresh EXA_HOST_TEST_DIR"]
+fn target_with_competing_warnings() -> anyhow::Result<()> {
+    let mut probe = pollster::block_on(crate::painter::Probe::isolated("warnings"))?;
+    let mut d = Driver::new();
+    d.ctx = Context::default();
+    theme::style(&d.ctx);
+    theme::fonts::install_for_test(&d.ctx)?;
+    d.settings.scale = UiScale::Percent125;
+    critical(&mut d, WorldClock::default());
+    d.world.flying = false;
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.rest = None;
+    n.wounds[0].bleeding = 2;
+    n.wounds[0].damage = 20;
+    d.aim(exa_protocol::BIRCH_WOOD, Harvest::Available);
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    shift(&mut d, Edge::Press);
+    for (name, pixels, dpi) in [("wide", [1280, 800], 1.5), ("narrow", [430, 370], 1.25)] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        let mut frame = FullOutput::default();
+        let mut card = Rect::NOTHING;
+        let _ = d.layout(vec![], None, |out| {
+            let title = visible(out, "白桦原木");
+            let info = visible(out, "坐标");
+            let center = vec2(pixels[0] as f32, pixels[1] as f32) / (2. * out.pixels_per_point);
+            let bounds = title.union(info);
+            card = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.rect.contains_rect(bounds) => Some(r.rect),
+                    _ => None,
+                })
+                .unwrap();
+            assert!((card.center().x - center.x).abs() < 0.1);
+            assert!(card.bottom() < center.y - 12.);
+            for text in [
+                "生命垂危",
+                "饱食 0%",
+                "第 1 天",
+                "F1 收起",
+                "失温 · 5 秒后扣血",
+                "脱水且饥饿",
+                "流血 ·",
+                "32°C",
+            ] {
+                assert!(visible(out, text).bottom() < center.y - 12.);
+            }
+            assert!(visible(out, "左键采集").top() > center.y + 12.);
+            visible(out, "耐久 1/60");
+            frame = out.clone();
+        });
+        assert!(!d.hud.consumes(Some(card.center())));
+        assert!(d.hud.regions.iter().all(|r| !r.intersects(card)));
         probe.capture(
             &d.ctx,
             &mut frame,

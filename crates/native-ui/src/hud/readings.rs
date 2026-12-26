@@ -255,17 +255,19 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     };
     let target = match view.target {
         Some(Target::Equipment { .. }) => Some("E 查看设备".to_owned()),
+        Some(Target::Container(pos)) if view.block.is_some_and(|b| b.cell == pos) => {
+            view.block.and_then(|b| b.harvest).map(|_| "E 打开".into())
+        }
         Some(Target::Container(pos)) => Some(format!(
             "E 打开{}",
             name(m.terrain.get(pos)).unwrap_or("容器")
         )),
         None => None,
     };
-    let collect = view
-        .block
-        .and_then(|b| b.collect)
-        .and_then(name)
-        .map(|item| format!("左键采集{item}"));
+    let collect = view.block.and_then(|b| {
+        (b.harvest == Some(exa_native_client::industry::Harvest::Available))
+            .then(|| "左键采集".to_owned())
+    });
     let place = view.block.and_then(|b| b.place).and_then(|p| {
         use exa_native_client::industry::Blocked;
         let item = name(p.block)?;

@@ -42,6 +42,12 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 Linux 隔离实窗使用虚拟输入，覆盖首击控制、采放、开箱、漫游走跳与碰撞、背包、菜单和返回首页。[单人生存回环与 Vulkan 回读](crates/native-ui/src/crafting/tests/online.rs)覆盖松木制板、采果、操作拒绝和背包变化。分区布局以纯色背景检查 1280×800 的 1.875 倍和 430×370 的 1.25 倍画面。多风险画面采用合成状态，另用[急救回环](crates/native-ui/src/inventory/tests/online/aid.rs)检查实际包扎。Windows、实体键鼠与双客户端实窗仍待验收。
 
+### 准星目标信息（WAILA）
+
+[顶部卡片](crates/native-ui/src/hud/target.rs)按当前视角的[首个可见方块](crates/native-client/src/host/industry/blocks.rs)和本次登录物品表显示名称、图标与采集条件。按住 Shift 查看随身数量和坐标，保留飞行下降。瞄准界面沿用现有交互距离、家具分件和遮挡判定。窄窗让卡片与两侧读数分行，空间紧张时保留生命和食水数字。
+
+Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/target.rs)检查瞄准、移开、失焦及两名玩家各自的按键。Vulkan 纯色背景回读覆盖 1280×800 原比例及 1.875 倍、430×370 的 1.25 倍，另以模拟伤势检查并发预警。未验证 Windows 或实体键鼠。
+
 ## 待验收
 
 - [ ] **实机键鼠与窗口**　离线漫游和单人游戏中检查行走、跳跃、碰撞、鼠标捕获与释放、菜单和聊天输入隔离。切换 DPI、缩放窗口、最小化、失焦再返回，确认画面、焦点和按键状态恢复正常。

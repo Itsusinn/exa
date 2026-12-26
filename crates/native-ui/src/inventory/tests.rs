@@ -43,11 +43,15 @@ impl Driver {
             (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
         })
         .unwrap();
+        Self::launch(start, online.then(|| dir.join("id")))
+    }
+
+    fn launch(start: Startup, identity: Option<PathBuf>) -> Self {
         let (mut game, file) =
             Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
         let _ = game.focus(true);
-        if online {
-            assert!(game.set_identity_path(dir.join("id")));
+        if let Some(path) = identity {
+            assert!(game.set_identity_path(path));
             let _ = game.menu_presented();
             let _ = game.menu_presented();
         }
@@ -101,7 +105,18 @@ impl Driver {
             pass.frame.world = model;
         }
         let settings = exa_native_client::settings::Settings::default();
-        let view = hud::View::new(&self.game, pass.panel(), &settings);
+        let mut view = hud::View::new(&self.game, pass.panel(), &settings);
+        if pass.panel() == Panel::None && frame.connected {
+            let options = exa_native_client::weather::Options {
+                settings: &settings,
+                focused: true,
+                menu_visible: false,
+                gi_ready: false,
+            };
+            view.weather = exa_native_client::weather::Driver::default()
+                .present(&self.game, options, 0., None)
+                .map(|p| p.weather);
+        }
         let mut hud = self.hud.begin(&self.ctx, &frame, &mut raw, view);
         assert!(!raw.events.iter().any(|e| matches!(e, Event::Key { .. })));
         #[cfg(not(feature = "gpu"))]

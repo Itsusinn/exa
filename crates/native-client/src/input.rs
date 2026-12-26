@@ -218,6 +218,12 @@ impl Input {
         self.capture
     }
 
+    pub(crate) fn shift_held(&self) -> bool {
+        [Key::ShiftLeft, Key::ShiftRight]
+            .iter()
+            .any(|key| self.keys.get(key) == Some(&true))
+    }
+
     /// Call on explicit release, capture loss or window close. Focus restoration never captures automatically.
     pub fn release(&mut self) -> Output<'static> {
         self.keys.clear();
@@ -392,7 +398,7 @@ impl Input {
             step.forward = axis(held(W, Arrow(Up)), held(S, Arrow(Down)));
             step.strafe = axis(held(D, Arrow(Right)), held(A, Arrow(Left)));
             step.jump = down(Space);
-            step.descend = held(ShiftLeft, ShiftRight);
+            step.descend = self.shift_held();
             step.sprint = held(CtrlLeft, CtrlRight);
             step.attack = std::mem::take(&mut self.attack);
             step.pickup = std::mem::take(&mut self.pickup);

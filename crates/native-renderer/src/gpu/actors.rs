@@ -603,7 +603,7 @@ fn oriented_guide_parts_fit_alongside_a_full_particle_pool() {
         let aim = BlockHint {
             cell: [-32768, 1, 1],
             block,
-            collect: None,
+            harvest: None,
             place: Some(Placement {
                 cell: [-32768, 1, 2],
                 block,

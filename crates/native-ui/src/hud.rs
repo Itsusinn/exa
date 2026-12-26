@@ -17,6 +17,7 @@ mod goals;
 pub(crate) use goals::opening_recipe;
 mod readings;
 mod survival;
+mod target;
 #[cfg(test)]
 mod tests;
 mod utility;
@@ -65,6 +66,7 @@ pub struct View<'a> {
     pub gather: Option<Gather>,
     provision_pending: bool,
     block: Option<exa_native_client::industry::BlockHint>,
+    details: bool,
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
     pub weather: Option<exa_native_client::weather::Weather>,
@@ -87,6 +89,7 @@ impl<'a> View<'a> {
             gather: items.as_ref().and_then(|i| i.gather_hint()),
             provision_pending: game.inventory().is_some_and(|i| i.provision_pending()),
             block: items.as_ref().and_then(|_| game.block_hint()),
+            details: game.target_details_held(),
             hint: None,
             utility: None,
             weather: None,
@@ -286,7 +289,7 @@ impl Hud {
         ctx: &Context,
         frame: &'a Frame<'w>,
         raw: &mut RawInput,
-        view: View<'a>,
+        mut view: View<'a>,
     ) -> Pass<'a, 'w> {
         let previous = self.epoch;
         let close = self.sync(ctx, frame, raw.focused);
@@ -294,6 +297,10 @@ impl Hud {
             raw.events.clear();
         }
         self.regions.clear();
+        // Reject stale surface data for both the card and the crosshair.
+        view.block = view
+            .block
+            .filter(|hit| frame.world.terrain.get(hit.cell) == hit.block);
         self.modal_scope = (close.is_none() && self.consumes(None)).then_some(frame.scope);
         let click = self.journal.keys(raw, !frame.demo);
         Pass {

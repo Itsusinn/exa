@@ -252,6 +252,11 @@ impl Controller {
         self.input.capture()
     }
 
+    /// Observe the same held keys as flight without consuming input edges.
+    pub fn target_details_held(&self) -> bool {
+        self.input.shift_held()
+    }
+
     /// Consume at most one pose per frame. Pickup takes priority over a simultaneous attack.
     pub fn take_gesture(&mut self) -> Option<Gesture> {
         self.gesture

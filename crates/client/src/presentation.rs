@@ -9,6 +9,24 @@ pub use exa_simulation::equipment::{
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
 
+/// Living actors can obscure a caption even though they do not stop the edit ray.
+pub fn actor_in_front(model: &Client3d, yaw: f32, pitch: f32, distance: f32) -> bool {
+    use exa_simulation::{equipment::ray_box, targeting::resident::actor_bounds, EYE_HEIGHT};
+    let [x, y, z] = model.body.position;
+    let eye = [x, y + EYE_HEIGHT, z];
+    let direction = [
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        -yaw.cos() * pitch.cos(),
+    ];
+    model.actors.iter().any(|actor| {
+        actor.hp > 0
+            && actor.id != model.player_id
+            && ray_box(eye, direction, actor_bounds(actor.position))
+                .is_some_and(|(t, _)| t <= distance)
+    })
+}
+
 /// A clear ray can still miss a vehicle corner or a resident's reserved standing cell.
 pub fn frontier_occupies(model: &Client3d, cell: [i32; 3], block: u8) -> bool {
     use exa_simulation::{equipment::CollisionBox, targeting::resident::actor_bounds};

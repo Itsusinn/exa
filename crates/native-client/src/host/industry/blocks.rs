@@ -1,7 +1,7 @@
 //! Read-only crosshair suggestions. The server validates every edit against its own snapshot.
 use crate::input::View;
 use exa_client::{
-    presentation::{overlaps_block, InteractionObstacles},
+    presentation::{actor_in_front, overlaps_block, InteractionObstacles},
     session::Model,
 };
 use exa_protocol::{
@@ -64,11 +64,23 @@ pub fn narrow_pit(m: &Model) -> bool {
         })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Harvest {
+    Available,
+    Floor,
+    Full,
+    /// Closed containers reveal neither contents nor emptiness.
+    EmptyFirst {
+        bag_full: bool,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockHint {
     pub cell: [i32; 3],
     pub block: u8,
-    pub collect: Option<u8>,
+    /// None for an obscured or unmapped surface. Placement keeps its own blockers.
+    pub harvest: Option<Harvest>,
     pub place: Option<Placement>,
 }
 
@@ -85,22 +97,33 @@ impl BlockHint {
         } else {
             InteractionObstacles::default()
         };
-        let hit = obstacles.target_block(&m.terrain, m.body.position, view.yaw, view.pitch)?;
+        let hit = obstacles.target(&m.terrain, m.body.position, view.yaw, view.pitch)?;
+        if hit.equipment.is_some() {
+            return None;
+        }
         let block = m.terrain.get(hit.position);
-        // A closed container's contents are private. Offer opening it instead of assuming it is empty.
-        let collect = (hit.position[1] > 0 && !container_block(block))
-            .then(|| registry.block_item_id(block))
-            .flatten()
-            .filter(|id| {
-                m.inventory.slots.iter().any(|slot| {
+        let harvest = registry
+            .block_item_id(block)
+            .filter(|_| !actor_in_front(m, view.yaw, view.pitch, hit.distance))
+            .map(|id| {
+                if hit.position[1] <= 0 {
+                    return Harvest::Floor;
+                }
+                let bag_full = !m.inventory.slots.iter().any(|slot| {
                     slot.as_ref().is_none_or(|s| {
-                        s.item_id == *id
+                        s.item_id == id
                             && s.instance.is_none()
                             && s.quantity < registry.stack_limit(id)
                     })
-                })
-            })
-            .map(|_| block);
+                });
+                if container_block(block) {
+                    Harvest::EmptyFirst { bag_full }
+                } else if bag_full {
+                    Harvest::Full
+                } else {
+                    Harvest::Available
+                }
+            });
         let slot = usize::from(m.inventory.selected);
         let place = m
             .inventory
@@ -121,7 +144,7 @@ impl BlockHint {
         Some(Self {
             cell: hit.position,
             block,
-            collect,
+            harvest,
             place,
         })
     }
@@ -166,7 +189,7 @@ mod tests {
             BlockHint {
                 cell: CELL,
                 block: BIRCH_WOOD,
-                collect: Some(BIRCH_WOOD),
+                harvest: Some(Harvest::Available),
                 place: Some(Placement {
                     cell: [-3, 2, 8],
                     block: PLANK,
@@ -196,7 +219,7 @@ mod tests {
             BlockHint {
                 cell: [-3, 2, 9],
                 block: STONE,
-                collect: Some(STONE),
+                harvest: Some(Harvest::Available),
                 place: Some(Placement {
                     cell: [-3, 2, 10],
                     block: PLANK,
@@ -205,7 +228,12 @@ mod tests {
             }
         );
         m.terrain.set([-3, 2, 9], CHEST);
-        assert_eq!(hint(&m).collect, None);
+        assert_eq!(
+            hint(&m).harvest,
+            Some(Harvest::EmptyFirst { bag_full: false })
+        );
+        m.terrain.set([-3, 2, 9], 255);
+        assert!(BlockHint::read(&m, AIM).is_none());
     }
 
     #[test]
@@ -214,9 +242,27 @@ mod tests {
         let mut food = m.inventory.slots[0].clone().unwrap();
         food.item_id = RATION.into();
         m.inventory.slots.fill(Some(food));
-        assert_eq!(BlockHint::read(&m, AIM).unwrap().collect, None);
+        let harvest = |m: &Model| BlockHint::read(m, AIM).unwrap().harvest;
+        assert_eq!(harvest(&m), Some(Harvest::Full));
+        m.terrain.set(CELL, CHEST);
+        assert_eq!(harvest(&m), Some(Harvest::EmptyFirst { bag_full: true }));
+        m.terrain.set(CELL, BIRCH_WOOD);
+        let id = "exa:birch_wood";
+        let limit = m.item_registry.as_ref().unwrap().stack_limit(id);
+        let last = m.inventory.slots.last_mut().unwrap().as_mut().unwrap();
+        last.item_id = id.into();
+        last.quantity = limit;
+        assert_eq!(harvest(&m), Some(Harvest::Full));
+        m.inventory
+            .slots
+            .last_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .quantity -= 1;
+        assert_eq!(harvest(&m), Some(Harvest::Available));
         m.inventory.slots[1] = None;
-        assert_eq!(BlockHint::read(&m, AIM).unwrap().collect, Some(BIRCH_WOOD));
+        assert_eq!(harvest(&m), Some(Harvest::Available));
         m.body.position[2] = 14.;
         assert_eq!(BlockHint::read(&m, AIM), None);
         m.body.position[2] = 10.5;
@@ -225,9 +271,36 @@ mod tests {
             yaw: 0.,
             pitch: -1.5,
         };
-        assert_eq!(BlockHint::read(&m, down).unwrap().collect, None);
+        assert_eq!(
+            BlockHint::read(&m, down).unwrap().harvest,
+            Some(Harvest::Floor)
+        );
         m.terrain = exa_simulation::grid::Grid::unknown();
         assert_eq!(BlockHint::read(&m, AIM), None);
+    }
+
+    #[test]
+    fn furniture_gaps_and_rotated_storage_use_the_first_visible_part() {
+        use exa_protocol::{FurnitureFacing, FurnitureKind};
+        let mut m = sample();
+        let cell = [-3, 2, 8];
+        let table = FurnitureKind::Table.block(FurnitureFacing::NegX);
+        m.terrain.set(cell, table);
+        let hit = |m: &Model| BlockHint::read(m, AIM).unwrap();
+        assert_eq!(hit(&m).cell, CELL);
+        m.body.position[1] += 0.17;
+        assert_eq!((hit(&m).cell, hit(&m).block), (cell, table));
+        assert_eq!(hit(&m).harvest, Some(Harvest::Available));
+        for facing in FurnitureFacing::ALL {
+            let cabinet = FurnitureKind::MedicalCabinet.block(facing);
+            m.terrain.set(cell, cabinet);
+            let visible = hit(&m);
+            assert_eq!(visible.block, cabinet);
+            assert_eq!(
+                visible.harvest,
+                Some(Harvest::EmptyFirst { bag_full: false })
+            );
+        }
     }
 
     #[test]
@@ -254,7 +327,18 @@ mod tests {
             max_hp: 10,
         });
         assert_eq!(place(&m).blocked, Some(Blocked::Actor));
+        assert_eq!(BlockHint::read(&m, view).unwrap().harvest, None);
+        m.actors[0].position[0] = 0.5;
+        assert_eq!(
+            BlockHint::read(&m, view).unwrap().harvest,
+            Some(Harvest::Available)
+        );
+        m.actors[0].position[0] = -1.5;
         m.actors[0].hp = 0;
+        assert_eq!(
+            BlockHint::read(&m, view).unwrap().harvest,
+            Some(Harvest::Available)
+        );
         assert_eq!(place(&m), p);
         assert_eq!(obstruction(&m, [0, 2, 10], STONE), Some(Blocked::Occupied));
     }

@@ -1,4 +1,4 @@
-use super::{readings, Capture, Pass};
+use super::{readings, target::Card, Capture, Pass};
 use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER, SURFACE};
 use crate::{icons, vitals};
 use egui::{pos2, vec2, Color32, Rect, Stroke, StrokeKind, Ui};
@@ -19,7 +19,7 @@ pub(super) fn line(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
     );
 }
 
-fn reading(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
+pub(super) fn reading(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
     // Font hinting rounds each glyph at the active DPI. Check the scaled line again.
     let mut size = size.min(rect.height() * 0.75);
     for _ in 0..3 {
@@ -359,15 +359,28 @@ impl Pass<'_, '_> {
             .feedback
             .message(self.now)
             .map(|(text, color, until)| (text.to_owned(), color, self.fade(until)));
-        // Fit the two corners first. Longer warnings and receipts can then use the full width.
-        let left = if survival.is_some() {
-            (area.width() * 0.54).min(256.)
-        } else {
-            text_width(ui, &hp, 16.).min(area.width() * 0.54)
-        };
-        let mut right = area;
-        right.min.x += left + 6.;
         let urgent = self.frame.world.hp <= 30 || alerts.iter().any(|a| a.color == DANGER);
+        let compact = area.width() < 640. || area.height() < 250.;
+        let card = Card::select(self.frame, &self.view).map(|card| card.paint(ui, area, compact));
+        // Stack the card above both corners on narrow screens. Alerts may span the full width below all three.
+        let mut top = area;
+        let mut side = area.width() * 0.54;
+        let mut right = area;
+        if let Some(rect) = card {
+            if compact {
+                top.min.y = rect.bottom() + 4.;
+                right.min.y = top.min.y;
+            } else {
+                side = rect.left() - area.left() - 6.;
+                right.min.x = rect.right() + 6.;
+            }
+        }
+        let left = if survival.is_some() {
+            side.min(256.)
+        } else {
+            text_width(ui, &hp, 16.).min(side)
+        };
+        right.min.x = right.left().max(area.left() + left + 6.);
         let left_rows = if survival.is_some() { 2 } else { 1 };
         // Reserve a separate row so even a rejection in the same frame keeps its full lifetime.
         if !urgent
@@ -388,14 +401,19 @@ impl Pass<'_, '_> {
         }
         let lines = self.clock_and_goal(right.width(), urgent);
         let top_rows = lines.len().max(left_rows);
-        let count = top_rows + alerts.len() + status.len() + usize::from(message.is_some());
-        let pitch = ((area.height() * 0.5 - 14.) / count as f32).min(26.);
+        let extra = alerts.len() + status.len() + usize::from(message.is_some());
+        let limit = area.center().y - 14.;
+        let mut pitch = ((limit - top.top()) / (top_rows + extra) as f32).min(26.);
+        let after_card = card.map_or(top.top(), |rect| rect.bottom() + 4.);
+        if extra > 0 {
+            pitch = pitch.min((limit - after_card) / extra as f32);
+        }
         // Cap the compact review at four normal rows. Extra goal lines can share
         // their vertical space with the vitals without shrinking HP and food text.
         let top_height = (top_rows as f32 * pitch).min(4. * 26.);
         let left_height = top_height.min(left_rows as f32 * 26.);
-        let rect = Rect::from_min_size(area.min, vec2(left, left_height - 2.));
-        self.vitals(ui, rect, &hp);
+        let rect = Rect::from_min_size(top.min, vec2(left, left_height - 2.));
+        self.vitals(ui, rect, &hp, card.is_some() && compact);
         let width = lines
             .iter()
             .map(|(text, _)| text_width(ui, text, 15.))
@@ -410,7 +428,7 @@ impl Pass<'_, '_> {
             reading(ui, row(rect, i, lines.len()), text, *color, 15.);
         }
 
-        let mut y = area.top() + top_height;
+        let mut y = (top.top() + top_height).max(after_card);
         for (text, color, alpha) in alerts
             .into_iter()
             .map(|a| (a.text, a.color, 1.))
@@ -493,13 +511,17 @@ impl Pass<'_, '_> {
         lines
     }
 
-    fn vitals(&mut self, ui: &Ui, rect: Rect, hp: &str) {
+    fn vitals(&mut self, ui: &Ui, rect: Rect, hp: &str, compact: bool) {
         self.plate(ui, rect);
         let hp_value = self.frame.world.hp;
         let critical = hp_value <= 30;
         let meter = |mut cell: Rect, text: &str, value: f32, tint, fill| {
             cell.min.x += 4.;
             cell.max.x -= 4.;
+            // Preserve the numeric readings when a stack of warnings leaves too little room for bars.
+            if compact && cell.height() < 18. {
+                return reading(ui, cell, text, tint, 15.);
+            }
             let mut bar = cell;
             bar.min.y = cell.bottom() - 4.;
             bar.max.y -= 1.;

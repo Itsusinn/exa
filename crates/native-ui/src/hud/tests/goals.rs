@@ -367,14 +367,14 @@ fn stack_quantity_does_not_restart_the_caption_or_duplicate_the_placement_name()
     let _ = d
         .game
         .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.aim(exa_protocol::STONE, Harvest::Available);
     d.block = Some(exa_native_client::industry::BlockHint {
-        collect: Some(exa_protocol::STONE),
         place: Some(exa_native_client::industry::Placement {
             cell: [0; 3],
             block: exa_protocol::PLANK,
             blocked: None,
         }),
-        ..Default::default()
+        ..d.block.unwrap()
     });
     d.idle();
     assert!(d.labels.contains("右键放置木板（消耗 1）") && !d.labels.contains("木板  ·  ×1"));

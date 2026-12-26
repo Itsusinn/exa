@@ -4,7 +4,7 @@ use super::*;
 use exa_native_client::settings::Mode;
 use exa_protocol::{InventoryEntry, CONTAINER_SLOTS};
 
-fn capture(d: &mut Driver, name: &str, expected: &[&str]) {
+pub(super) fn capture(d: &mut Driver, name: &str, expected: &[&str]) {
     let output = d.render(Vec::new(), |full| {
         for label in expected {
             assert!(full.shapes.iter().any(|shape| matches!(&shape.shape,
