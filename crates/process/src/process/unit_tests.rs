@@ -87,6 +87,60 @@ fn opposed_pumps_pause_a_unit_even_when_the_valve_between_them_is_closed() {
 }
 
 #[test]
+fn duplicate_passages_are_checked_in_device_order_after_local_settings() {
+    let mut ds = group(&prepared(), 1);
+    let states = ds.iter().map(state).collect::<Result<Vec<_>, _>>().unwrap();
+    let lines = lines(&ds, &links(&ds).unwrap()).unwrap();
+    let utility = |id| {
+        lines
+            .iter()
+            .find(|line| ds[line.a.device].id == id)
+            .unwrap()
+            .clone()
+    };
+    // The condenser's duplicate appears first, but the reboiler is checked first.
+    let paths = [utility(8), utility(8), utility(6), utility(6)];
+    let error = |ds: &[Equipment], count| {
+        attempt(ds, &states, &paths[..count], 0.2, 0.2)
+            .err()
+            .unwrap()
+    };
+    get_mut(&mut ds, 2).thermal = None;
+    assert_eq!(error(&ds, 4), "multiple streams in one unit passage");
+    assert_eq!(error(&ds, 3), "missing unit heat control");
+    get_mut(&mut ds, 1).thermal = None;
+    assert_eq!(error(&ds, 4), "missing unit heat control");
+}
+
+#[test]
+fn water_splitter_only_reports_pressure_after_balancing_a_flow() {
+    let run = |liters, temperature, enabled| {
+        let mut ds = group(&prepared(), 21);
+        get_mut(&mut ds, 24).enabled = enabled;
+        for id in [20, 22, 23] {
+            let tank = get_mut(&mut ds, id);
+            *tank = Equipment::empty(id, EquipmentKind::Tank, tank.origin);
+            fill_water(tank, liters, temperature).unwrap();
+        }
+        let step = crate::process::solve(&ds, 0.2).unwrap();
+        get(&step.devices, 21).reading.clone().unwrap()
+    };
+    let running = run(4000.0, 300.0, true);
+    assert_eq!(running.pressure_pa, Some(137_698.823_695_612_37));
+    assert_eq!(running.flow_m3_s, 0.008_045_977_011_494_246);
+    // Pump heating permits only the last trial at this temperature.
+    let limited = run(4000.0, 373.15 - 3.5e-8, true);
+    assert_eq!(limited.flow_m3_s, running.flow_m3_s / 128.0);
+    assert_eq!(limited.pressure_pa, running.pressure_pa);
+    let below_nozzle = run(1000.0, 300.0, true);
+    assert_eq!(below_nozzle.flow_m3_s, 0.0);
+    assert!(below_nozzle.pressure_pa.unwrap() > ATM);
+    let stopped = run(4000.0, 300.0, false);
+    assert_eq!(stopped.pressure_pa, None);
+    assert_eq!(stopped.status, OperatingState::from_flow(0.0).status());
+}
+
+#[test]
 fn reboiler_and_condenser_transfer_the_actual_phases_and_conserve_finite_utilities() {
     let before = prepared();
     let state = state(get(&before, 1)).unwrap().unwrap().hydro.unwrap();

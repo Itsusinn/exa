@@ -5,6 +5,13 @@ use super::*;
 use super::{hydraulics::Resistance, solver::audit, topology::Links};
 use exa_model::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
 
+mod heat;
+mod readings;
+mod transport;
+
+use heat::exchange;
+use transport::plan_line;
+
 const UA_W_K: f64 = 1500.0;
 const REBOILER_LIQUID_HEIGHT_M: f64 = 1.5;
 
@@ -287,320 +294,20 @@ fn transfer(
     }))
 }
 
-fn plan_line(
-    ds: &[Equipment],
-    states: &[Option<State>],
-    line: &Line,
-    dt: f64,
-) -> Result<Option<Transfer>, String> {
-    let r = resistance(ds, &line.passages)?;
-    if r.blocked {
-        return Ok(None);
-    }
-    let rho_a = density(ds, states, line.a)
-        .or_else(|| density(ds, states, line.b))
-        .unwrap_or(WATER_DENSITY_KG_M3);
-    let rho_b = density(ds, states, line.b)
-        .or_else(|| density(ds, states, line.a))
-        .unwrap_or(rho_a);
-    let base = port_pressure(ds, states, line.a, rho_a) - port_pressure(ds, states, line.b, rho_b)
-        + r.head;
-    let drive = hydrostatic_drive(base, rho_a, rho_b, port_y(ds, line.a) - port_y(ds, line.b))?;
-    let Some(q) = r.flow(drive) else {
-        return Ok(None);
-    };
-    let (from, to, ps) = if q > 0.0 {
-        (line.a, line.b, line.passages.clone())
-    } else {
-        let mut ps = line.passages.clone();
-        ps.reverse();
-        for p in &mut ps {
-            p.entry = ports(&ds[p.device])
-                .into_iter()
-                .find(|port| usize::from(port.circuit) == p.side && usize::from(port.id) != p.entry)
-                .ok_or("missing reverse passage")?
-                .id as usize;
-            p.direction = -p.direction;
-        }
-        (line.b, line.a, ps)
-    };
-    transfer(ds, states, from, to, q.abs() * dt, dt, r.head, ps, false)
-}
-
-fn heat_reading(settings: &exa_model::ThermalSettings) -> ThermalReading {
-    ThermalReading {
-        quality: ReadingQuality::NoFlow,
-        control_state: match settings.mode {
-            HeatControlMode::Off => ControlState::Off,
-            HeatControlMode::Manual => ControlState::Manual,
-            HeatControlMode::OutletTemperature => ControlState::Limited,
-        },
-        ..Default::default()
-    }
-}
-fn bounded_heat(capacity: f64, delta_t: f64, ua: f64, dt: f64) -> f64 {
-    if capacity <= 0.0 || delta_t <= 0.0 {
-        0.0
-    } else {
-        capacity * (1.0 - (-ua * delta_t * dt / capacity).exp())
-    }
-}
-
-type HeatPlan = (BTreeMap<usize, ThermalReading>, BTreeMap<usize, f64>);
-fn exchange(
-    ds: &[Equipment],
-    states: &[Option<State>],
-    transfers: &mut [Transfer],
-    dt: f64,
-) -> Result<HeatPlan, String> {
-    let mut readings = BTreeMap::new();
-    let mut pool_heat = BTreeMap::new();
-    for (i, d) in ds.iter().enumerate().filter(|(_, d)| {
-        matches!(
-            d.kind,
-            EquipmentKind::Condenser | EquipmentKind::Reboiler | EquipmentKind::HeatExchanger
-        )
-    }) {
-        let settings = d.thermal.as_ref().ok_or("missing unit heat control")?;
-        let mut reading = heat_reading(settings);
-        let mut sides = [None; 2];
-        for (ti, t) in transfers.iter().enumerate() {
-            for p in &t.packet.inline {
-                if p.device == i && sides[p.side].replace(ti).is_some() {
-                    return Err("multiple streams in one unit passage".into());
-                }
-            }
-        }
-        for (side, ti) in sides.iter().enumerate() {
-            if let Some(ti) = *ti {
-                reading.flow_m3_s[side] = transfers[ti].packet.rate;
-                let temp = transfers[ti]
-                    .packet
-                    .temperature_at(transfers[ti].packet.h)?;
-                reading.inlet_temperature_k[side] = Some(temp);
-                reading.outlet_temperature_k[side] = Some(temp);
-            }
-        }
-        if d.kind == EquipmentKind::Reboiler {
-            if let Some(s) = &states[i] {
-                reading.inlet_temperature_k[0] = Some(s.temperature);
-                reading.outlet_temperature_k[0] = Some(s.temperature);
-                if let (Some(h), Some(ti)) = (&s.hydro, sides[1]) {
-                    let t = &mut transfers[ti].packet;
-                    let hot = t.temperature_at(t.h)?;
-                    reading.quality = ReadingQuality::Available;
-                    if settings.mode != HeatControlMode::Off
-                        && hot > s.temperature
-                        && h.liquid.is_some()
-                    {
-                        let target = hot.min(thermo::MAX_TEMPERATURE_K);
-                        let amounts = thermo::amounts_from_materials(&d.contents)?;
-                        let bath_limit = (thermo::tv(target, process_capacity_m3(d), amounts)?
-                            .internal_energy_j
-                            - d.internal_energy_j)
-                            .max(0.0);
-                        let water_limit =
-                            (t.h - t.enthalpy_at(s.temperature.max(273.15))?).max(0.0);
-                        let wet = (s.volume / process_capacity_m3(d)).clamp(0.0, 1.0);
-                        let full = bounded_heat(
-                            bath_limit.min(water_limit),
-                            hot - s.temperature,
-                            UA_W_K * wet,
-                            dt,
-                        );
-                        let q = match settings.mode {
-                            HeatControlMode::Manual => full * settings.duty_fraction,
-                            HeatControlMode::OutletTemperature => {
-                                let target =
-                                    settings.target_temperature_k.clamp(s.temperature, target);
-                                let wanted = (thermo::tv(target, process_capacity_m3(d), amounts)?
-                                    .internal_energy_j
-                                    - d.internal_energy_j)
-                                    .max(0.0);
-                                reading.control_state =
-                                    if wanted <= full && target == settings.target_temperature_k {
-                                        ControlState::Regulating
-                                    } else {
-                                        ControlState::Limited
-                                    };
-                                wanted.min(full)
-                            }
-                            HeatControlMode::Off => 0.0,
-                        };
-                        t.h -= q;
-                        pool_heat.insert(i, q);
-                        reading.heat_w = q / dt;
-                        reading.outlet_temperature_k[1] = Some(t.temperature_at(t.h)?);
-                    }
-                }
-            }
-        } else if let [Some(a), Some(b)] = sides {
-            let ta = transfers[a].packet.temperature_at(transfers[a].packet.h)?;
-            let tb = transfers[b].packet.temperature_at(transfers[b].packet.h)?;
-            reading.quality = ReadingQuality::Available;
-            let sign = (tb - ta).signum();
-            if settings.mode != HeatControlMode::Off
-                && (tb - ta).abs() > 1e-8
-                && (d.kind != EquipmentKind::Condenser || sign < 0.0)
-            {
-                let min_t = if transfers[a].packet.water > 0.0 && transfers[b].packet.water > 0.0 {
-                    273.15
-                } else {
-                    thermo::MIN_TEMPERATURE_K
-                };
-                let max_t = 373.15;
-                let target_a = tb.clamp(min_t, max_t);
-                let target_b = ta.clamp(min_t, max_t);
-                let ca = ((transfers[a].packet.enthalpy_at(target_a)? - transfers[a].packet.h)
-                    * sign)
-                    .max(0.0);
-                let cb = ((transfers[b].packet.h - transfers[b].packet.enthalpy_at(target_b)?)
-                    * sign)
-                    .max(0.0);
-                let full = bounded_heat(ca.min(cb), (tb - ta).abs(), UA_W_K, dt);
-                let wanted = match settings.mode {
-                    HeatControlMode::Manual => full * settings.duty_fraction,
-                    HeatControlMode::OutletTemperature => {
-                        let target = settings
-                            .target_temperature_k
-                            .clamp(ta.min(target_a), ta.max(target_a));
-                        let need = ((transfers[a].packet.enthalpy_at(target)?
-                            - transfers[a].packet.h)
-                            * sign)
-                            .max(0.0);
-                        reading.control_state =
-                            if need <= full && target == settings.target_temperature_k {
-                                ControlState::Regulating
-                            } else {
-                                ControlState::Limited
-                            };
-                        need.min(full)
-                    }
-                    HeatControlMode::Off => 0.0,
-                };
-                let q = sign * wanted;
-                transfers[a].packet.h += q;
-                transfers[b].packet.h -= q;
-                reading.heat_w = q / dt;
-            }
-            reading.outlet_temperature_k = [
-                Some(transfers[a].packet.temperature_at(transfers[a].packet.h)?),
-                Some(transfers[b].packet.temperature_at(transfers[b].packet.h)?),
-            ];
-        }
-        if d.kind == EquipmentKind::Condenser {
-            if let Some(a) = sides[0] {
-                let p = &transfers[a].packet;
-                reading.vapor_fraction =
-                    Some(thermo::ph(p.pressure, p.h, p.amounts)?.vapor_fraction());
-                if reading.vapor_fraction.is_some_and(|v| v > 1e-8)
-                    && settings.mode != HeatControlMode::Off
-                    && reading.heat_w == 0.0
-                {
-                    reading.control_state = ControlState::Limited;
-                }
-            }
-        }
-        readings.insert(i, reading);
-    }
-    Ok((readings, pool_heat))
-}
-
 fn commit(
     input: &[Equipment],
     states: &[Option<State>],
     transfers: Vec<Transfer>,
-    mut heat_readings: BTreeMap<usize, ThermalReading>,
+    heat_readings: BTreeMap<usize, ThermalReading>,
     pool_heat: BTreeMap<usize, f64>,
     reported_dt: f64,
 ) -> Result<FlowStep, String> {
     let mut ds = input.to_vec();
-    let mut rates = vec![0.0; ds.len()];
-    let mut work = 0.0;
-    for t in transfers {
-        let p = t.packet;
-        let before_pe = potential(&ds[p.from]) + potential(&ds[p.to]);
-        for (i, sign) in [(p.from, -1.0), (p.to, 1.0)] {
-            if p.water > 0.0 {
-                let n = water_moles(&ds[i]) + sign * p.water;
-                if n < 0.0 {
-                    return Err("depleted water inventory".into());
-                }
-                ds[i].contents = if n == 0.0 {
-                    vec![]
-                } else {
-                    vec![MaterialAmount {
-                        material: WATER_MATERIAL.into(),
-                        moles: n,
-                    }]
-                };
-            } else {
-                let mut n = thermo::amounts_from_materials(&ds[i].contents)?;
-                for (amount, moved) in n.iter_mut().zip(p.amounts) {
-                    *amount += sign * moved;
-                    if *amount < 0.0 {
-                        return Err("depleted hydrocarbon component".into());
-                    }
-                }
-                ds[i].contents = thermo::materials_from_amounts(n);
-            }
-        }
-        ds[p.from].internal_energy_j -= p.base_h;
-        ds[p.to].internal_energy_j +=
-            p.h + p.work + before_pe - potential(&ds[p.from]) - potential(&ds[p.to]);
-        work += p.work;
-        let rate = t.volume_m3 / reported_dt;
-        rates[p.from] -= rate;
-        rates[p.to] += rate;
-        for pass in p.inline {
-            rates[pass.device] += rate * f64::from(pass.direction);
-        }
-    }
+    let (work, rates) = transport::apply(&mut ds, transfers, reported_dt)?;
     for (i, q) in pool_heat {
         ds[i].internal_energy_j += q;
     }
-    for (i, d) in ds.iter_mut().enumerate() {
-        let s = if d.contents == input[i].contents
-            && d.internal_energy_j == input[i].internal_energy_j
-        {
-            states[i].clone()
-        } else {
-            state(d)?
-        };
-        let mut thermal = heat_readings.remove(&i);
-        if matches!(d.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler) {
-            let t = thermal.get_or_insert_with(ThermalReading::default);
-            t.quality = if s.is_some() {
-                ReadingQuality::Available
-            } else {
-                ReadingQuality::NoFlow
-            };
-            if let Some(h) = s.as_ref().and_then(|s| s.hydro.as_ref()) {
-                t.liquid_moles = h.liquid.as_ref().map_or([0.0; 2], |p| p.amounts);
-                t.vapor_moles = h.vapor.as_ref().map_or([0.0; 2], |p| p.amounts);
-                t.vapor_fraction = Some(h.vapor_fraction());
-                if d.kind == EquipmentKind::Reboiler {
-                    t.outlet_temperature_k[0] = Some(h.temperature_k);
-                }
-            }
-        }
-        d.reading = Some(EquipmentReading {
-            temperature_k: s.as_ref().map(|s| s.temperature),
-            pressure_pa: s.as_ref().map(|s| s.pressure),
-            volume_m3: s.as_ref().map_or(0.0, |s| s.volume),
-            capacity_m3: if is_reservoir(d) {
-                process_capacity_m3(d)
-            } else {
-                0.0
-            },
-            flow_m3_s: rates[i],
-            status: OperatingState::from_flow(rates[i]).status(),
-            thermal,
-        });
-        if !d.valid() {
-            return Err("invalid unit result".into());
-        }
-    }
+    readings::populate(&mut ds, input, states, &rates, heat_readings)?;
     let step = FlowStep {
         devices: ds,
         pump_work_j: work,
@@ -630,27 +337,34 @@ pub(super) fn solve(
     let mut last = "unit proposal failed".to_owned();
     for retry in 0..8 {
         let step_dt = dt * 0.5_f64.powi(retry);
-        let result = (|| {
-            let mut transfers = lines
-                .iter()
-                .map(|line| plan_line(input, &states, line, step_dt))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
-            let (mut readings, pool_heat) = exchange(input, &states, &mut transfers, step_dt)?;
-            for reading in readings.values_mut() {
-                reading.heat_w *= step_dt / dt;
-                reading.flow_m3_s = reading.flow_m3_s.map(|v| v * step_dt / dt);
-            }
-            commit(input, &states, transfers, readings, pool_heat, dt)
-        })();
-        match result {
+        match attempt(input, &states, lines, step_dt, dt) {
             Ok(step) => return Ok(step),
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+fn attempt(
+    input: &[Equipment],
+    states: &[Option<State>],
+    lines: &[Line],
+    step_dt: f64,
+    dt: f64,
+) -> Result<FlowStep, String> {
+    let mut transfers = Vec::new();
+    for line in lines {
+        if let Some(t) = plan_line(input, states, line, step_dt)? {
+            transfers.push(t);
+        }
+    }
+    let (mut readings, pool_heat) = exchange(input, states, &mut transfers, step_dt)?;
+    // A shortened candidate still reports averages over the requested duration.
+    for reading in readings.values_mut() {
+        reading.heat_w *= step_dt / dt;
+        reading.flow_m3_s = reading.flow_m3_s.map(|v| v * step_dt / dt);
+    }
+    commit(input, states, transfers, readings, pool_heat, dt)
 }
 
 #[path = "splitter.rs"]
