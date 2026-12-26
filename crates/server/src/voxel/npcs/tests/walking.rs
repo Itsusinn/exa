@@ -357,6 +357,23 @@ fn a_device_inserted_during_a_detour_blocks_the_planned_segment() {
 }
 
 #[test]
+fn visible_drift_retargets_at_three_quarters_from_the_planned_point() {
+    let mut a = Arena::new(START, EAST);
+    a.w.terrain.set([33, 20, 34], STONE);
+    a.tick();
+    assert!(a.searched());
+    a.w.terrain.set([33, 20, 34], AIR);
+    for step in 1..=3 {
+        a.w.players.get_mut(&1).unwrap().character.body.position[0] += 0.25;
+        let before = a.pos();
+        let after = a.tick();
+        assert_eq!(a.searched(), step < 3);
+        assert_eq!(after[0] > before[0], step == 3);
+    }
+    assert_eq!(a.totals.requests, 1);
+}
+
+#[test]
 fn changed_target_and_new_body_do_not_use_the_old_turn() {
     for replacement in [false, true] {
         let mut a = Arena::new(START, EAST);

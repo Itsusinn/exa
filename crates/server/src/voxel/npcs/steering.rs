@@ -1,33 +1,44 @@
 //! Derived steering for scheduled zombies. No player lookup or world writes.
 use super::*;
-use crate::voxel::navigation::{find_path, segment_clear, Failure, Goal, MAX_EXPANSIONS};
+use crate::voxel::navigation::{segment_clear, Goal};
 use std::sync::Arc;
 
+mod search;
+#[cfg(test)]
+pub(super) use search::Stats;
+#[cfg(test)]
+mod tests;
+
 type Feet = [f32; 3];
-const REQUESTS: usize = 4;
-// Reserve a complete search even for the last admission. Don't starve
-// expensive routes by repeatedly handing them only the tail of a budget.
-const EXPANSIONS: usize = MAX_EXPANSIONS + 96;
 
 #[derive(Default)]
 pub(super) struct Steering {
-    target: Option<(Arc<()>, Goal)>,
-    last: u64,
-    state: State,
-    progress: Option<(Feet, f32)>,
-    stalled: u8,
-    yield_until: u64,
+    plan: Option<Plan>,
     #[cfg(test)]
     pub(super) searched: bool,
 }
 
-#[derive(Default)]
+struct Plan {
+    token: Arc<()>,
+    goal: Goal,
+    last: u64,
+    state: State,
+    motion: Motion,
+    stalled: u8,
+}
+
 enum State {
-    #[default]
     Direct,
     Waiting(u64),
     Following(Route),
     Retry(u64),
+}
+
+// Yielding suspends a route without discarding it.
+enum Motion {
+    Ready,
+    Advancing { point: Feet, distance: f32 },
+    Yielding(u64),
 }
 
 struct Route {
@@ -110,20 +121,10 @@ fn face(npc: &Npc, point: Feet) -> PlayerInput {
 
 impl Steering {
     pub(super) fn waiting(&self) -> Option<u64> {
-        match self.state {
-            State::Waiting(t) => Some(t),
+        match self.plan.as_ref()?.state {
+            State::Waiting(since) => Some(since),
             _ => None,
         }
-    }
-
-    fn advance(&mut self, npc: &Npc, point: Feet) -> PlayerInput {
-        let mut input = face(npc, point);
-        let d = horizontal(npc.body.position, point);
-        if d >= 0.03 {
-            input.forward = 0.32;
-            self.progress = Some((point, d));
-        }
-        input
     }
 
     pub(super) fn prepare(
@@ -133,11 +134,10 @@ impl Steering {
         grid: &Grid,
         tick: u64,
     ) -> PlayerInput {
-        let body = npc.body;
-        let (token, goal, point) = match intent {
+        let (token, goal) = match intent {
             Intent::Idle => {
                 *self = Self::default();
-                return face(npc, body.position);
+                return face(npc, npc.body.position);
             }
             Intent::Visible {
                 point,
@@ -147,158 +147,102 @@ impl Steering {
                 *self = Self::default();
                 return face(npc, *point);
             }
-            Intent::Visible { token, point, .. } => (token, Goal::Approach(*point), *point),
-            Intent::Investigate { token, point } => (token, Goal::At(*point), *point),
+            Intent::Visible { token, point, .. } => (token, Goal::Approach(*point)),
+            Intent::Investigate { token, point } => (token, Goal::At(*point)),
         };
-        let stop = face(npc, point);
-        // Remember the planned goal, not the last frame's position: small
-        // movements must eventually add up to a retarget. Never carry a route
-        // across a body change or a gap longer than the outer period. At a
-        // corner, visibility can toggle while recentering. Reuse a segment
-        // only if the new observation still names the very same point.
-        let same = tick - self.last <= PERIOD
-            && self.target.as_ref().is_some_and(|(old, prev)| {
-                Arc::ptr_eq(old, token)
-                    && match (prev, goal) {
-                        (Goal::Approach(p), Goal::Approach(q)) => distance(*p, q) < 0.75,
-                        (Goal::At(p) | Goal::Approach(p), Goal::At(q))
-                        | (Goal::At(p), Goal::Approach(q)) => *p == q,
-                    }
-            });
-        if !same {
+        if self
+            .plan
+            .as_ref()
+            .is_some_and(|plan| !plan.matches(token, goal, tick))
+        {
             *self = Self::default();
         }
-        self.last = tick;
-        if let Some((previous, d)) = self.progress.take() {
-            if horizontal(body.position, previous) >= d - 0.005 {
-                self.stalled += 1;
-                if self.stalled >= 6 {
-                    // A temporary occupant isn't a terrain edit. Yield for
-                    // staggered intervals, then retry from the actual feet.
-                    self.stalled = 0;
-                    self.yield_until = tick + 8 + u64::from(npc.actor.id % 7);
-                }
-            } else {
-                self.stalled = 0;
+        let plan = self.plan.get_or_insert_with(|| Plan {
+            token: token.clone(),
+            goal,
+            last: tick,
+            state: State::Direct,
+            motion: Motion::Ready,
+            stalled: 0,
+        });
+        plan.step(npc, goal, grid, tick)
+    }
+}
+
+impl Plan {
+    fn matches(&self, token: &Arc<()>, goal: Goal, tick: u64) -> bool {
+        tick - self.last <= PERIOD
+            && Arc::ptr_eq(&self.token, token)
+            && match (self.goal, goal) {
+                (Goal::Approach(p), Goal::Approach(q)) => distance(p, q) < 0.75,
+                // At a corner visibility may toggle while recentering.
+                (Goal::At(p) | Goal::Approach(p), Goal::At(q))
+                | (Goal::At(p), Goal::Approach(q)) => p == q,
             }
+    }
+
+    fn advance(&mut self, npc: &Npc, point: Feet) -> PlayerInput {
+        let mut input = face(npc, point);
+        let distance = horizontal(npc.body.position, point);
+        if distance >= 0.03 {
+            input.forward = 0.32;
+            self.motion = Motion::Advancing { point, distance };
         }
-        if tick < self.yield_until {
-            return stop;
+        input
+    }
+
+    fn observe_progress(&mut self, npc: &Npc, tick: u64) {
+        let Motion::Advancing { point, distance } = self.motion else {
+            return;
+        };
+        self.motion = Motion::Ready;
+        if horizontal(npc.body.position, point) >= distance - 0.005 {
+            self.stalled += 1;
+            if self.stalled >= 6 {
+                self.stalled = 0;
+                self.motion = Motion::Yielding(tick + 8 + u64::from(npc.actor.id % 7));
+            }
+        } else {
+            self.stalled = 0;
         }
-        let retry_stall = std::mem::take(&mut self.yield_until) != 0;
+    }
+
+    fn step(&mut self, npc: &Npc, goal: Goal, grid: &Grid, tick: u64) -> PlayerInput {
+        self.last = tick;
+        let (Goal::Approach(point) | Goal::At(point)) = goal;
+        self.observe_progress(npc, tick);
+        let resumed = match self.motion {
+            Motion::Yielding(until) if tick < until => return face(npc, point),
+            Motion::Yielding(_) => {
+                self.motion = Motion::Ready;
+                true
+            }
+            _ => false,
+        };
+
+        // Keep the planned goal while following or cooling down so small
+        // movements accumulate toward the retarget threshold.
         match &mut self.state {
-            State::Retry(until) if tick < *until => return stop,
+            State::Retry(until) if tick < *until => return face(npc, point),
             State::Following(route) => {
-                if let Some(to) = route.next(body, grid) {
+                if let Some(to) = route.next(npc.body, grid) {
                     return self.advance(npc, to);
                 }
-                self.state = State::Direct;
             }
             _ => {}
         }
-        self.target = Some((token.clone(), goal));
+
+        self.goal = goal;
+        let body = npc.body;
         if body.velocity[1].abs() > 0.01 && !body.grounded {
             self.state = State::Direct;
-            return stop;
-        }
-        if !retry_stall && direct(grid, body.position, point) {
+        } else if !resumed && direct(grid, body.position, point) {
             self.state = State::Direct;
             return self.advance(npc, point);
-        }
-        if self.waiting().is_none() {
+        } else if !matches!(self.state, State::Waiting(_)) {
+            // Refresh the pending goal without losing continuous wait time.
             self.state = State::Waiting(tick);
         }
-        stop
-    }
-}
-
-#[cfg(test)]
-#[derive(Default, Debug)]
-pub(super) struct Stats {
-    pub(super) requests: usize,
-    pub(super) expanded: usize,
-    pub(super) replans: usize,
-    pub(super) failures: [usize; 4],
-    pub(super) deferred: usize,
-}
-
-#[cfg(test)]
-impl Stats {
-    pub(super) fn record(&mut self, step: &Self) {
-        assert!(step.requests <= REQUESTS && step.expanded <= EXPANSIONS);
-        self.requests += step.requests;
-        self.expanded += step.expanded;
-        self.deferred += step.deferred;
-        self.replans += step.replans;
-        for (n, count) in self.failures.iter_mut().zip(step.failures) {
-            *n += count;
-        }
-    }
-}
-
-impl Npcs {
-    pub(super) fn plan(
-        &mut self,
-        mut requests: Vec<(u64, usize)>,
-        moves: &mut [(u32, Entity, PlayerInput)],
-        grid: &Grid,
-        tick: u64,
-    ) {
-        // Oldest continuously waiting request first. The index breaks ties
-        // by network ID. Outer actors keep their place between scheduled steps.
-        requests.sort_unstable();
-        let mut expanded = 0;
-        #[cfg(test)]
-        {
-            self.routes = Stats {
-                deferred: requests.len(),
-                ..Default::default()
-            };
-        }
-        for (_, i) in requests.into_iter().take(REQUESTS) {
-            if expanded + MAX_EXPANSIONS > EXPANSIONS {
-                break;
-            }
-            let (_, handle, input) = &mut moves[i];
-            let (npc, s) = self
-                .world
-                .query_one_mut::<(&Npc, &mut Steering)>(*handle)
-                .unwrap();
-            let goal = s.target.as_ref().unwrap().1;
-            let from = npc.body.position;
-            let search = find_path(grid, from, goal, MAX_EXPANSIONS);
-            expanded += search.work.expanded;
-            #[cfg(test)]
-            {
-                self.routes.requests += 1;
-                self.routes.deferred -= 1;
-                self.routes.expanded = expanded;
-                self.routes.replans += usize::from(s.searched);
-                s.searched = true;
-                if let Err(failure) = search.route {
-                    self.routes.failures[failure as usize] += 1;
-                }
-            }
-            match search.route {
-                Ok(mut points) => {
-                    points.reverse();
-                    let mut route = Route { from, points };
-                    if let Some(to) = route.next(npc.body, grid) {
-                        *input = s.advance(npc, to);
-                        s.state = State::Following(route);
-                    } else {
-                        s.state = State::Retry(tick + 8);
-                    }
-                }
-                Err(reason) => {
-                    let delay = match reason {
-                        Failure::InvalidEndpoint => 12,
-                        Failure::NoRoute => 24,
-                        Failure::Exhausted | Failure::OutOfRange => 45,
-                    };
-                    s.state = State::Retry(tick + delay);
-                }
-            }
-        }
+        face(npc, point)
     }
 }
