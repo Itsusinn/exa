@@ -17,20 +17,45 @@ use path::Room;
 pub const MAX_ROUTE_EXPANSIONS: usize = 8192;
 type Cell = [i32; 3];
 
-fn anchor_port(grid: &Grid, anchor: PipeAnchor) -> Result<equipment::EquipmentPort, String> {
+/// Both planning and authority must check a retained anchor against the live grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorError {
+    Unloaded,
+    Changed,
+    MissingPort,
+    Connected,
+}
+
+impl AnchorError {
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Unloaded => "pipe anchor is no longer loaded",
+            Self::Changed => "pipe anchor revision changed",
+            Self::MissingPort => "pipe anchor has no such port",
+            Self::Connected => "pipe anchor is already connected",
+        }
+    }
+}
+
+/// Return the open, revision-matched port. Caller-specific range and sight checks
+/// are independent of the connection and the adjacent cell's build limits.
+pub fn anchor_port(
+    grid: &Grid,
+    anchor: PipeAnchor,
+) -> Result<equipment::EquipmentPort, AnchorError> {
     let device = grid
         .equipment
         .get(&anchor.id)
-        .ok_or("pipe anchor is no longer loaded")?;
+        .ok_or(AnchorError::Unloaded)?;
     if device.revision != anchor.revision {
-        return Err("pipe anchor revision changed".into());
+        return Err(AnchorError::Changed);
     }
     let port = equipment::ports(device)
         .into_iter()
         .find(|p| p.id == anchor.port)
-        .ok_or("pipe anchor has no such port")?;
+        .ok_or(AnchorError::MissingPort)?;
     if grid.equipment.port_connected(anchor.id, port) {
-        return Err("pipe anchor is already connected".into());
+        return Err(AnchorError::Connected);
     }
     Ok(port)
 }
@@ -93,7 +118,7 @@ pub fn resolve_anchor_with_obstacles(
 }
 
 pub fn anchor_cell(grid: &Grid, anchor: PipeAnchor) -> Result<Cell, String> {
-    port_cell(anchor_port(grid, anchor)?)
+    port_cell(anchor_port(grid, anchor).map_err(AnchorError::hint)?)
 }
 
 fn port_cell(port: equipment::EquipmentPort) -> Result<Cell, String> {
@@ -142,8 +167,8 @@ fn endpoints(
         return Err("choose ports on two different devices".into());
     }
     // Both port errors take precedence over either build cell being out of bounds.
-    let a = anchor_port(grid, start)?;
-    let b = anchor_port(grid, end)?;
+    let a = anchor_port(grid, start).map_err(AnchorError::hint)?;
+    let b = anchor_port(grid, end).map_err(AnchorError::hint)?;
     let a_cell = port_cell(a)?;
     let b_cell = port_cell(b)?;
     Ok((

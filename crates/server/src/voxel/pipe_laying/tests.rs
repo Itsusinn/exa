@@ -127,6 +127,47 @@ fn receipt(rx: &mut mpsc::Receiver<ServerMessage>) -> PipeRouteReply {
 }
 
 #[test]
+fn retained_port_errors_keep_authority_messages_and_precedence() {
+    use exa_simulation::pipe_route::{anchor_port, AnchorError};
+    let (mut w, _rx) = world();
+    let start = begin(&mut w);
+    let port = w.open_pipe_port(start).unwrap();
+    assert_eq!(anchor_port(&w.terrain, start), Ok(port));
+    w.terrain
+        .equipment
+        .insert(3, device(3, EquipmentKind::Pipe, [-1, 81, 0]));
+    for (anchor, error, message) in [
+        (start, AnchorError::Connected, "铺管端口已经连接。"),
+        (
+            PipeAnchor { port: 2, ..start },
+            AnchorError::MissingPort,
+            "铺管端口不存在。",
+        ),
+        (
+            PipeAnchor {
+                revision: 1,
+                port: 2,
+                ..start
+            },
+            AnchorError::Changed,
+            "铺管端点设备已变化。",
+        ),
+        (
+            PipeAnchor {
+                id: 4,
+                port: 2,
+                revision: 1,
+            },
+            AnchorError::Unloaded,
+            "铺管端点设备已移除。",
+        ),
+    ] {
+        assert_eq!(anchor_port(&w.terrain, anchor), Err(error));
+        assert_eq!(w.open_pipe_port(anchor).unwrap_err().to_string(), message);
+    }
+}
+
+#[test]
 fn range_limit_keeps_start_then_expiry_precedes_cached_reply() {
     let (mut w, mut rx) = world();
     let start = begin(&mut w);

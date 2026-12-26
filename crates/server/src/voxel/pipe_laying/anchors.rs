@@ -1,8 +1,8 @@
 //! Resolve live endpoints and revoke unusable starts before processing requests.
 use super::*;
 use exa_simulation::{
-    equipment::{ports, EquipmentPort},
-    pipe_route,
+    equipment::EquipmentPort,
+    pipe_route::{self, AnchorError},
 };
 
 const NO_ANCHOR: &str = "no loaded pipe anchor in sight";
@@ -30,26 +30,15 @@ impl VoxelWorld {
             .context(NO_ANCHOR)?
     }
 
-    fn pipe_anchor_port(&self, anchor: PipeAnchor) -> Result<EquipmentPort> {
-        let d = self
-            .terrain
-            .equipment
-            .get(&anchor.id)
-            .context("铺管端点设备已移除。")?;
-        anyhow::ensure!(d.revision == anchor.revision, "铺管端点设备已变化。");
-        ports(d)
-            .get(usize::from(anchor.port))
-            .copied()
-            .context("铺管端口不存在。")
-    }
-
     pub(super) fn open_pipe_port(&self, anchor: PipeAnchor) -> Result<EquipmentPort> {
-        let port = self.pipe_anchor_port(anchor)?;
-        anyhow::ensure!(
-            !self.terrain.equipment.port_connected(anchor.id, port),
-            "铺管端口已经连接。"
-        );
-        Ok(port)
+        pipe_route::anchor_port(&self.terrain, anchor).map_err(|error| {
+            anyhow::Error::msg(match error {
+                AnchorError::Unloaded => "铺管端点设备已移除。",
+                AnchorError::Changed => "铺管端点设备已变化。",
+                AnchorError::MissingPort => "铺管端口不存在。",
+                AnchorError::Connected => "铺管端口已经连接。",
+            })
+        })
     }
 
     pub(in crate::voxel) fn expire_pipe_starts(&mut self) {
@@ -59,11 +48,10 @@ impl VoxelWorld {
             .filter_map(|(&id, p)| {
                 let anchor = p.connection.pipe_start()?;
                 let expired = p.character.hp <= 0
-                    || match self.pipe_anchor_port(anchor) {
+                    || match pipe_route::anchor_port(&self.terrain, anchor) {
                         Err(_) => true,
                         Ok(port) => {
                             distance(p.character.body.position, port.position) > PIPE_START_RANGE
-                                || self.terrain.equipment.port_connected(anchor.id, port)
                         }
                     };
                 expired.then_some(id)

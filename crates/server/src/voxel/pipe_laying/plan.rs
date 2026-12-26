@@ -41,9 +41,9 @@ impl VoxelWorld {
         let feet = p.character.body.position;
         match *command {
             EquipmentCommand::BeginPipe { yaw, pitch, .. } => {
-                let anchor = self.aimed_pipe_anchor(player, feet, yaw, pitch)?;
-                self.open_pipe_port(anchor)?;
-                Ok(Plan::Start(anchor))
+                // The shared ray already selected an open port on this immutable grid.
+                self.aimed_pipe_anchor(player, feet, yaw, pitch)
+                    .map(Plan::Start)
             }
             EquipmentCommand::LayPipe {
                 start,
