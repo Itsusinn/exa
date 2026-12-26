@@ -1,4 +1,5 @@
 use super::*;
+use exa_simulation::grid::EquipmentStore;
 
 fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     world_with_capacity(256)
@@ -52,22 +53,28 @@ fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
         d[1].atan2(d[0].hypot(d[2])),
     )
 }
+
+const START_POINT: [f32; 3] = [-1.1, 81.5, 0.5];
+
+fn begin_command((yaw, pitch): (f32, f32), request_id: u64) -> EquipmentCommand {
+    EquipmentCommand::BeginPipe {
+        request_id,
+        yaw,
+        pitch,
+    }
+}
+
+fn cached_reply(w: &VoxelWorld) -> &PipeRouteReply {
+    w.players[&1].connection.pipe_reply.as_ref().unwrap()
+}
+
 fn begin(w: &mut VoxelWorld) -> PipeAnchor {
-    let (yaw, pitch) = aim(w, [-1.1, 81.5, 0.5]);
-    w.pipe_command(
-        1,
-        EquipmentCommand::BeginPipe {
-            request_id: 1,
-            yaw,
-            pitch,
-        },
-    );
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Started
-    );
+    let angles = aim(w, START_POINT);
+    w.pipe_command(1, begin_command(angles, 1));
+    assert_eq!(cached_reply(w).stage, PipeRouteStage::Started);
     w.players[&1].connection.pipe_start().unwrap()
 }
+
 fn lay(w: &mut VoxelWorld, start: PipeAnchor, request_id: u64) -> EquipmentCommand {
     w.players.get_mut(&1).unwrap().character.body.position = [0.5, 82.0, 2.5];
     let (yaw, pitch) = aim(w, [2.1, 82.5, 0.5]);
@@ -85,16 +92,26 @@ fn lay(w: &mut VoxelWorld, start: PipeAnchor, request_id: u64) -> EquipmentComma
         inventory_revision: w.players[&1].character.inventory.revision,
     }
 }
-fn pipe_count(w: &VoxelWorld) -> u32 {
-    w.players[&1]
+
+fn pipe_count(w: &VoxelWorld, player: u32) -> u32 {
+    w.players[&player]
         .character
         .inventory
-        .slots
         .iter()
-        .flatten()
         .filter(|i| i.item_id == PIPE_ITEM)
         .map(|i| i.quantity)
         .sum()
+}
+
+fn construction_state(w: &VoxelWorld) -> (PlayerInventory, EquipmentStore, u64, u64, u64) {
+    let p = &w.players[&1];
+    (
+        p.character.inventory.clone(),
+        w.terrain.equipment.clone(),
+        w.industry.revision(),
+        w.industry.next_equipment_id(),
+        p.actions.edit_after,
+    )
 }
 
 fn receipt(rx: &mut mpsc::Receiver<ServerMessage>) -> PipeRouteReply {
@@ -185,15 +202,8 @@ fn connecting_a_shared_start_expires_the_peer_before_the_next_request() {
         quantity: 4,
         instance: None,
     });
-    let (yaw, pitch) = aim(&w, [-1.1, 81.5, 0.5]);
-    w.equipment_command(
-        2,
-        EquipmentCommand::BeginPipe {
-            request_id: 7,
-            yaw,
-            pitch,
-        },
-    );
+    let angles = aim(&w, START_POINT);
+    w.equipment_command(2, begin_command(angles, 7));
     assert_eq!(receipt(&mut peer).anchor, Some(start));
 
     let command = lay(&mut w, start, 2);
@@ -227,7 +237,7 @@ fn endpoint_cooldown_and_inventory_errors_precede_blocked_route() {
     assert_eq!(receipt(&mut rx).anchor, Some(start));
     w.players.get_mut(&1).unwrap().actions.edit_after = 1;
     w.terrain.set([0, 82, 0], STONE);
-    let count = pipe_count(&w);
+    let count = pipe_count(&w, 1);
     for (id, expected) in [
         (2, "铺管起点与服务端记录不符。"),
         (3, "铺管端点设备已变化。"),
@@ -271,7 +281,7 @@ fn endpoint_cooldown_and_inventory_errors_precede_blocked_route() {
         assert_eq!(reply.anchor, Some(start));
         assert_eq!(w.players[&1].actions.edit_after, 1);
         assert_eq!(w.players[&1].pending_sounds(), 0);
-        assert_eq!(pipe_count(&w), count);
+        assert_eq!(pipe_count(&w, 1), count);
         assert_eq!(w.industry.next_equipment_id(), 3);
     }
 }
@@ -296,7 +306,7 @@ fn final_id_conflict_precedes_shortage_and_survives_repair_until_fresh_request()
     assert_eq!(denied.anchor, Some(start));
     assert_eq!(denied.message, "管段位置或接头无效。");
     assert_eq!(w.terrain.equipment.remove(&6).unwrap().origin, [9, 81, 0]);
-    assert_eq!(pipe_count(&w), 3);
+    assert_eq!(pipe_count(&w, 1), 3);
     let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     bag.slots[slot].as_mut().unwrap().quantity = 4;
     bag.revision += 1;
@@ -306,7 +316,7 @@ fn final_id_conflict_precedes_shortage_and_survives_repair_until_fresh_request()
     assert_eq!(w.terrain.equipment.len(), 2);
     assert_eq!(w.industry.next_equipment_id(), 3);
     assert_eq!(w.industry.revision(), 0);
-    assert_eq!(pipe_count(&w), 4);
+    assert_eq!(pipe_count(&w, 1), 4);
     let p = &w.players[&1];
     assert_eq!(p.character.inventory.revision, revision + 1);
     assert_eq!(p.actions.edit_after, 0);
@@ -314,7 +324,7 @@ fn final_id_conflict_precedes_shortage_and_survives_repair_until_fresh_request()
     let fresh = lay(&mut w, start, 3);
     w.pipe_command(1, fresh);
     assert_eq!(receipt(&mut rx).stage, PipeRouteStage::Laid);
-    assert_eq!(pipe_count(&w), 0);
+    assert_eq!(pipe_count(&w, 1), 0);
     assert_eq!(w.industry.next_equipment_id(), 7);
     assert_eq!(w.players[&1].pending_sounds(), 1);
 }
@@ -327,13 +337,13 @@ fn failed_lay_or_cached_receipt_disconnects_builder_without_repeating_the_debit(
             let mut stop = w.watch_disconnect(1);
             let start = begin(&mut w);
             let command = lay(&mut w, start, 2);
-            let before = pipe_count(&w);
+            let before = pipe_count(&w, 1);
             let (tx, mut observer) = mpsc::channel(4);
             w.register_at(2, tx, [6.5, 81., 2.5]).unwrap();
             w.input(2, 1, PlayerInput::default()).unwrap();
             if replay {
                 w.equipment_command(1, command.clone());
-                assert_eq!(pipe_count(&w), before - 4);
+                assert_eq!(pipe_count(&w, 1), before - 4);
             }
             assert_eq!(rx.capacity(), 0);
             if closed {
@@ -357,15 +367,7 @@ fn failed_lay_or_cached_receipt_disconnects_builder_without_repeating_the_debit(
                 .unwrap();
             let p = &w.players[&3];
             assert!(p.connection.pipe_reply.is_none() && p.view.ground_state.is_none());
-            assert_eq!(
-                p.character
-                    .inventory
-                    .iter()
-                    .filter(|item| item.item_id == PIPE_ITEM)
-                    .map(|item| item.quantity)
-                    .sum::<u32>(),
-                before - 4
-            );
+            assert_eq!(pipe_count(&w, 3), before - 4);
             let bag = p.character.inventory.clone();
             w.equipment_command(1, command);
             w.unregister_player(1);
@@ -435,7 +437,7 @@ fn npc_blocks_entire_route_across_zero() {
     let before = w.players[&1].character.inventory.clone();
     w.spawn_test_npc(1, [-0.5, 81., 0.5]);
     w.pipe_command(1, cmd);
-    let reply = w.players[&1].connection.pipe_reply.as_ref().unwrap();
+    let reply = cached_reply(&w);
     assert_eq!(reply.stage, PipeRouteStage::Rejected);
     assert!(
         reply.message.contains("角色身体"),
@@ -496,11 +498,8 @@ fn last_segment_checks_items_and_full_actor_bounds_before_id_and_debit() {
     bag.slots[bag.selected as usize].as_mut().unwrap().quantity = 4;
     let command = lay(&mut w, start, 6);
     w.pipe_command(1, command);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Laid
-    );
-    assert_eq!(pipe_count(&w), 0);
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Laid);
+    assert_eq!(pipe_count(&w, 1), 0);
 }
 
 #[test]
@@ -509,7 +508,7 @@ fn lay_requires_six_representable_ticks_before_committing() {
         let (mut w, _rx) = world();
         let start = begin(&mut w);
         w.tick = u64::MAX - remaining;
-        let before = pipe_count(&w);
+        let before = pipe_count(&w, 1);
         let revision = w.players[&1].character.inventory.revision;
         let cmd = lay(&mut w, start, 2);
         w.equipment_command(1, cmd);
@@ -519,7 +518,7 @@ fn lay_requires_six_representable_ticks_before_committing() {
             assert_eq!(reply.stage, PipeRouteStage::Laid);
             assert_eq!(p.actions.edit_after, u64::MAX);
             assert_eq!(p.pending_sounds(), 1);
-            assert_eq!(pipe_count(&w), before - 4);
+            assert_eq!(pipe_count(&w, 1), before - 4);
             assert_eq!(p.character.inventory.revision, revision + 1);
         } else {
             assert_eq!(
@@ -531,7 +530,7 @@ fn lay_requires_six_representable_ticks_before_committing() {
             assert_eq!(reply.anchor, Some(start));
             assert_eq!(p.actions.edit_after, 0);
             assert_eq!(p.pending_sounds(), 0);
-            assert_eq!(pipe_count(&w), before);
+            assert_eq!(pipe_count(&w, 1), before);
             assert_eq!(p.character.inventory.revision, revision);
             assert_eq!(w.terrain.equipment.len(), 2);
             assert_eq!(w.industry.next_equipment_id(), 3);
@@ -551,92 +550,57 @@ fn routed_build_is_atomic_and_retries_never_charge_twice() {
     );
     assert!(w.players[&1].connection.pipe_reply.is_none());
     let start = begin(&mut w);
-    let before = pipe_count(&w);
+    let before = pipe_count(&w, 1);
     let command = lay(&mut w, start, 2);
     let bag_revision = w.players[&1].character.inventory.revision;
     assert_eq!(w.players[&1].pending_sounds(), 0);
     w.pipe_command(1, command.clone());
     assert_eq!(w.players[&1].pending_sounds(), 1);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Laid
-    );
-    assert_eq!(pipe_count(&w), before - 4);
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Laid);
+    assert_eq!(pipe_count(&w, 1), before - 4);
     assert_eq!(w.players[&1].character.inventory.revision, bag_revision + 1);
     assert_eq!(w.terrain.equipment.len(), 6);
     assert_eq!(w.industry.next_equipment_id(), 7);
     assert_eq!(w.terrain.equipment[&4].pipe_ends, Some([0, 3]));
     assert_eq!(w.terrain.equipment[&5].pipe_ends, Some([1, 2]));
-    let facts = w.terrain.equipment.clone();
     // Idempotent replies precede held-item admission: changing slots after
     // a successful operation must not make its retry perform a new build.
     w.players.get_mut(&1).unwrap().character.inventory.selected = 0;
-    let bag = w.players[&1].character.inventory.clone();
+    let before = construction_state(&w);
     w.pipe_command(1, command);
-    assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(construction_state(&w), before);
     w.pipe_command(1, EquipmentCommand::CancelPipe { request_id: 1 });
     assert_eq!(w.players[&1].pending_sounds(), 1);
-    assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(construction_state(&w), before);
 }
 #[test]
 fn both_route_clicks_require_held_pipe_but_cancel_always_remains_available() {
     let (mut w, _rx) = world();
     let pipe_slot = w.players[&1].character.inventory.selected;
     w.players.get_mut(&1).unwrap().character.inventory.selected = 0;
-    let (yaw, pitch) = aim(&w, [-1.1, 81.5, 0.5]);
-    let facts = w.terrain.equipment.clone();
-    let initial_bag = w.players[&1].character.inventory.clone();
-    w.pipe_command(
-        1,
-        EquipmentCommand::BeginPipe {
-            request_id: 1,
-            yaw,
-            pitch,
-        },
-    );
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Rejected
-    );
+    let angles = aim(&w, START_POINT);
+    let before = construction_state(&w);
+    w.pipe_command(1, begin_command(angles, 1));
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Rejected);
     assert!(w.players[&1].connection.pipe_start().is_none());
-    assert_eq!(w.players[&1].character.inventory, initial_bag);
-    assert_eq!(w.terrain.equipment, facts);
+    assert_eq!(construction_state(&w), before);
     assert_eq!(w.industry.next_equipment_id(), 3);
     w.players.get_mut(&1).unwrap().character.inventory.selected = pipe_slot;
-    w.pipe_command(
-        1,
-        EquipmentCommand::BeginPipe {
-            request_id: 2,
-            yaw,
-            pitch,
-        },
-    );
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Started
-    );
+    w.pipe_command(1, begin_command(angles, 2));
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Started);
     let start = w.players[&1].connection.pipe_start().unwrap();
     w.players.get_mut(&1).unwrap().character.inventory.selected = 0;
     let command = lay(&mut w, start, 3);
-    let bag = w.players[&1].character.inventory.clone();
+    assert_eq!(construction_state(&w), before);
     w.pipe_command(1, command);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Rejected
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Rejected);
     assert_eq!(w.players[&1].connection.pipe_start(), Some(start));
-    assert_eq!(w.players[&1].character.inventory, bag);
-    assert_eq!(w.terrain.equipment, facts);
+    assert_eq!(construction_state(&w), before);
     assert_eq!(w.industry.next_equipment_id(), 3);
     w.pipe_command(1, EquipmentCommand::CancelPipe { request_id: 4 });
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Cancelled
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Cancelled);
     assert!(w.players[&1].connection.pipe_start().is_none());
-    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(construction_state(&w), before);
 }
 #[test]
 fn rejected_route_preserves_start_inventory_ids_and_cached_rejection() {
@@ -644,30 +608,24 @@ fn rejected_route_preserves_start_inventory_ids_and_cached_rejection() {
     let start = begin(&mut w);
     let command = lay(&mut w, start, 2);
     w.terrain.set([0, 82, 0], STONE);
-    let facts = w.terrain.equipment.clone();
-    let bag = w.players[&1].character.inventory.clone();
+    let before = construction_state(&w);
     w.pipe_command(1, command.clone());
-    let reply = w.players[&1].connection.pipe_reply.as_ref().unwrap();
+    let reply = cached_reply(&w);
     assert_eq!(reply.stage, PipeRouteStage::Rejected);
     assert_eq!(
         reply.message,
         "pipe route is blocked, unknown, or crosses a rack vertically"
     );
     assert_eq!(w.players[&1].connection.pipe_start(), Some(start));
-    assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(construction_state(&w), before);
     assert_eq!(w.industry.next_equipment_id(), 3);
     w.terrain.set([0, 82, 0], AIR);
     w.pipe_command(1, command);
-    assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(construction_state(&w), before);
     assert_eq!(w.players[&1].pending_sounds(), 0);
     let retry = lay(&mut w, start, 3);
     w.pipe_command(1, retry);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Laid
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Laid);
 }
 #[test]
 fn stale_inventory_death_and_distance_cancel_preserve_construction_facts() {
@@ -677,19 +635,13 @@ fn stale_inventory_death_and_distance_cancel_preserve_construction_facts() {
     w.players.get_mut(&1).unwrap().character.inventory.revision += 1;
     let bag = w.players[&1].character.inventory.clone();
     w.pipe_command(1, command);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Rejected
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Rejected);
     assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(w.terrain.equipment.len(), 2);
     w.players.get_mut(&1).unwrap().character.hp = 0;
     w.tick();
     assert!(w.players[&1].connection.pipe_start().is_none());
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Cancelled
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Cancelled);
     w.players.get_mut(&1).unwrap().connection.pipe_reply = Some(PipeRouteReply {
         request_id: 3,
         stage: PipeRouteStage::Started,
@@ -710,15 +662,12 @@ fn rack_and_horizontal_pipe_share_one_cell_and_roundtrip_without_refunds() {
     let start = begin(&mut w);
     let command = lay(&mut w, start, 2);
     w.pipe_command(1, command);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Laid
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Laid);
     assert!(exa_simulation::equipment::rack_compatible(
         &w.terrain.equipment[&3],
         &w.terrain.equipment[&4]
     ));
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_dir("pipe-laying-tests");
     let path = temp.path().join("world3d.bin");
     w.save(&path).unwrap();
     let restored = VoxelWorld::load(&path).unwrap();
@@ -749,7 +698,7 @@ fn split_stacks_and_final_ids_commit_once_and_replay_exact_reply() {
     *w.industry.revision_for_test_mut() = max - 1;
     let command = lay(&mut w, start, max);
     w.pipe_command(1, command);
-    let reply = w.players[&1].connection.pipe_reply.clone().unwrap();
+    let reply = cached_reply(&w).clone();
     assert_eq!(reply.stage, PipeRouteStage::Laid);
     assert_eq!(w.industry.revision(), max);
     assert_eq!(w.industry.next_equipment_id(), max);
@@ -761,9 +710,7 @@ fn split_stacks_and_final_ids_commit_once_and_replay_exact_reply() {
     while rx.try_recv().is_ok() {}
     for id in [max, max - 1, max] {
         w.pipe_command(1, EquipmentCommand::CancelPipe { request_id: id });
-        let ServerMessage::PipeRouteReply(sent) = rx.try_recv().unwrap() else {
-            panic!("missing cached reply")
-        };
+        let sent = receipt(&mut rx);
         if id == max {
             assert_eq!(sent, reply);
         } else {
@@ -794,29 +741,14 @@ fn shortages_exhaustion_and_id_conflicts_never_publish_a_prefix() {
             }
         }
         let cmd = lay(&mut w, start, 2);
-        let bag = w.players[&1].character.inventory.clone();
-        let records = w.terrain.equipment.clone();
-        let counters = (
-            w.industry.revision(),
-            w.industry.next_equipment_id(),
-            w.players[&1].actions.edit_after,
-        );
+        let before = construction_state(&w);
         w.pipe_command(1, cmd.clone());
-        let rejected = w.players[&1].connection.pipe_reply.clone().unwrap();
+        let rejected = cached_reply(&w).clone();
         assert_eq!(rejected.stage, PipeRouteStage::Rejected);
         assert_eq!(rejected.anchor, Some(start));
         w.pipe_command(1, cmd);
         assert_eq!(w.players[&1].connection.pipe_reply, Some(rejected));
-        assert_eq!(w.players[&1].character.inventory, bag);
-        assert_eq!(w.terrain.equipment, records);
-        assert_eq!(
-            (
-                w.industry.revision(),
-                w.industry.next_equipment_id(),
-                w.players[&1].actions.edit_after
-            ),
-            counters
-        );
+        assert_eq!(construction_state(&w), before);
     }
 }
 
@@ -824,17 +756,13 @@ fn shortages_exhaustion_and_id_conflicts_never_publish_a_prefix() {
 fn authority_rechecks_aim_and_last_segment_actor_before_debit() {
     let (mut w, _rx) = world();
     let start = begin(&mut w);
-    let bag = w.players[&1].character.inventory.clone();
-    let records = w.terrain.equipment.clone();
+    let before = construction_state(&w);
     let mut wrong = lay(&mut w, start, 2);
     if let EquipmentCommand::LayPipe { yaw, .. } = &mut wrong {
         *yaw = (*yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
     }
     w.pipe_command(1, wrong);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Rejected
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Rejected);
     let (tx, _rx2) = mpsc::channel(64);
     w.register_profile(2, [22; 16], "observer".into(), tx)
         .unwrap();
@@ -842,24 +770,14 @@ fn authority_rechecks_aim_and_last_segment_actor_before_debit() {
     let cmd = lay(&mut w, start, 3);
     w.pipe_command(1, cmd.clone());
     assert!(
-        w.players[&1]
-            .connection
-            .pipe_reply
-            .as_ref()
-            .unwrap()
-            .message
-            .contains("角色"),
+        cached_reply(&w).message.contains("角色"),
         "Missing actor obstruction warning"
     );
     w.players.get_mut(&2).unwrap().character.body.position = [5.5, 82.0, 0.5];
     w.pipe_command(1, cmd);
-    assert_eq!(w.players[&1].character.inventory, bag);
-    assert_eq!(w.terrain.equipment, records);
+    assert_eq!(construction_state(&w), before);
     assert_eq!(w.industry.next_equipment_id(), 3);
     let retry = lay(&mut w, start, 4);
     w.pipe_command(1, retry);
-    assert_eq!(
-        w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-        PipeRouteStage::Laid
-    );
+    assert_eq!(cached_reply(&w).stage, PipeRouteStage::Laid);
 }

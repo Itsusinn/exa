@@ -2,6 +2,9 @@ mod construction;
 mod exchanges;
 mod thermal_pair;
 use super::*;
+use crate::industry_data::{self, ExchangeLedger, IndustryArchive};
+use exa_simulation::grid::EquipmentStore;
+use std::{fs, path::PathBuf};
 
 fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     sandbox([1; 16])
@@ -45,20 +48,48 @@ fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
         d[1].atan2((d[0] * d[0] + d[2] * d[2]).sqrt()),
     )
 }
-fn tank_command(w: &VoxelWorld) -> EquipmentCommand {
-    let (yaw, pitch) = aim(w, [-0.5, 81.0, 15.5]);
+
+const FLOOR_POINT: [f32; 3] = [-0.5, 81.0, 15.5];
+
+fn floor_placement(
+    (yaw, pitch): (f32, f32),
+    inventory_revision: u64,
+    slot: u8,
+    kind: EquipmentKind,
+    axis: u8,
+    tank_size: Option<TankSize>,
+) -> EquipmentCommand {
     EquipmentCommand::Place {
         target: [-1, 80, 15],
         yaw,
         pitch,
-        kind: EquipmentKind::Tank,
-        axis: 0,
-        tank_size: None,
+        kind,
+        axis,
+        tank_size,
         column_design: None,
-        inventory_revision: w.players[&1].character.inventory.revision,
-        slot: 0,
+        inventory_revision,
+        slot,
     }
 }
+
+fn tank_command(w: &VoxelWorld) -> EquipmentCommand {
+    let angles = aim(w, FLOOR_POINT);
+    let revision = w.players[&1].character.inventory.revision;
+    floor_placement(angles, revision, 0, EquipmentKind::Tank, 0, None)
+}
+
+fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
+    InventoryEntry {
+        item_id: item_id.into(),
+        quantity,
+        instance: None,
+    }
+}
+
+fn quantity(bag: &PlayerInventory, slot: usize) -> u32 {
+    bag.slots[slot].as_ref().unwrap().quantity
+}
+
 fn place_tank(w: &mut VoxelWorld) {
     w.apply_equipment_command(1, tank_command(w)).unwrap();
 }
@@ -68,6 +99,13 @@ const FILL_WATER: Exchange = Exchange::FillWater {
     temperature: 293.15,
 };
 
+fn equal_charge(moles_per_component: f64, temperature: f64) -> Exchange {
+    Exchange::Charge {
+        amounts: [moles_per_component; 2],
+        temperature,
+    }
+}
+
 fn aim_at_tank(w: &mut VoxelWorld) {
     let (yaw, pitch) = aim(w, [0.0, 82.4, 16.0]);
     let p = w.players.get_mut(&1).unwrap();
@@ -75,14 +113,19 @@ fn aim_at_tank(w: &mut VoxelWorld) {
     p.character.pitch = pitch;
 }
 
+fn industry_facts(w: &VoxelWorld) -> (EquipmentStore, ExchangeLedger, u64) {
+    (
+        w.terrain.equipment.clone(),
+        w.industry.ledger(),
+        w.industry.revision(),
+    )
+}
+
+#[track_caller]
 fn rejected_exchange(w: &mut VoxelWorld, id: u64, operation: Exchange) -> String {
-    let equipment = w.terrain.equipment.clone();
-    let ledger = w.industry.ledger();
-    let revision = w.industry.revision();
+    let before = industry_facts(w);
     let error = w.exchange(1, id, operation).unwrap_err();
-    assert_eq!(w.terrain.equipment, equipment);
-    assert_eq!(w.industry.ledger(), ledger);
-    assert_eq!(w.industry.revision(), revision);
+    assert_eq!(industry_facts(w), before);
     error.to_string()
 }
 
@@ -104,14 +147,12 @@ fn tank_rejections_preserve_state_and_prioritize_id_terrain_items_then_actors() 
     w.players.get_mut(&1).unwrap().character.inventory.revision = max;
     let bag = w.players[&1].character.inventory.clone();
     let reject = |w: &mut VoxelWorld, expected: &str| {
-        let next_id = w.industry.next_equipment_id();
         let ground = w.ground.snapshot();
-        let error = w.apply_equipment_command(1, tank_command(w)).unwrap_err();
-        assert_eq!(error.to_string(), expected);
+        let command = tank_command(w);
+        construction::reject(w, command, expected);
         assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.players[&1].actions.edit_after, 0);
         assert_eq!(w.players[&1].pending_sounds(), 0);
-        assert_eq!(w.industry.next_equipment_id(), next_id);
         assert_eq!(w.industry.revision(), 0);
         assert!(w.terrain.equipment.is_empty());
         assert_eq!(w.ground.items(), ground);
@@ -137,22 +178,47 @@ fn tank_rejections_preserve_state_and_prioritize_id_terrain_items_then_actors() 
     reject(&mut w, "inventory revision exhausted");
 }
 
-#[test]
-fn unit_control_is_authoritative_replay_safe_and_independent_of_reading_revision() {
-    let (mut w, _rx) = world();
-    let d = crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]);
-    w.terrain.equipment.insert(1, d);
+fn apply_proposal(
+    w: &mut VoxelWorld,
+    revision: u64,
+    devices: Vec<Equipment>,
+    pump_work_j: f64,
+) -> bool {
+    let step = crate::process::FlowStep {
+        devices,
+        pump_work_j,
+    };
+    w.apply_industry_result(revision, Ok(step))
+}
+
+fn add_reboiler(w: &mut VoxelWorld) {
+    let kettle = crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]);
+    w.terrain.equipment.insert(1, kettle);
     *w.industry.next_equipment_id_for_test_mut() = 2;
+}
+
+fn reboiler_aim(w: &mut VoxelWorld) -> (f32, f32) {
     w.players.get_mut(&1).unwrap().character.body.position = [1.5, 81.0, 19.0];
-    let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
-    let command = |request_id, revision, enabled| EquipmentCommand::SetUnitEnabled {
+    aim(w, [1.5, 82.0, 17.5])
+}
+
+fn unit_commands(w: &mut VoxelWorld) -> impl Fn(u64, u64, bool) -> EquipmentCommand {
+    let (yaw, pitch) = reboiler_aim(w);
+    move |request_id, revision, enabled| EquipmentCommand::SetUnitEnabled {
         request_id,
         id: 1,
         revision,
         yaw,
         pitch,
         enabled,
-    };
+    }
+}
+
+#[test]
+fn unit_control_is_authoritative_replay_safe_and_independent_of_reading_revision() {
+    let (mut w, _rx) = world();
+    add_reboiler(&mut w);
+    let command = unit_commands(&mut w);
     let first = command(1, 0, true);
     w.apply_equipment_command(1, first.clone()).unwrap();
     let revision = w.industry.revision();
@@ -185,38 +251,20 @@ fn unit_control_is_authoritative_replay_safe_and_independent_of_reading_revision
     assert_eq!(w.terrain.equipment[&1], stopped);
     let mut changed = stopped.clone();
     changed.unit_enabled = true;
-    assert!(w.apply_industry_result(
-        w.industry.revision(),
-        Ok(crate::process::FlowStep {
-            devices: vec![changed],
-            pump_work_j: 0.0,
-        })
-    ));
+    let revision = w.industry.revision();
+    assert!(apply_proposal(&mut w, revision, vec![changed], 0.0));
     assert!(!w.terrain.equipment[&1].unit_enabled);
 }
 
 #[test]
 fn reboiler_test_supply_tracks_energy_and_protects_nonempty_equipment() {
     let (mut w, _) = world();
-    w.terrain.equipment.insert(
-        1,
-        crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]),
-    );
-    *w.industry.next_equipment_id_for_test_mut() = 2;
-    w.players.get_mut(&1).unwrap().character.body.position = [1.5, 81.0, 19.0];
-    let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
+    add_reboiler(&mut w);
+    let (yaw, pitch) = reboiler_aim(&mut w);
     let p = w.players.get_mut(&1).unwrap();
     p.character.yaw = yaw;
     p.character.pitch = pitch;
-    w.exchange(
-        1,
-        1,
-        Exchange::Charge {
-            amounts: [2000.0, 2000.0],
-            temperature: 330.0,
-        },
-    )
-    .unwrap();
+    w.exchange(1, 1, equal_charge(2000.0, 330.0)).unwrap();
     let charged = w.terrain.equipment[&1].clone();
     let energy = crate::process::stored_energy_j(&charged);
     assert_eq!(w.industry.ledger().hydro_injected_moles, [2000.0, 2000.0]);
@@ -245,32 +293,19 @@ fn reboiler_test_supply_tracks_energy_and_protects_nonempty_equipment() {
 fn sized_tank_build_is_atomic_costs_one_and_round_trips() {
     let (mut w, _rx) = world();
     w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 81.0, 13.0];
-    let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
+    let angles = aim(&w, FLOOR_POINT);
     let bag = w.players[&1].character.inventory.clone();
-    let command = |size| EquipmentCommand::Place {
-        target: [-1, 80, 15],
-        yaw,
-        pitch,
-        kind: EquipmentKind::Tank,
-        axis: 0,
-        tank_size: Some(size),
-        column_design: None,
-        inventory_revision: bag.revision,
-        slot: 0,
-    };
-    let size = exa_protocol::TankSize {
+    let command =
+        |size| floor_placement(angles, bag.revision, 0, EquipmentKind::Tank, 0, Some(size));
+    let size = TankSize {
         diameter: 6,
         height: 12,
     };
-    assert!(w
-        .apply_equipment_command(
-            1,
-            command(exa_protocol::TankSize {
-                diameter: 7,
-                height: 12
-            })
-        )
-        .is_err());
+    let oversized = TankSize {
+        diameter: 7,
+        ..size
+    };
+    assert!(w.apply_equipment_command(1, command(oversized)).is_err());
     // Obstruction is in the expanded footprint, beyond the old 2x3x2 tank.
     w.terrain.set([4, 91, 20], STONE);
     assert!(w.apply_equipment_command(1, command(size)).is_err());
@@ -280,31 +315,16 @@ fn sized_tank_build_is_atomic_costs_one_and_round_trips() {
     w.terrain.set([4, 91, 20], AIR);
     w.apply_equipment_command(1, command(size)).unwrap();
     assert_eq!(w.terrain.equipment[&1].tank_size, Some(size));
-    assert_eq!(
-        w.players[&1].character.inventory.slots[0]
-            .as_ref()
-            .unwrap()
-            .quantity,
-        1
-    );
+    assert_eq!(quantity(&w.players[&1].character.inventory, 0), 1);
     crate::process::fill_water(w.terrain.equipment.get_mut(&1).unwrap(), 20_000.0, 300.0).unwrap();
     let before = w.terrain.equipment.clone();
-    let dir = directory();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    assert_eq!(VoxelWorld::load(&path).unwrap().terrain.equipment, before);
+    assert_eq!(reopen(&w, "world3d.bin").terrain.equipment, before);
     let (revision, mut ds) = w.industry_input().unwrap();
-    ds[0].tank_size = Some(exa_protocol::TankSize {
+    ds[0].tank_size = Some(TankSize {
         diameter: 5,
-        height: 12,
+        ..size
     });
-    assert!(w.apply_industry_result(
-        revision,
-        Ok(crate::process::FlowStep {
-            devices: ds,
-            pump_work_j: 0.0
-        })
-    ));
+    assert!(apply_proposal(&mut w, revision, ds, 0.0));
     assert_eq!(w.terrain.equipment[&1].tank_size, Some(size));
     assert_eq!(w.terrain.equipment[&1].contents, before[&1].contents);
     assert_eq!(
@@ -332,6 +352,30 @@ fn directory() -> tempfile::TempDir {
     crate::test_dir("industry-tests")
 }
 
+fn reopen(w: &VoxelWorld, filename: &str) -> VoxelWorld {
+    let dir = directory();
+    let path = dir.path().join(filename);
+    w.save(&path).unwrap();
+    VoxelWorld::load(&path).unwrap()
+}
+
+fn industry_path(path: &Path, bytes: &[u8]) -> PathBuf {
+    let manifest: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+    assert_eq!(manifest.version, regions::WORLD_VERSION);
+    path.with_extension("industry")
+        .join(format!("{}.rkyv", manifest.industry_archive.unwrap()))
+}
+
+#[track_caller]
+fn reject_archive(path: &Path, manifest: &[u8], archive_path: &Path, archive: &IndustryArchive) {
+    fs::remove_file(archive_path).unwrap();
+    industry_data::write_new(archive_path, archive).unwrap();
+    let malformed = fs::read(archive_path).unwrap();
+    assert!(VoxelWorld::load(path).is_err());
+    assert_eq!(fs::read(path).unwrap(), manifest);
+    assert_eq!(fs::read(archive_path).unwrap(), malformed);
+}
+
 #[test]
 fn reflux_foundation_roundtrips_existing_archive_layout_and_preserves_old_columns() {
     let (mut world, _rx) = world();
@@ -354,15 +398,13 @@ fn reflux_foundation_roundtrips_existing_archive_layout_and_preserves_old_column
     .unwrap();
     world.industry.ledger_for_test_mut().heat_added_j = 123.0;
     world.industry.ledger_for_test_mut().pump_work_j = 45.0;
-    let expected = world.terrain.equipment.clone();
-    let ledger = world.industry.ledger();
+    let expected = industry_facts(&world);
     let dir = directory();
     let path = dir.path().join("world3d.bin");
     world.save(&path).unwrap();
-    let before = std::fs::read(&path).unwrap();
+    let before = fs::read(&path).unwrap();
     let restored = VoxelWorld::load(&path).unwrap();
-    assert_eq!(restored.terrain.equipment, expected);
-    assert_eq!(restored.industry.ledger(), ledger);
+    assert_eq!(industry_facts(&restored), expected);
     assert_eq!(
         exa_simulation::equipment::ports(&restored.terrain.equipment[&90]).len(),
         3
@@ -371,12 +413,8 @@ fn reflux_foundation_roundtrips_existing_archive_layout_and_preserves_old_column
         crate::assembly::inspect(&restored.terrain.equipment, 1, 1).status,
         exa_protocol::AssemblyStatus::Complete
     );
-    let manifest: Save = rmp_serde::from_slice(&before[8..]).unwrap();
-    assert_eq!(manifest.version, regions::WORLD_VERSION);
-    let archive_path = path
-        .with_extension("industry")
-        .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
-    let mut archive = crate::industry_data::read(&archive_path).unwrap();
+    let archive_path = industry_path(&path, &before);
+    let mut archive = industry_data::read(&archive_path).unwrap();
     assert_eq!(archive.data_version, 8);
     archive
         .equipment
@@ -384,12 +422,7 @@ fn reflux_foundation_roundtrips_existing_archive_layout_and_preserves_old_column
         .find(|d| d.id == 3)
         .unwrap()
         .kind = "game:future_condenser".into();
-    std::fs::remove_file(&archive_path).unwrap();
-    crate::industry_data::write_new(&archive_path, &archive).unwrap();
-    let malformed = std::fs::read(&archive_path).unwrap();
-    assert!(VoxelWorld::load(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-    assert_eq!(std::fs::read(&archive_path).unwrap(), malformed);
+    reject_archive(&path, &before, &archive_path, &archive);
 }
 
 #[test]
@@ -398,35 +431,16 @@ fn sealed_exchange_rejects_stale_worker_and_persists_signed_energy_ledger() {
     place_tank(&mut w);
     w.terrain.equipment.get_mut(&1).unwrap().kind = EquipmentKind::Vessel;
     aim_at_tank(&mut w);
-    w.exchange(
-        1,
-        1,
-        Exchange::Charge {
-            amounts: [1000.0, 1000.0],
-            temperature: 320.0,
-        },
-    )
-    .unwrap();
+    w.exchange(1, 1, equal_charge(1000.0, 320.0)).unwrap();
     assert_eq!(w.industry.ledger().hydro_injected_moles, [1000.0, 1000.0]);
     let (revision, input) = w.industry_input().unwrap();
-    rejected_exchange(
-        &mut w,
-        1,
-        Exchange::Charge {
-            amounts: [1.0, 1.0],
-            temperature: 320.0,
-        },
-    );
+    rejected_exchange(&mut w, 1, equal_charge(1.0, 320.0));
     rejected_exchange(&mut w, 1, Exchange::Heat(1e15));
     w.exchange(1, 1, Exchange::Heat(1000.0)).unwrap();
     assert!(!w.apply_industry_result(revision, crate::process::solve(&input, 0.2)));
     assert_eq!(w.industry.ledger().heat_added_j, 1000.0);
-    let dir = directory();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    let restored = VoxelWorld::load(&path).unwrap();
-    assert_eq!(restored.industry.ledger(), w.industry.ledger());
-    assert_eq!(restored.terrain.equipment, w.terrain.equipment);
+    let restored = reopen(&w, "world3d.bin");
+    assert_eq!(industry_facts(&restored), industry_facts(&w));
     w.exchange(1, 1, Exchange::Drain).unwrap();
     assert!(w.terrain.equipment[&1].is_empty());
     let ledger = w.industry.ledger();
@@ -438,73 +452,40 @@ fn sealed_exchange_rejects_stale_worker_and_persists_signed_energy_ledger() {
     );
 }
 
-#[test]
-fn unsupported_property_revision_refuses_load_without_changing_saved_facts() {
+fn reject_tank_archive(corrupt: fn(&mut IndustryArchive)) {
     let (mut w, _rx) = world();
     place_tank(&mut w);
     let dir = directory();
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
-    let manifest_bytes = std::fs::read(&path).unwrap();
-    let manifest: Save = rmp_serde::from_slice(&manifest_bytes[8..]).unwrap();
-    let ip = path
-        .with_extension("industry")
-        .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
-    let mut archive = crate::industry_data::read(&ip).unwrap();
-    archive.thermo_revision = "future-incompatible-model".into();
-    std::fs::remove_file(&ip).unwrap();
-    crate::industry_data::write_new(&ip, &archive).unwrap();
-    let archived_bytes = std::fs::read(&ip).unwrap();
-    assert!(VoxelWorld::load(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), manifest_bytes);
-    assert_eq!(std::fs::read(&ip).unwrap(), archived_bytes);
+    let bytes = fs::read(&path).unwrap();
+    let ip = industry_path(&path, &bytes);
+    let mut archive = industry_data::read(&ip).unwrap();
+    corrupt(&mut archive);
+    reject_archive(&path, &bytes, &ip, &archive);
+    assert!(!path.with_extension("v11.bak").exists());
+}
+
+#[test]
+fn unsupported_property_revision_refuses_load_without_changing_saved_facts() {
+    reject_tank_archive(|archive| {
+        archive.thermo_revision = "future-incompatible-model".into();
+    });
 }
 
 #[test]
 fn malformed_saved_column_design_refuses_load_without_rewriting_archives() {
-    let (mut w, _rx) = world();
-    place_tank(&mut w);
-    let dir = directory();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    let manifest_bytes = std::fs::read(&path).unwrap();
-    let manifest: Save = rmp_serde::from_slice(&manifest_bytes[8..]).unwrap();
-    let ip = path
-        .with_extension("industry")
-        .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
-    let mut archive = crate::industry_data::read(&ip).unwrap();
-    archive.equipment[0].kind = "game:column".into();
-    archive.equipment[0].column_design = Some(vec![0xff]);
-    std::fs::remove_file(&ip).unwrap();
-    crate::industry_data::write_new(&ip, &archive).unwrap();
-    let malformed = std::fs::read(&ip).unwrap();
-    assert!(VoxelWorld::load(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), manifest_bytes);
-    assert_eq!(std::fs::read(&ip).unwrap(), malformed);
-    assert!(!path.with_extension("v11.bak").exists());
+    reject_tank_archive(|archive| {
+        archive.equipment[0].kind = "game:column".into();
+        archive.equipment[0].column_design = Some(vec![0xff]);
+    });
 }
 
 #[test]
 fn malformed_saved_tank_size_refuses_load_without_rewriting_archives() {
-    let (mut w, _rx) = world();
-    place_tank(&mut w);
-    let dir = directory();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    let manifest_bytes = std::fs::read(&path).unwrap();
-    let manifest: Save = rmp_serde::from_slice(&manifest_bytes[8..]).unwrap();
-    let ip = path
-        .with_extension("industry")
-        .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
-    let mut archive = crate::industry_data::read(&ip).unwrap();
-    archive.equipment[0].tank_size = Some([1, 12]);
-    std::fs::remove_file(&ip).unwrap();
-    crate::industry_data::write_new(&ip, &archive).unwrap();
-    let malformed = std::fs::read(&ip).unwrap();
-    assert!(VoxelWorld::load(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), manifest_bytes);
-    assert_eq!(std::fs::read(&ip).unwrap(), malformed);
-    assert!(!path.with_extension("v11.bak").exists());
+    reject_tank_archive(|archive| {
+        archive.equipment[0].tank_size = Some([1, 12]);
+    });
 }
 
 #[test]
@@ -540,11 +521,8 @@ fn water_exchange_ledger_and_stale_batches_are_atomic() {
         w.industry.ledger().injected_moles,
         ledger.injected_moles * 2.0
     );
-    let dir = directory();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
     assert_eq!(
-        VoxelWorld::load(&path).unwrap().industry.ledger(),
+        reopen(&w, "world3d.bin").industry.ledger(),
         w.industry.ledger()
     );
     assert!(
@@ -575,12 +553,7 @@ fn configure_revision_and_untrusted_results_preserve_facts() {
     w.apply_equipment_command(1, configure(true)).unwrap();
     assert_eq!(w.players[&1].pending_sounds(), 1);
     w.tick = 12;
-    assert_eq!(
-        w.apply_equipment_command(1, configure(false))
-            .unwrap_err()
-            .to_string(),
-        "设备已变化，请重试。"
-    );
+    construction::reject(&mut w, configure(false), "设备已变化，请重试。");
     let expected = w.terrain.equipment[&1].clone();
     let (revision, input) = w.industry_input().unwrap();
     let step = crate::process::solve(&input, 0.2).unwrap();
@@ -599,13 +572,7 @@ fn configure_revision_and_untrusted_results_preserve_facts() {
         material: "game:water".into(),
         moles: 1.0,
     });
-    w.apply_industry_result(
-        revision,
-        Ok(crate::process::FlowStep {
-            devices: input,
-            pump_work_j: 0.0,
-        }),
-    );
+    apply_proposal(&mut w, revision, input, 0.0);
     assert_eq!(w.terrain.equipment[&1].contents, expected.contents);
     assert!(
         w.terrain.equipment[&1]
@@ -633,13 +600,7 @@ fn cross_chunk_build_remove_and_nonempty_rejection_are_atomic() {
             .len(),
         4
     );
-    assert_eq!(
-        w.players[&1].character.inventory.slots[0]
-            .as_ref()
-            .unwrap()
-            .quantity,
-        1
-    );
+    assert_eq!(quantity(&w.players[&1].character.inventory, 0), 1);
     w.tick = 6;
     let remove = remove(&w, 1);
     w.terrain
@@ -670,7 +631,7 @@ fn cross_chunk_build_remove_and_nonempty_rejection_are_atomic() {
     assert_eq!(w.players[&1].pending_sounds(), 2);
     assert_eq!(w.players[&1].character.inventory, bag);
     assert!(w.terrain.equipment.is_empty());
-    assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 2);
+    assert_eq!(quantity(&bag, 0), 2);
     assert_eq!(w.industry.next_equipment_id(), 2);
     place_tank(&mut w);
     assert!(w.terrain.equipment.contains_key(&2));
@@ -686,13 +647,7 @@ fn worker_cannot_change_explicit_pipe_geometry_during_a_process_commit() {
     let (revision, mut ds) = w.industry_input().unwrap();
     ds[0].pipe_ends = Some([0, 4]);
     assert!(ds[0].valid());
-    assert!(w.apply_industry_result(
-        revision,
-        Ok(crate::process::FlowStep {
-            devices: ds,
-            pump_work_j: 0.0
-        })
-    ));
+    assert!(apply_proposal(&mut w, revision, ds, 0.0));
     assert_eq!(w.terrain.equipment[&1].pipe_ends, None);
     assert_eq!(w.industry.ledger(), ledger);
     assert!(
@@ -717,29 +672,11 @@ fn utility_build_recover_and_worker_inventory_are_atomic() {
     ] {
         let (mut w, _rx) = world();
         let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
-        assert!(bag
-            .slots
-            .iter()
-            .flatten()
-            .all(|e| !e.item_id.starts_with("exa:utility/")));
-        bag.slots[0] = Some(InventoryEntry {
-            item_id: kind.item_id().into(),
-            quantity: 1,
-            instance: None,
-        });
+        assert!(bag.iter().all(|e| !e.item_id.starts_with("exa:utility/")));
+        bag.slots[0] = Some(stack(kind.item_id(), 1));
         let before = bag.clone();
-        let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
-        let place = |axis| EquipmentCommand::Place {
-            target: [-1, 80, 15],
-            yaw,
-            pitch,
-            kind,
-            axis,
-            tank_size: None,
-            column_design: None,
-            inventory_revision: before.revision,
-            slot: 0,
-        };
+        let angles = aim(&w, FLOOR_POINT);
+        let place = |axis| floor_placement(angles, before.revision, 0, kind, axis, None);
         assert!(w.apply_equipment_command(1, place(1)).is_err());
         assert_eq!(w.players[&1].character.inventory, before);
         assert!(w.terrain.equipment.is_empty());
@@ -750,10 +687,7 @@ fn utility_build_recover_and_worker_inventory_are_atomic() {
         assert_eq!(d.origin, [-1, 81, 15]);
         assert_eq!(d.utility, kind.initial_utility());
         assert!(d.is_empty() && !d.enabled && !d.unit_enabled);
-        let dir = directory();
-        let path = dir.path().join("world.bin");
-        w.save(&path).unwrap();
-        let restored = VoxelWorld::load(&path).unwrap();
+        let restored = reopen(&w, "world.bin");
         assert_eq!(restored.terrain.equipment[&1], *d);
         w.tick += 6;
         assert!(w.apply_equipment_command(1, place(0)).is_err());
@@ -809,16 +743,12 @@ fn utility_build_recover_and_worker_inventory_are_atomic() {
 fn utility_cable_can_be_built_against_a_machine_across_chunk_boundary() {
     let (mut w, _rx) = world();
     for (kind, point, target) in [
-        (EquipmentKind::Generator, [-0.5, 81.0, 15.5], [-1, 80, 15]),
+        (EquipmentKind::Generator, FLOOR_POINT, [-1, 80, 15]),
         (EquipmentKind::Cable, [-0.5, 81.5, 15.5], [-1, 81, 15]),
     ] {
         let (yaw, pitch) = aim(&w, point);
         let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
-        bag.slots[0] = Some(InventoryEntry {
-            item_id: kind.item_id().into(),
-            quantity: 1,
-            instance: None,
-        });
+        bag.slots[0] = Some(stack(kind.item_id(), 1));
         let inventory_revision = bag.revision;
         w.apply_equipment_command(
             1,
@@ -848,17 +778,9 @@ fn pipes_keep_all_three_axes_and_reject_invalid_build_inputs() {
         let (mut w, _rx) = world();
         w.players.get_mut(&1).unwrap().character.inventory.selected = 1;
         let bag = w.players[&1].character.inventory.clone();
-        let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
-        let command = |axis, yaw, revision| EquipmentCommand::Place {
-            target: [-1, 80, 15],
-            yaw,
-            pitch,
-            kind: EquipmentKind::Pipe,
-            axis,
-            tank_size: None,
-            column_design: None,
-            inventory_revision: revision,
-            slot: 1,
+        let (yaw, pitch) = aim(&w, FLOOR_POINT);
+        let command = |axis, yaw, revision| {
+            floor_placement((yaw, pitch), revision, 1, EquipmentKind::Pipe, axis, None)
         };
         for invalid in [
             command(3, yaw, bag.revision),
@@ -872,18 +794,9 @@ fn pipes_keep_all_three_axes_and_reject_invalid_build_inputs() {
         w.apply_equipment_command(1, command(axis, yaw, bag.revision))
             .unwrap();
         assert_eq!(w.terrain.equipment[&1].axis, axis);
+        assert_eq!(quantity(&w.players[&1].character.inventory, 1), 15);
         assert_eq!(
-            w.players[&1].character.inventory.slots[1]
-                .as_ref()
-                .unwrap()
-                .quantity,
-            15
-        );
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
-        assert_eq!(
-            VoxelWorld::load(&path).unwrap().terrain.equipment,
+            reopen(&w, "world3d.bin").terrain.equipment,
             w.terrain.equipment
         );
     }
@@ -893,37 +806,13 @@ fn pipes_keep_all_three_axes_and_reject_invalid_build_inputs() {
 fn kit_capacity_and_obstructed_placement_never_partially_commit() {
     let (mut w, _rx) = world();
     let p = w.players.get_mut(&1).unwrap();
-    p.character.inventory.slots.fill(Some(InventoryEntry {
-        instance: None,
-        item_id: "Full".into(),
-        quantity: 64,
-    }));
-    p.character.inventory.slots[0] = Some(InventoryEntry {
-        instance: None,
-        item_id: TANK_ITEM.into(),
-        quantity: 62,
-    });
+    p.character.inventory.slots.fill(Some(stack("Full", 64)));
+    p.character.inventory.slots[0] = Some(stack(TANK_ITEM, 62));
     let bag = p.character.inventory.clone();
     assert!(w.industry_kit(1).is_err());
     assert_eq!(w.players[&1].character.inventory, bag);
     w.terrain.set([0, 82, 16], STONE);
-    let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
-    assert!(w
-        .apply_equipment_command(
-            1,
-            EquipmentCommand::Place {
-                target: [-1, 80, 15],
-                yaw,
-                pitch,
-                kind: EquipmentKind::Tank,
-                axis: 0,
-                tank_size: None,
-                column_design: None,
-                inventory_revision: bag.revision,
-                slot: 0
-            }
-        )
-        .is_err());
+    assert!(w.apply_equipment_command(1, tank_command(&w)).is_err());
     assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(w.industry.next_equipment_id(), 1);
     assert!(w.terrain.equipment.is_empty());
@@ -963,11 +852,7 @@ fn stale_revision_teleport_and_block_overlap_are_rejected() {
     );
     let p = w.players.get_mut(&1).unwrap();
     p.character.inventory.selected = 2;
-    p.character.inventory.slots[2] = Some(InventoryEntry {
-        instance: None,
-        item_id: "exa:stone".into(),
-        quantity: 3,
-    });
+    p.character.inventory.slots[2] = Some(stack("exa:stone", 3));
     let bag = p.character.inventory.clone();
     let (yaw, pitch) = aim(&w, [-0.99, 81.0, 15.01]);
     w.edit_block(
@@ -1075,18 +960,15 @@ fn industry_facts_roundtrip_and_missing_corrupt_archive_preserve_world() {
         w.players[&1].character.inventory.selected
     );
     assert_eq!(inventory.revision, 0);
-    let bytes = std::fs::read(&path).unwrap();
-    let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-    let ip = path
-        .with_extension("industry")
-        .join(format!("{}.rkyv", saved.industry_archive.unwrap()));
-    let archive = std::fs::read(&ip).unwrap();
-    std::fs::remove_file(&ip).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let ip = industry_path(&path, &bytes);
+    let archive = fs::read(&ip).unwrap();
+    fs::remove_file(&ip).unwrap();
     assert!(VoxelWorld::load(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    std::fs::write(&ip, &archive[..archive.len() - 1]).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::write(&ip, &archive[..archive.len() - 1]).unwrap();
     assert!(VoxelWorld::load(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
 #[test]
@@ -1095,28 +977,20 @@ fn invalid_facts_and_interrupted_commit_cannot_replace_previous_world() {
     let dir = directory();
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
-    let old_bytes = std::fs::read(&path).unwrap();
+    let old_bytes = fs::read(&path).unwrap();
     place_tank(&mut w);
-    std::fs::write(path.with_extension("tmp"), b"interrupted transaction").unwrap();
+    fs::write(path.with_extension("tmp"), b"interrupted transaction").unwrap();
     assert!(w.save(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), old_bytes);
+    assert_eq!(fs::read(&path).unwrap(), old_bytes);
     let old = VoxelWorld::load(&path).unwrap();
     assert!(old.terrain.equipment.is_empty());
-    assert_eq!(
-        old.saved_players[&[1; 16]].restore().unwrap().1.slots[0]
-            .as_ref()
-            .unwrap()
-            .quantity,
-        2
-    );
-    std::fs::remove_file(path.with_extension("tmp")).unwrap();
+    let bag = old.saved_players[&[1; 16]].restore().unwrap().1;
+    assert_eq!(quantity(&bag, 0), 2);
+    fs::remove_file(path.with_extension("tmp")).unwrap();
     w.save(&path).unwrap();
-    let bytes = std::fs::read(&path).unwrap();
-    let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-    let ip = path
-        .with_extension("industry")
-        .join(format!("{}.rkyv", saved.industry_archive.unwrap()));
-    let valid = crate::industry_data::read(&ip).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let ip = industry_path(&path, &bytes);
+    let valid = industry_data::read(&ip).unwrap();
     for case in 0..4 {
         let mut invalid = valid.clone();
         match case {
@@ -1124,16 +998,13 @@ fn invalid_facts_and_interrupted_commit_cannot_replace_previous_world() {
             1 => invalid.equipment[0].kind = "unknown:device".into(),
             2 => invalid.equipment[0]
                 .contents
-                .push(crate::industry_data::Component {
+                .push(industry_data::Component {
                     material: "game:water".into(),
                     moles: f64::NAN,
                 }),
             _ => invalid.equipment[0].origin[1] = 80,
         }
-        std::fs::remove_file(&ip).unwrap();
-        crate::industry_data::write_new(&ip, &invalid).unwrap();
-        assert!(VoxelWorld::load(&path).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        reject_archive(&path, &bytes, &ip, &invalid);
     }
 }
 
@@ -1149,11 +1020,8 @@ fn nonfinite_work_and_bad_mass_only_pause_a_charged_tank() {
     for pump_work_j in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
         let mut forged = before.clone();
         forged.contents[0].moles *= 2.0;
-        let step = crate::process::FlowStep {
-            devices: vec![forged],
-            pump_work_j,
-        };
-        assert!(w.apply_industry_result(w.industry.revision(), Ok(step)));
+        let revision = w.industry.revision();
+        assert!(apply_proposal(&mut w, revision, vec![forged], pump_work_j));
         let mut actual = w.terrain.equipment[&1].clone();
         assert!(
             actual.reading.take().unwrap().status.contains("暂停"),
