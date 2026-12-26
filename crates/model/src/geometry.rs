@@ -108,108 +108,99 @@ pub fn tee_faces(axis: u8) -> [u8; 3] {
     [main * 2, main * 2 + 1, branch]
 }
 
+/// World-space ports for connectivity and interaction queries.
 pub fn ports(device: &Equipment) -> Vec<EquipmentPort> {
-    let origin = device.origin.map(|v| v as f32);
-    if device.kind.is_column() {
-        let Some(design) = device.column_design.as_ref().filter(|d| d.valid()) else {
-            return vec![];
-        };
-        let n = f32::from(design.spec.trays);
-        let mut result: Vec<_> = [n + 1.5 - f32::from(design.spec.feed_tray), n + 1.5, 0.5]
-            .into_iter()
-            .enumerate()
-            .map(|(id, y)| EquipmentPort {
-                id: id as u8,
-                circuit: id as u8,
-                position: [
-                    origin[0]
-                        + if id == 0 {
-                            0.0
-                        } else {
-                            f32::from(design.diameter)
-                        },
-                    origin[1] + y,
-                    origin[2] + tank_nozzle_z_m(device),
-                ],
-                normal: [if id == 0 { -1 } else { 1 }, 0, 0],
-            })
-            .collect();
-        if device.kind == EquipmentKind::RefluxColumn {
-            for (id, y, sign) in [(3, n + 0.5, 1), (4, 1.5, -1)] {
-                result.push(EquipmentPort {
-                    id,
-                    circuit: id,
-                    position: [
-                        origin[0] + tank_nozzle_z_m(device),
-                        origin[1] + y,
-                        origin[2]
-                            + if sign > 0 {
-                                f32::from(design.diameter)
-                            } else {
-                                0.0
-                            },
-                    ],
-                    normal: [0, 0, sign],
-                });
-            }
-        }
-        return result;
+    ports_at(device, device.origin.map(|v| v as f32))
+}
+
+/// Ports relative to the footprint corner, preserving half-cell precision
+/// even when a preview's world origin cannot be represented exactly.
+pub fn local_ports(device: &Equipment) -> Vec<EquipmentPort> {
+    ports_at(device, [0.0; 3])
+}
+
+fn ports_at(device: &Equipment, origin: [f32; 3]) -> Vec<EquipmentPort> {
+    use EquipmentKind::*;
+    match device.kind {
+        Column | RefluxColumn => column_ports(device, origin),
+        Condenser | Reboiler => unit_ports(device.kind, origin),
+        Pipe => fitting_ports(origin, &pipe_faces(device)),
+        Tee => fitting_ports(origin, &tee_faces(device.axis)),
+        Tank | Vessel | HeatExchanger | Pump | Valve => axial_ports(device, origin),
+        PipeRack | Generator | Cable | WaterIntake | WaterPurifier => Vec::new(),
     }
-    if matches!(
-        device.kind,
-        EquipmentKind::Condenser | EquipmentKind::Reboiler
-    ) {
-        let mut definitions = if device.kind == EquipmentKind::Condenser {
-            vec![
-                (0, [0.0, 1.5, 0.5], [-1, 0, 0]),
-                (0, [3.0, 1.5, 0.5], [1, 0, 0]),
-            ]
-        } else {
-            vec![
-                (0, [0.0, 0.5, 0.5], [-1, 0, 0]),
-                (0, [3.0, 0.5, 0.5], [1, 0, 0]),
-                (0, [2.5, 2.0, 0.5], [0, 1, 0]),
-            ]
-        };
-        definitions.extend([
-            (1, [0.0, 0.5, 2.5], [-1, 0, 0]),
-            (1, [3.0, 0.5, 2.5], [1, 0, 0]),
-        ]);
-        return definitions
-            .into_iter()
-            .enumerate()
-            .map(|(id, (circuit, p, normal))| EquipmentPort {
-                id: id as u8,
-                circuit,
-                position: std::array::from_fn(|i| origin[i] + p[i]),
-                normal,
-            })
-            .collect();
-    }
-    if device.kind == EquipmentKind::PipeRack || device.kind.is_utility() {
+}
+
+fn column_ports(device: &Equipment, origin: [f32; 3]) -> Vec<EquipmentPort> {
+    let Some(design) = device.column_design.as_ref().filter(|d| d.valid()) else {
         return vec![];
+    };
+    let n = f32::from(design.spec.trays);
+    let mut result: Vec<_> = [n + 1.5 - f32::from(design.spec.feed_tray), n + 1.5, 0.5]
+        .into_iter()
+        .enumerate()
+        .map(|(id, y)| EquipmentPort {
+            id: id as u8,
+            circuit: id as u8,
+            position: [
+                origin[0]
+                    + if id == 0 {
+                        0.0
+                    } else {
+                        f32::from(design.diameter)
+                    },
+                origin[1] + y,
+                origin[2] + tank_nozzle_z_m(device),
+            ],
+            normal: [if id == 0 { -1 } else { 1 }, 0, 0],
+        })
+        .collect();
+    if device.kind == EquipmentKind::RefluxColumn {
+        for (id, y, sign) in [(3, n + 0.5, 1), (4, 1.5, -1)] {
+            result.push(EquipmentPort {
+                id,
+                circuit: id,
+                position: [
+                    origin[0] + tank_nozzle_z_m(device),
+                    origin[1] + y,
+                    origin[2]
+                        + if sign > 0 {
+                            f32::from(design.diameter)
+                        } else {
+                            0.0
+                        },
+                ],
+                normal: [0, 0, sign],
+            });
+        }
     }
-    if matches!(device.kind, EquipmentKind::Pipe | EquipmentKind::Tee) {
-        let faces = if device.kind == EquipmentKind::Tee {
-            tee_faces(device.axis).to_vec()
-        } else {
-            pipe_faces(device).to_vec()
-        };
-        return faces
-            .into_iter()
-            .enumerate()
-            .map(|(id, face)| {
-                let normal = face_normal(face).expect("pipe faces are bounded");
-                let position = std::array::from_fn(|i| origin[i] + 0.5 + normal[i] as f32 * 0.5);
-                EquipmentPort {
-                    id: id as u8,
-                    circuit: 0,
-                    position,
-                    normal,
-                }
-            })
-            .collect();
+    result
+}
+
+fn unit_ports(kind: EquipmentKind, origin: [f32; 3]) -> Vec<EquipmentPort> {
+    let condenser = kind == EquipmentKind::Condenser;
+    let mut ports = Vec::with_capacity(if condenser { 4 } else { 5 });
+    let mut add = |circuit, offset: [f32; 3], normal| {
+        ports.push(EquipmentPort {
+            id: ports.len() as u8,
+            circuit,
+            position: std::array::from_fn(|i| origin[i] + offset[i]),
+            normal,
+        });
+    };
+    // Process nozzles precede both utility ports in the stable port order.
+    let y = if condenser { 1.5 } else { 0.5 };
+    add(0, [0.0, y, 0.5], [-1, 0, 0]);
+    add(0, [3.0, y, 0.5], [1, 0, 0]);
+    if !condenser {
+        add(0, [2.5, 2.0, 0.5], [0, 1, 0]);
     }
+    add(1, [0.0, 0.5, 2.5], [-1, 0, 0]);
+    add(1, [3.0, 0.5, 2.5], [1, 0, 0]);
+    ports
+}
+
+fn axial_ports(device: &Equipment, origin: [f32; 3]) -> Vec<EquipmentPort> {
     let axis = if matches!(
         device.kind,
         EquipmentKind::Tank | EquipmentKind::Vessel | EquipmentKind::HeatExchanger
@@ -243,6 +234,22 @@ pub fn ports(device: &Equipment) -> Vec<EquipmentPort> {
                     normal,
                 }
             })
+        })
+        .collect()
+}
+
+fn fitting_ports(origin: [f32; 3], faces: &[u8]) -> Vec<EquipmentPort> {
+    faces
+        .iter()
+        .enumerate()
+        .map(|(id, &face)| {
+            let normal = face_normal(face).expect("pipe faces are bounded");
+            EquipmentPort {
+                id: id as u8,
+                circuit: 0,
+                position: std::array::from_fn(|i| origin[i] + 0.5 + normal[i] as f32 * 0.5),
+                normal,
+            }
         })
         .collect()
 }

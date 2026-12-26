@@ -6,7 +6,7 @@ use crate::{
     Bounds,
 };
 use anyhow::{ensure, Context, Result};
-use exa_client::presentation::{equipment_ports, tank_nozzle_length_m};
+use exa_client::presentation::{local_equipment_ports, tank_nozzle_length_m};
 use exa_protocol::{Equipment, EquipmentKind as K};
 use glam::{vec3 as v, Mat3, Vec3};
 use std::{
@@ -81,11 +81,9 @@ impl Shape {
             Some(d) => ensure!(kind.is_column() && d.valid(), "invalid column design"),
             None => ensure!(!kind.is_column(), "missing column design"),
         }
-        // Translate before querying to keep half cells at large f32 coordinates. Preview IDs need not persist.
-        let mut local = device.clone();
-        local.origin = [0; 3];
-        let mut ports = Vec::new();
-        for p in equipment_ports(&local) {
+        let local = local_equipment_ports(device);
+        let mut ports = Vec::with_capacity(local.len());
+        for p in local {
             let half = p.position.map(|x| (x * 2.0) as i32);
             ensure!(
                 half.map(|x| x as f32 * 0.5) == p.position,
@@ -103,7 +101,7 @@ impl Shape {
             axis: if kind == K::Pipe { 0 } else { device.axis },
             size: device.size(),
             ports,
-            neck_bits: tank_nozzle_length_m(&local).to_bits(),
+            neck_bits: tank_nozzle_length_m(device).to_bits(),
         })
     }
 }

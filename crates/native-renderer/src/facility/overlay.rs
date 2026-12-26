@@ -38,26 +38,8 @@ pub struct Segment {
 }
 
 // The planner supplies joints. Describe local segments without persistent IDs or process state.
-fn pipe(ends: [u8; 2]) -> Result<Shape> {
-    Shape::from_device(&Equipment {
-        id: 0,
-        revision: 0,
-        origin: [0; 3],
-        kind: Kind::Pipe,
-        pipe_ends: Some(ends),
-        axis: 0,
-        tank_size: None,
-        column_design: None,
-        contents: Vec::new(),
-        internal_energy_j: 0.,
-        utility: None,
-        enabled: false,
-        unit_enabled: false,
-        opening: 1.,
-        pump_reversed: false,
-        thermal: None,
-        reading: None,
-    })
+pub(super) fn pipe(ends: [u8; 2]) -> Result<Shape> {
+    Shape::from_device(&exa_client::presentation::routed_pipe([0; 3], ends, 0, 0))
 }
 
 impl Facility {

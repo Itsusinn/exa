@@ -4,8 +4,9 @@ use exa_client_core::voxel::Client3d;
 pub use exa_process::process::{pump_hydraulic_power_w, PUMP_PRESSURE_PA};
 use exa_protocol::*;
 pub use exa_simulation::equipment::{
-    collision_boxes as equipment_collision_boxes, ports as equipment_ports, process_capacity_m3,
-    tank_capacity_for_size, tank_capacity_m3, tank_nozzle_length_m, WorldHit,
+    collision_boxes as equipment_collision_boxes, local_ports as local_equipment_ports,
+    ports as equipment_ports, process_capacity_m3, routed_pipe, tank_capacity_for_size,
+    tank_capacity_m3, tank_nozzle_length_m, WorldHit,
 };
 pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
 

@@ -199,6 +199,24 @@ fn signals_motion_wiring_and_replacement_are_independent() {
 }
 
 #[test]
+fn preview_joints_match_all_published_pipes_and_reject_bad_faces() {
+    let mut published = device(11, Kind::Pipe, [-27, 64, 5]);
+    for first in 0..6 {
+        for second in first + 1..6 {
+            let ends = [first, second];
+            published.pipe_ends = Some(ends);
+            assert_eq!(
+                overlay::pipe(ends).unwrap(),
+                Shape::from_device(&published).unwrap()
+            );
+        }
+    }
+    for invalid in [[1, 1], [3, 0], [2, 6], [255, 2]] {
+        assert!(overlay::pipe(invalid).is_err());
+    }
+}
+
+#[test]
 fn placement_route_pending_and_stale_anchor() {
     let mut w = World::new(5, 1);
     w.inline(&[]);

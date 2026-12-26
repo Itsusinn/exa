@@ -1,4 +1,5 @@
 use super::*;
+use exa_client::presentation::equipment_ports;
 use exa_protocol::{ColumnDesign, TankSize};
 use std::collections::HashSet;
 
@@ -232,6 +233,20 @@ fn every_device_axis_and_fitting() {
         }
     }
     assert_eq!(fittings.len(), 15);
+}
+
+#[test]
+fn every_local_port_matches_the_world_query_at_the_footprint_corner() {
+    for kind in K::ALL {
+        let mut d = device(kind);
+        for axis in 0..kind.axis_count() {
+            d.axis = axis;
+            d.origin = [0; 3];
+            let expected = equipment_ports(&d);
+            d.origin = [i32::MAX, 127, i32::MIN];
+            assert_eq!(local_equipment_ports(&d), expected, "{kind:?} axis {axis}");
+        }
+    }
 }
 
 #[test]
