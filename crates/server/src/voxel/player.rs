@@ -82,9 +82,7 @@ pub(super) struct Actions {
 pub(super) struct Subscriptions {
     pub(super) sent_columns: BTreeSet<[i32; 2]>,
     pub(super) near_waiting: bool,
-    pub(super) industry_columns: BTreeSet<[i32; 2]>,
-    pub(super) industry_revision: Option<u64>,
-    pub(super) visible_devices: Vec<Equipment>,
+    pub(super) equipment: industry::EquipmentSubscription,
     pub(super) ground_state: Option<exa_protocol::frontier::ground::GroundState>,
     pub(super) distant: distant::View,
 }

@@ -3,12 +3,14 @@ use super::subsystems::IndustryState;
 use super::*;
 mod exchange;
 pub(super) mod power;
+mod subscription;
 use exa_simulation::{
     actor_bounds,
     equipment::{collision_boxes, occupied_cells, Placement, WorldHit},
     inventory::insert,
 };
 pub(super) use exchange::Exchange;
+pub(super) use subscription::EquipmentSubscription;
 
 pub(super) enum Construction {
     Place,
@@ -658,40 +660,16 @@ impl VoxelWorld {
     pub(super) fn broadcast_equipment(&mut self) {
         self.broadcast_assembly_reports();
         self.expire_pipe_starts();
+        let revision = self.industry.revision();
         let mut slow = Vec::new();
         for (&id, p) in &mut self.players {
-            if p.view.industry_revision == Some(self.industry.revision())
-                && p.view.industry_columns == p.view.sent_columns
-            {
-                continue;
-            }
-            let visible = self
-                .terrain
-                .equipment
-                .in_columns(p.view.sent_columns.iter().copied());
-            // A remote group's step must not resend a stationary factory.
-            // A changed subscription still requires a full replacement.
-            let devices: Vec<_> = visible.collect();
-            if p.view.industry_columns == p.view.sent_columns
-                && devices.iter().copied().eq(&p.view.visible_devices)
-            {
-                p.view.industry_revision = Some(self.industry.revision());
-                continue;
-            }
-            let visible_devices: Vec<_> = devices.into_iter().cloned().collect();
-            if let Err(error) = p.connection.queue_required(ServerMessage::EquipmentState {
-                revision: self.industry.revision(),
-                devices: visible_devices
-                    .iter()
-                    .cloned()
-                    .map(EquipmentSnapshot::from)
-                    .collect(),
-            }) {
+            if let Err(error) = p.view.equipment.publish(
+                &p.view.sent_columns,
+                revision,
+                &self.terrain.equipment,
+                |message| p.connection.queue_required(message),
+            ) {
                 slow.push((id, error));
-            } else {
-                p.view.visible_devices = visible_devices;
-                p.view.industry_revision = Some(self.industry.revision());
-                p.view.industry_columns.clone_from(&p.view.sent_columns);
             }
         }
         for (id, error) in slow {
@@ -1711,6 +1689,28 @@ mod tests {
         assert!(!w.players[&1].actions.container_error.is_empty());
         assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.terrain.get([-1, 81, 15]), AIR);
+    }
+
+    #[test]
+    fn closed_equipment_queue_disconnects_only_the_failed_recipient() {
+        let (mut w, closed) = world();
+        place_tank(&mut w);
+        let mut stop = w.watch_disconnect(1);
+        drop(closed);
+        let (tx, mut rx) = mpsc::channel(1);
+        w.register_profile(2, [2; 16], "observer".into(), tx)
+            .unwrap();
+        for player in w.players.values_mut() {
+            player.view.sent_columns.insert([0, 1]);
+        }
+        w.broadcast_equipment();
+        stop.try_recv().unwrap();
+        assert!(!w.players.contains_key(&1));
+        assert!(w.players.contains_key(&2));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ServerMessage::EquipmentState { devices, .. } if devices.len() == 1 && devices[0].id == 1
+        ));
     }
 
     #[test]

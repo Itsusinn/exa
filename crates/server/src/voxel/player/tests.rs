@@ -119,8 +119,8 @@ fn succession_continues_subscriptions_and_request_order_but_login_rebuilds_them(
     w.new_character(1, 1);
     let view = &w.players[&1].view;
     assert!(view.sent_columns.contains(&column));
-    assert_eq!(view.industry_columns, view.sent_columns);
-    assert_eq!(view.industry_revision, Some(w.industry.revision()));
+    w.broadcast_equipment();
+    assert!(rx.is_empty(), "succession resent the equipment baseline");
     w.stream_distant();
     assert!(far.is_empty());
     w.equipment_command(1, cancel(4));
@@ -144,8 +144,9 @@ fn succession_continues_subscriptions_and_request_order_but_login_rebuilds_them(
     let mut rx = login(&mut w, 2);
     let p = &w.players[&2];
     assert_eq!(p.character.life.generation, 2);
-    assert!(p.view.sent_columns.is_empty() && p.view.industry_columns.is_empty());
-    assert!(p.view.ground_state.is_none() && p.view.industry_revision.is_none());
+    assert!(p.view.sent_columns.is_empty() && p.view.ground_state.is_none());
+    w.broadcast_equipment();
+    assert!(rx.is_empty(), "login inherited old equipment columns");
     let new_credit = w.pace_terrain(2);
     credit.grant(1);
     assert_eq!(new_credit.available(), terrain_budget::COLUMN);
