@@ -339,6 +339,12 @@ impl<P> Packet<P> {
 mod tests {
     use super::*;
     use exa_model::MAX_EQUIPMENT;
+
+    pub(super) const LARGE_TANK: exa_model::TankSize = exa_model::TankSize {
+        diameter: 4,
+        height: 8,
+    };
+
     fn device(id: u64, kind: EquipmentKind, x: i32) -> Equipment {
         Equipment {
             revision: 7,
@@ -366,10 +372,10 @@ mod tests {
         result[1].enabled = true;
         result
     }
-    fn energy(ds: &[Equipment]) -> f64 {
+    pub(super) fn energy(ds: &[Equipment]) -> f64 {
         ds.iter().map(stored_energy_j).sum()
     }
-    fn amount(ds: &[Equipment]) -> f64 {
+    pub(super) fn amount(ds: &[Equipment]) -> f64 {
         ds.iter().map(water_moles).sum()
     }
     fn solve_water(ds: &[Equipment], dt: f64) -> Result<FlowStep, String> {
@@ -412,10 +418,7 @@ mod tests {
     #[test]
     fn external_tank_reading_uses_current_facts_and_net_flow_over_the_whole_step() {
         let mut tank = device(1, EquipmentKind::Tank, 0);
-        tank.tank_size = Some(exa_model::TankSize {
-            diameter: 4,
-            height: 8,
-        });
+        tank.tank_size = Some(LARGE_TANK);
         fill_water_up_to(&mut tank, 9000.0, 310.0).unwrap();
         let start = water_moles(&tank);
         fill_water_up_to(&mut tank, 10.0, 293.15).unwrap();
@@ -513,17 +516,9 @@ mod tests {
         assert!(water_moles(&fresh.solve(&batch, 0.2).unwrap().devices[1]) > 0.0);
     }
 
-    #[test]
-    fn differently_sized_water_tanks_follow_levels_and_conserve_energy() {
-        let mut ds = vec![
-            device(1, EquipmentKind::Tank, 0),
-            device(2, EquipmentKind::Pipe, 4),
-            device(3, EquipmentKind::Tank, 5),
-        ];
-        ds[0].tank_size = Some(exa_model::TankSize {
-            diameter: 4,
-            height: 8,
-        });
+    #[track_caller]
+    pub(super) fn align_unequal_tanks(ds: &mut [Equipment]) -> (f64, f64) {
+        ds[0].tank_size = Some(LARGE_TANK);
         // D4 nozzles use local z=1.5; align them with the narrow line at z=0.5.
         ds[0].origin[2] = -1;
         assert!(exa_model::geometry::connected(
@@ -534,8 +529,17 @@ mod tests {
             ports(&ds[1])[1],
             ports(&ds[2])[0]
         ));
-        let a = tank_area_m2(&ds[0]);
-        let b = tank_area_m2(&ds[2]);
+        (tank_area_m2(&ds[0]), tank_area_m2(&ds[2]))
+    }
+
+    #[test]
+    fn differently_sized_water_tanks_follow_levels_and_conserve_energy() {
+        let mut ds = vec![
+            device(1, EquipmentKind::Tank, 0),
+            device(2, EquipmentKind::Pipe, 4),
+            device(3, EquipmentKind::Tank, 5),
+        ];
+        let (a, b) = align_unequal_tanks(&mut ds);
         fill_water(&mut ds[0], a * 1500.0, 300.0).unwrap();
         fill_water(&mut ds[2], b * 1500.0, 300.0).unwrap();
         let balanced = solve(&ds, 0.2).unwrap();
@@ -603,6 +607,13 @@ mod tests {
         assert!(ds.iter().all(|d| d.revision == 7));
         assert!(ds[1].reading.as_ref().unwrap().pressure_pa.is_none());
     }
+
+    #[track_caller]
+    fn assert_source_water_unchanged(ds: &[Equipment]) {
+        let step = solve(ds, 0.2).unwrap();
+        assert_eq!(water_moles(&step.devices[0]), water_moles(&ds[0]));
+    }
+
     #[test]
     fn natural_flow_reverses_and_controls_stop_the_entire_series() {
         let ds = circuit(false);
@@ -612,54 +623,35 @@ mod tests {
         assert!((energy(&next.devices) - energy(&ds)).abs() < 1e-6);
         let mut pumped = circuit(true);
         pumped[1].enabled = false;
-        let off = solve(&pumped, 0.2).unwrap();
-        assert_eq!(water_moles(&off.devices[0]), water_moles(&pumped[0]));
+        assert_source_water_unchanged(&pumped);
         pumped[1].enabled = true;
         pumped[2].opening = 0.0;
-        let closed = solve(&pumped, 0.2).unwrap();
-        assert_eq!(water_moles(&closed.devices[0]), water_moles(&pumped[0]));
+        assert_source_water_unchanged(&pumped);
         pumped[2].opening = 1.0;
         pumped[1].pump_reversed = true;
-        assert!(water_moles(&solve(&pumped, 0.2).unwrap().devices[0]) > water_moles(&pumped[0]));
-        let full = solve(&pumped, 0.2).unwrap().devices[1]
-            .reading
-            .as_ref()
-            .unwrap()
-            .flow_m3_s
-            .abs();
+        let reversed = solve(&pumped, 0.2).unwrap();
+        assert!(water_moles(&reversed.devices[0]) > water_moles(&pumped[0]));
+        let pump_flow = |ds: &[Equipment]| {
+            let step = solve(ds, 0.2).unwrap();
+            step.devices[1].reading.as_ref().unwrap().flow_m3_s.abs()
+        };
+        let full = pump_flow(&pumped);
         pumped[2].opening = 0.1;
-        assert!(
-            solve(&pumped, 0.2).unwrap().devices[1]
-                .reading
-                .as_ref()
-                .unwrap()
-                .flow_m3_s
-                .abs()
-                < full
-        );
+        assert!(pump_flow(&pumped) < full);
     }
     #[test]
     fn disconnects_capacity_and_nozzle_heel_do_not_destroy_water() {
         let mut ds = circuit(true);
         ds.remove(2);
-        assert_eq!(
-            water_moles(&solve(&ds, 0.2).unwrap().devices[0]),
-            water_moles(&ds[0])
-        );
+        assert_source_water_unchanged(&ds);
         ds = circuit(true);
         drain_water(&mut ds[3]).unwrap();
         fill_water(&mut ds[3], TANK_CAPACITY_M3 * 1000.0, 293.15).unwrap();
-        assert_eq!(
-            water_moles(&solve(&ds, 0.2).unwrap().devices[0]),
-            water_moles(&ds[0])
-        );
+        assert_source_water_unchanged(&ds);
         drain_water(&mut ds[0]).unwrap();
         fill_water(&mut ds[0], 100.0, 293.15).unwrap();
         drain_water(&mut ds[3]).unwrap();
-        assert_eq!(
-            water_moles(&solve(&ds, 0.2).unwrap().devices[0]),
-            water_moles(&ds[0])
-        );
+        assert_source_water_unchanged(&ds);
     }
     #[test]
     fn unsupported_inventory_and_heating_fail_without_mutating_input() {
@@ -742,14 +734,14 @@ mod tests {
         ds[3].pipe_ends = Some([1, 3]);
         fill_water(&mut ds[0], 4000.0, 300.0).unwrap();
         fill_water(&mut ds[6], 4000.0, 300.0).unwrap();
-        let n: f64 = ds.iter().map(water_moles).sum();
-        let e: f64 = ds.iter().map(stored_energy_j).sum();
+        let n = amount(&ds);
+        let e = energy(&ds);
         let donor = water_moles(&ds[0]);
         for _ in 0..20 {
             ds = solve(&ds, 0.2).unwrap().devices;
         }
         assert!(water_moles(&ds[0]) < donor);
-        assert!((ds.iter().map(water_moles).sum::<f64>() - n).abs() < n * 1e-12);
-        assert!((ds.iter().map(stored_energy_j).sum::<f64>() - e).abs() < e * 1e-10);
+        assert!((amount(&ds) - n).abs() < n * 1e-12);
+        assert!((energy(&ds) - e).abs() < e * 1e-10);
     }
 }
