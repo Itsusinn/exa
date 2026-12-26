@@ -3,7 +3,10 @@ use crate::archive_io::{self, MappedArchive};
 use anyhow::{Context, Result};
 use exa_model::{Equipment, EquipmentKind, MaterialAmount, MAX_EQUIPMENT};
 use exa_protocol::AIR;
-use exa_simulation::{equipment::occupied_cells, grid::Grid};
+use exa_simulation::{
+    equipment::{rack_compatible, Footprint},
+    grid::Grid,
+};
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -11,6 +14,8 @@ pub const DATA_VERSION: u32 = 8;
 const MAGIC: &[u8; 8] = b"DNGIND08";
 
 mod ledger;
+#[cfg(test)]
+mod tests;
 pub use ledger::{ExchangeLedger, UtilityLedger};
 
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +250,8 @@ impl IndustryArchive {
         Ok(archive)
     }
     pub fn restore(&self, grid: &Grid) -> Result<BTreeMap<u64, Equipment>> {
+        const OCCUPIED: &str = "equipment overlaps terrain, unknown space or another device";
+
         anyhow::ensure!(
             self.data_version == DATA_VERSION,
             "unsupported industry archive version"
@@ -263,24 +270,28 @@ impl IndustryArchive {
             "invalid industry counters"
         );
         let mut records = BTreeMap::new();
-        let mut cells = BTreeMap::<[i32; 3], Vec<u64>>::new();
+        // Only earlier archive records are authoritative for occupancy, even during capture.
+        let mut sections = BTreeMap::<[i32; 3], Vec<(Footprint, u64)>>::new();
         for saved in &self.equipment {
             let equipment = saved.restore()?;
             anyhow::ensure!(
                 equipment.id < self.next_id && equipment.revision <= self.revision,
                 "future equipment identity/revision"
             );
-            for cell in occupied_cells(&equipment) {
+            let footprint = Footprint::of(&equipment);
+            anyhow::ensure!(
+                footprint.cells().all(|cell| grid.get(cell) == AIR),
+                OCCUPIED
+            );
+            for section in footprint.sections() {
+                let occupants = sections.entry(section).or_default();
                 anyhow::ensure!(
-                    grid.get(cell) == AIR
-                        && cells
-                            .get(&cell)
-                            .is_none_or(|ids| ids.iter().all(|id| records.get(id).is_some_and(
-                                |old| exa_simulation::equipment::rack_compatible(old, &equipment)
-                            ))),
-                    "equipment overlaps terrain, unknown space or another device"
+                    occupants.iter().all(|(other, id)| {
+                        !footprint.overlaps(*other) || rack_compatible(&records[id], &equipment)
+                    }),
+                    OCCUPIED
                 );
-                cells.entry(cell).or_default().push(equipment.id);
+                occupants.push((footprint, equipment.id));
             }
             anyhow::ensure!(
                 records.insert(equipment.id, equipment).is_none(),
