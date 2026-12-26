@@ -1,3 +1,4 @@
+use crate::voxel::frontier::tests::{put, viewer as login, Peer};
 use crate::voxel::*;
 use exa_protocol::frontier::PublicScene;
 
@@ -5,23 +6,6 @@ mod residents;
 mod vehicles;
 
 const SEED: u64 = 12345;
-type Peer = mpsc::Receiver<ServerMessage>;
-
-fn login(w: &mut VoxelWorld, id: u32) -> Peer {
-    // Leave too little room for terrain streaming during a test tick.
-    let (tx, rx) = mpsc::channel(4);
-    w.register_profile(id, [id as u8; 16], format!("Viewer{id}"), tx)
-        .unwrap();
-    rx
-}
-
-fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
-    w.players.get_mut(&id).unwrap().character.body = Body {
-        position,
-        grounded: true,
-        ..Default::default()
-    };
-}
 
 // For staged bindings a tick would move the pedestrian body. Reproduce the
 // tick's player prefix, then use the real spatial query and actor ordering.

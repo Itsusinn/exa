@@ -1,5 +1,5 @@
+use crate::voxel::frontier::tests::{change, gravel_world, install};
 use crate::voxel::*;
-use exa_model::vehicle::VehicleSlot;
 use exa_simulation::{vehicle::VehiclePose, EYE_HEIGHT};
 use fleet::{Change, VehicleId};
 
@@ -26,14 +26,6 @@ fn login(w: &mut VoxelWorld, id: u32, position: [f32; 3]) -> Receiver {
     rx
 }
 
-fn change(w: &mut VoxelWorld, car: VehicleId, action: Change) {
-    let fleet = &mut w.frontier.fleet;
-    let revision = fleet.get(car).unwrap().revision;
-    fleet
-        .replace(car, revision, action, &w.terrain, &[])
-        .unwrap();
-}
-
 fn board(w: &mut VoxelWorld, car: VehicleId) {
     change(w, car, Change::Board(1));
     let vehicle = w.frontier.fleet.driven_by(1).unwrap();
@@ -53,23 +45,7 @@ fn leave(w: &mut VoxelWorld, car: VehicleId, position: [f32; 3]) {
 }
 
 fn world(position: [f32; 3], yaw: f32) -> (VoxelWorld, VehicleId, Receiver) {
-    let mut map = Grid::unknown();
-    for x in [-16, 0, 16, 32] {
-        for z in [-16, 0, 16, 32] {
-            for y in (0..WORLD_HEIGHT).step_by(16) {
-                assert!(map.apply_chunk([x, y, z], &[AIR; 4096]));
-            }
-            for i in x..x + 16 {
-                for k in z..z + 16 {
-                    map.set([i, 14, k], GRAVEL);
-                }
-            }
-        }
-    }
-    let mut w = VoxelWorld::with_map(12345, map).unwrap();
-    w.mode = GameMode::Survival;
-    w.npcs.clear();
-    w.ground.items_for_test_mut().clear();
+    let mut w = gravel_world(GameMode::Survival);
     let rx = login(&mut w, 1, [3., 15., 3.]);
     let pose = VehiclePose::new(position, yaw).unwrap();
     let car = w
@@ -77,14 +53,7 @@ fn world(position: [f32; 3], yaw: f32) -> (VoxelWorld, VehicleId, Receiver) {
         .fleet
         .create(pose, &w.terrain, &[w.players[&1].character.body.position])
         .unwrap();
-    for slot in VehicleSlot::ALL {
-        let v = w.frontier.fleet.get(car).unwrap();
-        let mut assembly = v.assembly;
-        assembly
-            .install(v.service_context(), slot, slot.part())
-            .unwrap();
-        change(&mut w, car, Change::Service(assembly));
-    }
+    install(&mut w, car);
     board(&mut w, car);
     w.take_survival_dirty();
     (w, car, rx)

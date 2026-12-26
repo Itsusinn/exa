@@ -1,5 +1,6 @@
 use super::*;
 use crate::frontier_data::Transfer;
+use crate::voxel::frontier::tests::{change, install};
 use exa_model::vehicle::VehicleSlot;
 use exa_protocol::vehicle::Driver;
 use exa_simulation::vehicle::{drive, Neighborhood, VehiclePose};
@@ -36,26 +37,10 @@ fn park(w: &mut VoxelWorld, x: f32, z: f32) -> VehicleId {
     w.frontier.fleet.create(pose, &w.terrain, &others).unwrap()
 }
 
-fn change(w: &mut VoxelWorld, id: VehicleId, change: Change) {
-    let fleet = &mut w.frontier.fleet;
-    let rev = fleet.get(id).unwrap().revision;
-    fleet.replace(id, rev, change, &w.terrain, &[]).unwrap();
-}
-
 fn assemble(w: &mut VoxelWorld) -> VehicleId {
     let id = park(w, 5., 6.);
     install(w, id);
     id
-}
-
-fn install(w: &mut VoxelWorld, id: VehicleId) {
-    for slot in VehicleSlot::ALL {
-        let v = w.frontier.fleet.get(id).unwrap();
-        let mut next = v.assembly;
-        next.install(v.service_context(), slot, slot.part())
-            .unwrap();
-        change(w, id, Change::Service(next));
-    }
 }
 
 // Seat changes here are staged directly, never via a player command.

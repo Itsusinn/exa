@@ -5,15 +5,71 @@ use exa_model::{
     vehicle::VehicleSlot,
 };
 use exa_simulation::vehicle::VehiclePose;
-use survivors::{
-    roster::{Action, External},
-    FirstExploration, Identity,
-};
+use fleet::{Change, VehicleId};
+use survivors::{roster::Action, Identity};
 
 mod checkpoint;
 
 const A: [u8; 16] = [7; 16];
 const B: [u8; 16] = [8; 16];
+
+pub(super) fn gravel_world(mode: GameMode) -> VoxelWorld {
+    let mut map = Grid::unknown();
+    for x in [-16, 0, 16, 32] {
+        for z in [-16, 0, 16, 32] {
+            for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
+                assert!(map.apply_chunk([x, y, z], &[AIR; 4096]));
+            }
+            for i in x..x + 16 {
+                for k in z..z + 16 {
+                    map.set([i, 14, k], GRAVEL);
+                }
+            }
+        }
+    }
+    let mut w = VoxelWorld::with_map(12345, map).unwrap();
+    w.mode = mode;
+    w.npcs.clear();
+    w.ground.items_for_test_mut().clear();
+    w
+}
+
+pub(super) fn change(w: &mut VoxelWorld, id: VehicleId, change: Change) {
+    let fleet = &mut w.frontier.fleet;
+    let revision = fleet.get(id).unwrap().revision;
+    fleet
+        .replace(id, revision, change, &w.terrain, &[])
+        .unwrap();
+}
+
+pub(super) fn install(w: &mut VoxelWorld, id: VehicleId) {
+    for slot in VehicleSlot::ALL {
+        let v = w.frontier.fleet.get(id).unwrap();
+        let mut assembly = v.assembly;
+        assembly
+            .install(v.service_context(), slot, slot.part())
+            .unwrap();
+        change(w, id, Change::Service(assembly));
+    }
+}
+
+pub(super) type Peer = mpsc::Receiver<ServerMessage>;
+
+pub(super) fn viewer(w: &mut VoxelWorld, id: u32) -> Peer {
+    // Leave too little room for terrain streaming during a test tick.
+    let (tx, rx) = mpsc::channel(4);
+    w.register_profile(id, [id as u8; 16], format!("Viewer{id}"), tx)
+        .unwrap();
+    rx
+}
+
+pub(super) fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
+    w.players.get_mut(&id).unwrap().character.body = Body {
+        position,
+        grounded: true,
+        ..Default::default()
+    };
+}
 
 fn world() -> VoxelWorld {
     let mut w = VoxelWorld::fixture(12345);
@@ -32,54 +88,7 @@ fn login(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) -> mpsc::Receiver<ServerMe
 // Stage a complete unseen room with a real generated anchor. Keep it away
 // from the spawn and streaming radius, with no other actors or equipment.
 fn resident(w: &mut VoxelWorld, x: i32, kind: FurnitureKind) -> Identity {
-    let mut staged = Grid::unknown();
-    let column = [x, -10];
-    let [x, z] = column.map(|n| n * CHUNK_EDGE);
-    for y in (0..WORLD_HEIGHT).step_by(16) {
-        assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-    }
-    for i in x..x + 16 {
-        for j in z..z + 16 {
-            staged.set([i, 31, j], PLANK);
-            staged.set([i, 36, j], BASALT);
-        }
-    }
-    let position = [x + 8, 32, z + 8];
-    staged.set(position, kind.block(FurnitureFacing::PosZ));
-    let anchor = ContainerSnapshot {
-        position,
-        revision: 0,
-        items: vec![],
-    };
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column,
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: w.spawn_sites.first().copied(),
-        zombie: None,
-    };
-    let key = plan.candidates()[0].identity();
-    w.frontier
-        .roster
-        .as_mut()
-        .unwrap()
-        .create(
-            &plan,
-            key,
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
-    w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(position, anchor);
-    key
+    test_fixture::residents::publish(w, [x, -10], kind).identity
 }
 
 fn accept(w: &mut VoxelWorld, key: Identity) {

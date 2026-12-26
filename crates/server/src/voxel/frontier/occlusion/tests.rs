@@ -1,5 +1,5 @@
+use crate::voxel::frontier::tests::{change, gravel_world, install};
 use crate::voxel::*;
-use exa_model::vehicle::VehicleSlot;
 use exa_simulation::vehicle::VehiclePose;
 use fleet::{Change, VehicleId};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
@@ -12,23 +12,7 @@ const FEET: [f32; 3] = [-0.5, 15., 0.];
 const BLOCKED: &str = "目标太远或被遮挡。";
 
 fn world(mode: GameMode) -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
-    let mut map = Grid::unknown();
-    for x in [-16, 0, 16, 32] {
-        for z in [-16, 0, 16, 32] {
-            for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-                assert!(map.apply_chunk([x, y, z], &[AIR; 4096]));
-            }
-            for i in x..x + 16 {
-                for k in z..z + 16 {
-                    map.set([i, 14, k], GRAVEL);
-                }
-            }
-        }
-    }
-    let mut w = VoxelWorld::with_map(12345, map).unwrap();
-    w.mode = mode;
-    w.npcs.clear();
-    w.ground.items_for_test_mut().clear();
+    let mut w = gravel_world(mode);
     let (tx, rx) = mpsc::channel(256);
     w.register_profile(1, [7; 16], "Viewer".into(), tx).unwrap();
     w.players.get_mut(&1).unwrap().character.body.position = FEET;
@@ -43,25 +27,6 @@ fn park(w: &mut VoxelWorld, position: [f32; 3], yaw: f32) -> VehicleId {
         .map(|p| p.character.body.position)
         .collect();
     w.frontier.fleet.create(pose, &w.terrain, &actors).unwrap()
-}
-
-fn change(w: &mut VoxelWorld, id: VehicleId, change: Change) {
-    let fleet = &mut w.frontier.fleet;
-    let revision = fleet.get(id).unwrap().revision;
-    fleet
-        .replace(id, revision, change, &w.terrain, &[])
-        .unwrap();
-}
-
-fn install(w: &mut VoxelWorld, id: VehicleId) {
-    for slot in VehicleSlot::ALL {
-        let v = w.frontier.fleet.get(id).unwrap();
-        let mut assembly = v.assembly;
-        assembly
-            .install(v.service_context(), slot, slot.part())
-            .unwrap();
-        change(w, id, Change::Service(assembly));
-    }
 }
 
 // Feedback and request IDs can change on rejection. No owner, cost,

@@ -1,4 +1,5 @@
 //! Check the actual v37 envelope and independent repeat projections.
+use crate::voxel::frontier::tests::{put, viewer as login, Peer};
 use crate::voxel::*;
 use exa_protocol::frontier::{
     frame::FrontierSnapshot,
@@ -10,23 +11,6 @@ mod rejection;
 mod vehicles;
 
 const SEED: u64 = 12345;
-type Peer = mpsc::Receiver<ServerMessage>;
-
-fn login(w: &mut VoxelWorld, id: u32) -> Peer {
-    // As in scene tests, leave too little room for new terrain streaming.
-    let (tx, rx) = mpsc::channel(4);
-    w.register_profile(id, [id as u8; 16], format!("Viewer{id}"), tx)
-        .unwrap();
-    rx
-}
-
-fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
-    w.players.get_mut(&id).unwrap().character.body = Body {
-        position,
-        grounded: true,
-        ..Default::default()
-    };
-}
 
 fn receive(rx: &mut Peer) -> Snapshot3d {
     envelope(rx).snapshot

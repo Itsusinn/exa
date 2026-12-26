@@ -1,5 +1,5 @@
 use super::*;
-use exa_model::vehicle::VehicleSlot;
+use crate::voxel::frontier::tests::{change, gravel_world, install};
 use exa_simulation::{vehicle::VehiclePose, EYE_HEIGHT};
 use fleet::{Change, VehicleId};
 use std::fs;
@@ -10,23 +10,7 @@ mod residents;
 const BUILD_SLOT: usize = 7;
 
 fn world(mode: GameMode) -> VoxelWorld {
-    let mut map = Grid::unknown();
-    for x in [-16, 0, 16, 32] {
-        for z in [-16, 0, 16, 32] {
-            for y in (0..WORLD_HEIGHT).step_by(16) {
-                assert!(map.apply_chunk([x, y, z], &[AIR; 4096]));
-            }
-            for i in x..x + 16 {
-                for j in z..z + 16 {
-                    map.set([i, 14, j], GRAVEL);
-                }
-            }
-        }
-    }
-    let mut w = VoxelWorld::with_map(12345, map).unwrap();
-    w.npcs.clear();
-    w.ground.items_for_test_mut().clear();
-    w.mode = mode;
+    let mut w = gravel_world(mode);
     let (tx, _rx) = mpsc::channel(128);
     w.register_profile(1, [7; 16], "Builder".into(), tx)
         .unwrap();
@@ -39,14 +23,6 @@ fn park(w: &mut VoxelWorld, position: [f32; 3]) -> VehicleId {
         .fleet
         .create(pose, &w.terrain, &[w.players[&1].character.body.position])
         .unwrap()
-}
-
-fn change(w: &mut VoxelWorld, id: VehicleId, action: Change) {
-    let fleet = &mut w.frontier.fleet;
-    let revision = fleet.get(id).unwrap().revision;
-    fleet
-        .replace(id, revision, action, &w.terrain, &[])
-        .unwrap();
 }
 
 fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
@@ -240,14 +216,7 @@ fn frame_rejects_furniture_and_container_but_only_driver_needs_extra_height() {
         });
     }
     // Test an actual Fleet seat reservation without simulating driving.
-    for slot in VehicleSlot::ALL {
-        let v = w.frontier.fleet.get(id).unwrap();
-        let mut assembly = v.assembly;
-        assembly
-            .install(v.service_context(), slot, slot.part())
-            .unwrap();
-        change(&mut w, id, Change::Service(assembly));
-    }
+    install(&mut w, id);
     change(&mut w, id, Change::Board(10));
     w.terrain.set([10, 17, 9], STONE);
     hold(&mut w, TANK_ITEM, 1);

@@ -176,26 +176,18 @@ fn world_edges_keep_both_boxes_and_invalid_origins_never_scan() {
 
 #[test]
 fn sleeping_home_across_negative_seam_uses_current_patrol_feet() {
-    use survivors::{
-        patrol::{Behavior, Local},
-        roster::External,
-        FirstExploration,
-    };
+    use survivors::patrol::{Behavior, Local};
+    use test_fixture::residents::{admit, plan, room_at};
 
     let (mut w, _rx) = world();
     let column = [-3, -15];
-    let (staged, anchor) =
-        crate::voxel::test_fixture::residents::room_at(column, FurnitureKind::MedicalCabinet, 11);
-    let position = anchor.position;
-    let plan = FirstExploration {
+    let (staged, anchor) = room_at(column, FurnitureKind::MedicalCabinet, 11);
+    let plan = survivors::FirstExploration {
         mode: w.mode,
         seed: w.world_seed,
         column,
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
         spawn: w.spawn_sites.first().copied(),
-        zombie: None,
+        ..plan(&w.terrain, &staged, &anchor)
     };
     let site = plan.candidates()[0];
     let [px, py, pz] = site.position();
@@ -206,23 +198,9 @@ fn sleeping_home_across_negative_seam_uses_current_patrol_feet() {
         .unwrap()
         .actors
         .is_empty());
-    w.frontier
-        .roster
-        .as_mut()
-        .unwrap()
-        .create(
-            &plan,
-            site.identity(),
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
+    admit(w.frontier.roster.as_mut().unwrap(), &plan, site, w.clock);
     w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(position, anchor);
+    w.containers.insert(anchor.position, anchor);
 
     let sleeping = w.vehicle_neighbors(center, 1, None).unwrap();
     assert_eq!(sleeping.actors, [site.position()]);

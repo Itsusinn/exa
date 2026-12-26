@@ -1,4 +1,5 @@
 use super::*;
+use crate::voxel::test_fixture::residents::{facts, request};
 use exa_model::{community::Faction, relief::DELIVERY_TICKS};
 use exa_protocol::community::{Action, Holder, NoticeState, Panel, Phase, Request};
 
@@ -6,15 +7,7 @@ const CLINIC: u32 = 0x827e_c7f6;
 const WEST: u32 = 0x837e_c7fc;
 
 fn command(w: &mut VoxelWorld, action: Action) -> Request {
-    let p = &w.players[&1];
-    let req = Request {
-        player_id: 1,
-        generation: p.character.life.generation,
-        request_id: w.community_receipt(1).map_or(1, |r| r.request_id + 1),
-        yaw: p.character.yaw,
-        pitch: p.character.pitch,
-        action,
-    };
+    let req = request(w, 1, action);
     w.community_command(1, req);
     let receipt = w.community_receipt(1).unwrap();
     assert!(
@@ -27,14 +20,7 @@ fn command(w: &mut VoxelWorld, action: Action) -> Request {
 // Same generated sites and approach as dialogue/settlement. Stage the
 // visitor on the other patrol endpoint and the observer on the roof.
 fn accept(w: &mut VoxelWorld, id: u32) -> Request {
-    let facts = w
-        .frontier
-        .roster
-        .as_ref()
-        .unwrap()
-        .patrol(id)
-        .unwrap()
-        .facts();
+    let facts = facts(w, id);
     let [x, y, z] = facts.end;
     let feet = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
     let [i, _, k] = facts.start;

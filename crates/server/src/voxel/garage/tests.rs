@@ -379,55 +379,29 @@ fn selected_id_does_not_authorize_another_vehicle_or_a_forged_ray() {
 
 #[test]
 fn local_roster_resident_alone_blocks_the_same_frame_placement() {
-    use survivors::{roster::External, FirstExploration};
+    use test_fixture::residents::{admit, plan, room_at};
+
     for occupied in [false, true] {
         let (mut w, _a) = world();
         let column = [-3, -15];
         let [x, z] = column.map(|n| n * CHUNK_EDGE);
-        let (staged, anchor) = crate::voxel::test_fixture::residents::room_at(
-            column,
-            FurnitureKind::MedicalCabinet,
-            11,
-        );
-        let position = anchor.position;
-        let plan = FirstExploration {
+        let (staged, anchor) = room_at(column, FurnitureKind::MedicalCabinet, 11);
+        let plan = survivors::FirstExploration {
             mode: w.mode,
             seed: w.world_seed,
             column,
-            known: &w.terrain,
-            staged: &staged,
-            generated: std::slice::from_ref(&anchor),
             spawn: w.spawn_sites.first().copied(),
-            zombie: None,
+            ..plan(&w.terrain, &staged, &anchor)
         };
         let site = plan.candidates()[0];
         let [px, py, pz] = site.position();
         let roster = w.frontier.roster.as_mut().unwrap();
         if occupied {
-            roster
-                .create(
-                    &plan,
-                    site.identity(),
-                    w.clock,
-                    External {
-                        other_entities: 0,
-                        taken: &|_, _| false,
-                        occupied: &|_| false,
-                    },
-                )
-                .unwrap();
-            assert_eq!(
-                roster
-                    .patrol(site.identity().network_id)
-                    .unwrap()
-                    .facts()
-                    .position,
-                site.position()
-            );
+            admit(roster, &plan, site, w.clock);
         }
         assert_eq!(roster.nearby([column]).len(), usize::from(occupied));
         w.terrain.blocks.extend(staged.blocks);
-        w.containers.insert(position, anchor);
+        w.containers.insert(anchor.position, anchor);
 
         // The operator is across the positive Z seam, outside the home
         // column. The ray and the footprint both reach the patrol start.

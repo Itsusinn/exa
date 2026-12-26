@@ -140,62 +140,12 @@ fn mismatched_seat_life_or_invalid_start_never_acknowledges_or_walks() {
 
 #[test]
 fn resident_patrol_blocks_the_driver_before_resident_scheduling() {
-    use survivors::{roster::External, FirstExploration};
-
     let (mut w, mut rx) = world();
-    // Same negative-column room as the pedestrian regression. Create a
-    // real roster entry and choose a lane at least 2 m from the toolbox.
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(16) {
-        assert!(staged.apply_chunk([-32, y, -32], &[AIR; 4096]));
-    }
-    for x in -32..-16 {
-        for z in -32..-16 {
-            staged.set([x, 31, z], PLANK);
-            staged.set([x, 36, z], BASALT);
-        }
-    }
-    let position = [-24, 32, -24];
-    staged.set(
-        position,
-        FurnitureKind::Toolbox.block(FurnitureFacing::PosZ),
-    );
-    let anchor = ContainerSnapshot {
-        position,
-        revision: 0,
-        items: vec![],
-    };
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column: [-2, -2],
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: w.spawn_sites.first().copied(),
-        zombie: None,
-    };
-    let site = plan.candidates()[0];
-    w.frontier
-        .roster
-        .as_mut()
-        .unwrap()
-        .create(
-            &plan,
-            site.identity(),
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
-    w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(position, anchor);
+    // Keep the driving lane at least 2 m from the toolbox.
+    let patrol = test_fixture::residents::publish(&mut w, [-2, -2], FurnitureKind::Toolbox);
     w.towns = terrain::towns::Towns::new(w.world_seed, w.terrain.columns()).unwrap();
 
-    let [x, y, z] = site.position();
+    let [x, y, z] = patrol.position;
     let yaw = if (x + 23.5).abs() >= 2. {
         0.
     } else {

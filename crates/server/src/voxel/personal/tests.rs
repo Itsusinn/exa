@@ -1,17 +1,13 @@
 use super::{PageRequest, PrivateSnapshot, PublicScene, Selection};
 use crate::voxel::{
     fleet::VehicleId,
-    survivors::{
-        patrol::Facts,
-        roster::{External, ResidentRecord, Roster, Snapshot},
-        Identity,
+    survivors::Identity,
+    test_fixture::residents::{
+        facts, join, login, plank_floor, record, request, restore, Peer, SEED,
     },
     *,
 };
-use exa_model::{
-    community::{Faction, Good, Stock},
-    relief::Relief,
-};
+use exa_model::community::{Faction, Good, Stock};
 use exa_protocol::{
     community::{Action, Panel, Request, Resident},
     vehicle::{Driver, VehicleAction, VehicleRequest, VehicleSnapshot, VehicleTarget},
@@ -21,20 +17,6 @@ mod lifecycle;
 mod pages;
 mod selection;
 mod workshop;
-
-const SEED: u64 = 12345;
-type Peer = mpsc::Receiver<ServerMessage>;
-
-fn login(w: &mut VoxelWorld, id: u32) -> Peer {
-    join(w, id, [id as u8; 16])
-}
-
-fn join(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) -> Peer {
-    let (tx, rx) = mpsc::channel(64);
-    w.register_profile(id, uuid, format!("Visitor{id}"), tx)
-        .unwrap();
-    rx
-}
 
 fn resident(index: i32) -> u32 {
     Identity::for_home(SEED, [index, 0], Faction::ValleyAid)
@@ -49,69 +31,16 @@ fn room(count: i32) -> (VoxelWorld, Peer) {
 }
 
 fn room_for(count: i32, uuid: [u8; 16]) -> (VoxelWorld, Peer) {
-    let mut grid = Grid::unknown();
-    for x in (-16..count.max(4) * 16).step_by(16) {
-        for z in [-16, 0, 16, 32, 48] {
-            for y in (0..WORLD_HEIGHT).step_by(16) {
-                assert!(grid.apply_chunk([x, y, z], &[AIR; 4096]));
-            }
-            for a in x..x + 16 {
-                for b in z..z + 16 {
-                    grid.set([a, 6, b], PLANK);
-                }
-            }
-        }
-    }
+    let grid = plank_floor(-16..count.max(4) * 16, &[-16, 0, 16, 32, 48], 6);
     let mut w = VoxelWorld::with_map(SEED, grid).unwrap();
     w.mode = GameMode::Survival;
     w.spawn_sites = vec![[16., 7., 20.], [19., 7., 20.]];
     w.npcs.clear();
     w.ground.items_for_test_mut().clear();
-    let faction = Faction::ValleyAid;
-    let ledger = Relief::new(Stock::new(faction), 0).unwrap().fields();
     let residents = (0..count)
-        .map(|i| {
-            let x = i * 16 + 8;
-            ResidentRecord {
-                patrol: Facts {
-                    identity: Identity::for_home(SEED, [i, 0], faction).unwrap(),
-                    start: [x, 7, 8],
-                    end: [x, 7, 9],
-                    position: [x as f32 + 0.5, 7., 8.5],
-                    yaw: 0.,
-                    outbound: true,
-                    wait_ticks: 0,
-                },
-                faction_id: faction as u8,
-                revision: 1,
-                created_at: 0,
-                tick: 0,
-                serial: 1,
-                stock: ledger.stock.fields(),
-                phase: ledger.phase,
-            }
-        })
+        .map(|i| record(Faction::ValleyAid, [(i * 16 + 8) as f32 + 0.5, 7., 8.5]))
         .collect();
-    w.frontier.roster = Some(
-        Roster::restore(
-            SEED,
-            w.clock,
-            &w.survival.lives,
-            &Snapshot {
-                seed: SEED,
-                as_of: 0,
-                residents,
-                scores: vec![],
-            },
-            &w.terrain,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap(),
-    );
+    restore(&mut w, residents);
     let peer = join(&mut w, 1, uuid);
     (w, peer)
 }
@@ -233,22 +162,11 @@ fn stack(item: &str, quantity: u32) -> InventoryEntry {
 }
 
 fn supply(w: &mut VoxelWorld) {
-    let slots = &mut w.players.get_mut(&1).unwrap().character.inventory.slots;
-    slots[9] = Some(stack(Good::Plank.item_id(), 30));
-    slots[10] = Some(stack(Good::Berries.item_id(), 4));
-    slots[11] = Some(stack(Faction::ValleyAid.relief().item_id(), 2));
+    test_fixture::residents::supply(w, 1, Faction::ValleyAid);
 }
 
 fn command(w: &mut VoxelWorld, id: u32, action: Action, success: bool) {
-    let p = &w.players[&id];
-    let request = Request {
-        player_id: id,
-        generation: p.character.life.generation,
-        request_id: w.community_receipt(id).map_or(1, |r| r.request_id + 1),
-        yaw: p.character.yaw,
-        pitch: p.character.pitch,
-        action,
-    };
+    let request = request(w, id, action);
     w.community_command(id, request);
     let r = w.community_receipt(id).unwrap();
     assert!(r.matches(&request));
@@ -256,15 +174,7 @@ fn command(w: &mut VoxelWorld, id: u32, action: Action, success: bool) {
 }
 
 fn view(w: &mut VoxelWorld, id: u32, target: u32) -> Panel {
-    let [x, y, z] = w
-        .frontier
-        .roster
-        .as_ref()
-        .unwrap()
-        .patrol(target)
-        .unwrap()
-        .facts()
-        .position;
+    let [x, y, z] = facts(w, target).position;
     let p = w.players.get_mut(&id).unwrap();
     p.character.body = Body {
         position: [x + 2.5, y, z],

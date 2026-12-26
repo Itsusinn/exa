@@ -1,5 +1,6 @@
 use super::*;
 use crate::entity_data::{EntityData, DATA_VERSION};
+use crate::voxel::test_fixture::residents::facts as patrol;
 use exa_model::{community::Faction, relief::Character};
 use survivors::{patrol::Facts, roster::Action};
 
@@ -19,16 +20,6 @@ fn town() -> (VoxelWorld, Peer) {
     assert_eq!(w.frontier.roster.as_ref().unwrap().len(), 3);
     assert_eq!(w.npcs.len(), 5);
     (w, peer)
-}
-
-fn patrol(w: &VoxelWorld, id: u32) -> Facts {
-    w.frontier
-        .roster
-        .as_ref()
-        .unwrap()
-        .patrol(id)
-        .unwrap()
-        .facts()
 }
 
 fn visitor(f: Facts) -> [f32; 3] {

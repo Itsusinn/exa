@@ -1,12 +1,7 @@
 use super::*;
-use crate::voxel::survivors::{
-    patrol::Facts,
-    roster::{External, ResidentRecord, Roster, Snapshot},
-    Identity,
-};
+use crate::voxel::test_fixture::residents::{record, restore};
 use exa_model::{
-    community::{Faction, Good, Stock},
-    relief::Relief,
+    community::{Faction, Good},
     vehicle::VehicleSlot,
 };
 use exa_protocol::vehicle::{VehicleAction, VehicleRequest};
@@ -19,46 +14,8 @@ const DOOR: [f32; 3] = [37.5, 7., 32.2];
 // One staged patrol in the legacy fixture's shelter. Keep both the car
 // and a public notice within view of the living and retired recipients.
 fn shelter(w: &mut VoxelWorld) {
-    let faction = Faction::ValleyAid;
-    let ledger = Relief::new(Stock::new(faction), 0).unwrap().fields();
-    let resident = ResidentRecord {
-        patrol: Facts {
-            identity: Identity::for_home(SEED, [1, 1], faction).unwrap(),
-            start: [27, 7, 21],
-            end: [27, 7, 22],
-            position: [27.5, 7., 21.5],
-            yaw: 0.,
-            outbound: true,
-            wait_ticks: 0,
-        },
-        faction_id: faction as u8,
-        revision: 1,
-        created_at: 0,
-        tick: 0,
-        serial: 1,
-        stock: ledger.stock.fields(),
-        phase: ledger.phase,
-    };
-    w.frontier.roster = Some(
-        Roster::restore(
-            SEED,
-            w.clock,
-            &w.survival.lives,
-            &Snapshot {
-                seed: SEED,
-                as_of: 0,
-                residents: vec![resident],
-                scores: vec![],
-            },
-            &w.terrain,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap(),
-    );
+    let resident = record(Faction::ValleyAid, [27.5, 7., 21.5]);
+    restore(w, vec![resident]);
 }
 
 // Only hardware, one cargo item and starting positions are staged.

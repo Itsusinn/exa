@@ -1,25 +1,12 @@
 use super::*;
-use survivors::{
-    actor_bounds,
-    patrol::{Facts, Local},
-    roster::{External, Roster},
-};
+use crate::voxel::test_fixture::residents::{external, publish, walk_until};
+use survivors::{actor_bounds, patrol::Facts, roster::Roster};
 
 const ANCHOR: [i32; 3] = [-24, 32, -152];
 
-fn external() -> External<'static> {
-    // Isolated room, far from the sole player and any other reservations.
-    External {
-        other_entities: 0,
-        taken: &|_, _| false,
-        occupied: &|_| false,
-    }
-}
-
 fn room() -> (VoxelWorld, Facts) {
     let mut w = world(GameMode::Survival);
-    let facts =
-        crate::voxel::test_fixture::residents::publish(&mut w, [-2, -10], FurnitureKind::Toolbox);
+    let facts = publish(&mut w, [-2, -10], FurnitureKind::Toolbox);
     w.terrain.set([facts.end[0], 31, facts.end[2]], PINE_WOOD);
     w.towns = terrain::towns::Towns::new(w.world_seed, w.terrain.columns()).unwrap();
     (w, facts)
@@ -33,30 +20,13 @@ fn beside(w: &mut VoxelWorld, f: Facts, cell: [i32; 3]) -> u8 {
     side as u8
 }
 
-fn walk_until(w: &mut VoxelWorld, f: Facts, done: impl Fn(Facts) -> bool) {
-    w.players.get_mut(&1).unwrap().character.body.position = w.spawn_sites[0];
-    let id = f.identity.network_id;
-    for _ in 0..150 {
-        w.advance_calendar().unwrap();
-        let local = Local {
-            grid: &w.terrain,
-            players: &[(1, w.players[&1].character.body.position)],
-            others: &[],
-            vehicles: &[],
-        };
-        let roster = w.frontier.roster.as_mut().unwrap();
-        roster.step(id, w.tick, &local).unwrap();
-        if done(roster.patrol(id).unwrap().facts()) {
-            return;
-        }
-    }
-    panic!("patrol did not reach requested phase");
-}
-
 #[test]
 fn moving_resident_needs_both_floors_and_air_cells_then_releases_start() {
     let (mut w, f) = room();
-    walk_until(&mut w, f, |p| standing_cells(p.position).count() == 2);
+    let spawn = w.spawn_sites[0];
+    walk_until(&mut w, f, spawn, |p| {
+        standing_cells(p.position).count() == 2
+    });
     let item = w.registry.block_item_id(CHEST).unwrap();
     hold(&mut w, item, 1);
     for cell @ [x, y, z] in [f.start, f.end] {
@@ -71,7 +41,7 @@ fn moving_resident_needs_both_floors_and_air_cells_then_releases_start() {
         let c = edit(&w, ceiling, [0, -1, 0], true);
         rejected(&mut w, "居民", |w| w.edit_block(1, c));
     }
-    walk_until(&mut w, f, |p| !p.outbound);
+    walk_until(&mut w, f, spawn, |p| !p.outbound);
     let [x, y, z] = f.start;
     beside(&mut w, f, f.start);
     w.edit_block(1, edit(&w, [x, y - 1, z], [0, 1, 0], false));
@@ -83,6 +53,7 @@ fn moving_resident_needs_both_floors_and_air_cells_then_releases_start() {
 #[test]
 fn exact_max_face_requires_no_device_even_when_thin_pipe_misses_body() {
     let (mut w, f) = room();
+    let spawn = w.spawn_sites[0];
     let axis = if f.start[0] == f.end[0] { 2 } else { 0 };
     let far = if f.start[axis] > f.end[axis] {
         f.start
@@ -115,7 +86,7 @@ fn exact_max_face_requires_no_device_even_when_thin_pipe_misses_body() {
     hold(&mut w, PIPE_ITEM, 1);
     let pipe = device(&w, [x, y - 1, z], EquipmentKind::Pipe, side);
     rejected(&mut w, "居民", |w| w.equipment_command(1, pipe.clone()));
-    walk_until(&mut w, f, |p| {
+    walk_until(&mut w, f, spawn, |p| {
         !standing_cells(p.position).any(|cell| cell == far)
     });
     beside(&mut w, f, far);
