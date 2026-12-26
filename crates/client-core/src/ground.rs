@@ -40,6 +40,8 @@ enum Baseline {
         expected: GroundState,
         uuids: HashSet<[u8; 16]>,
     },
+    // Complete and immutable until the matching world is adopted.
+    Staged(GroundState),
     Published {
         state: GroundState,
         changed_at: u64,
@@ -119,7 +121,7 @@ impl GroundCache {
 
     fn append(&mut self, page: GroundPage, catalog: &ItemRegistry) -> Result<(), Error> {
         let start = self.rows.len();
-        match &mut self.baseline {
+        let (expected, mut uuids) = match &mut self.baseline {
             Baseline::Empty => {
                 let expected = GroundState {
                     player_id: self.recipient.player_id,
@@ -132,14 +134,9 @@ impl GroundCache {
                 self.rows = page.into_rows();
                 self.rows.reserve_exact(expected.total - self.rows.len());
                 self.index.reserve(expected.total);
-                let mut uuids = HashSet::new();
-                index_page(&self.rows, &mut self.index, &mut uuids);
-                self.baseline = Baseline::Receiving { expected, uuids };
+                (expected, HashSet::new())
             }
             Baseline::Receiving { expected, uuids } => {
-                if start == expected.total {
-                    return Err(Error::UnexpectedPage);
-                }
                 page.validate_for(*expected, start, catalog)
                     .map_err(Error::Protocol)?;
                 // Check the entire page against earlier pages before mutating
@@ -153,10 +150,25 @@ impl GroundCache {
                     }
                 }
                 self.rows.extend(page.into_rows());
-                index_page(&self.rows[start..], &mut self.index, uuids);
+                (*expected, std::mem::take(uuids))
             }
-            Baseline::Published { .. } => return Err(Error::UnexpectedPage),
+            Baseline::Staged(_) | Baseline::Published { .. } => return Err(Error::UnexpectedPage),
+        };
+
+        // Only later pages need this page's UUIDs. Drop the accumulated set
+        // when the tail arrives, even if the world is delayed or discarded.
+        let complete = self.rows.len() == expected.total;
+        for row in &self.rows[start..] {
+            self.index.insert(row);
+            if let Some(tool) = row.instance.filter(|_| !complete) {
+                uuids.insert(tool.uuid);
+            }
         }
+        self.baseline = if complete {
+            Baseline::Staged(expected)
+        } else {
+            Baseline::Receiving { expected, uuids }
+        };
         Ok(())
     }
 
@@ -191,14 +203,12 @@ impl GroundCache {
         let (staged, previous) = match self.baseline {
             Baseline::Empty => (None, None),
             Baseline::Receiving { expected, .. } => {
-                if self.rows.len() != expected.total {
-                    return Err(Error::Incomplete {
-                        received: self.rows.len(),
-                        total: expected.total,
-                    });
-                }
-                (Some(expected), None)
+                return Err(Error::Incomplete {
+                    received: self.rows.len(),
+                    total: expected.total,
+                });
             }
+            Baseline::Staged(expected) => (Some(expected), None),
             Baseline::Published { state, .. } => (None, Some(state)),
         };
         let next = update
@@ -243,15 +253,6 @@ impl GroundCache {
             }
         };
         Ok((next, change))
-    }
-}
-
-fn index_page(rows: &[GroundItem3d], index: &mut PagedIndex, uuids: &mut HashSet<[u8; 16]>) {
-    for row in rows {
-        index.insert(row);
-        if let Some(tool) = row.instance {
-            uuids.insert(tool.uuid);
-        }
     }
 }
 

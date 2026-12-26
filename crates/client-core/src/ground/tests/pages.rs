@@ -63,6 +63,40 @@ fn full_baseline_stays_private_until_commit_then_removes_in_place() {
 }
 
 #[test]
+fn completed_tool_pages_release_deduplication_state_before_publication() {
+    let items = catalog();
+    for n in [LARGE, PAGE_SIZE, 2 * PAGE_SIZE + 1] {
+        let mut source = rows(n);
+        for (i, row) in source.iter_mut().enumerate() {
+            tool(row, (i as u128 + 1).to_le_bytes());
+        }
+        let mut ground = cache();
+        for offset in (0..n).step_by(PAGE_SIZE) {
+            ground.stage(ME, page(&source, offset), &items).unwrap();
+            hidden(&ground);
+            if offset + PAGE_SIZE < n {
+                let Baseline::Receiving { uuids, .. } = &ground.baseline else {
+                    panic!("missing partial baseline");
+                };
+                assert_eq!(uuids.len(), offset + PAGE_SIZE);
+            }
+        }
+        assert!(matches!(ground.baseline, Baseline::Staged(_)));
+        {
+            let _discarded = ground.prepare(ME, TICK, &paged(n), vec![], &items).unwrap();
+        }
+        hidden(&ground);
+        assert!(!ground.view().contains_id(source[n - 1].id));
+        ground
+            .prepare(ME, TICK, &paged(n), vec![], &items)
+            .unwrap()
+            .adopt();
+        published(&ground, TICK, TICK, &source);
+        assert!(ground.view().contains_id(source[n - 1].id));
+    }
+}
+
+#[test]
 fn conflicts_on_last_row_are_global_and_fatal() {
     let items = catalog();
     let mut source = rows(2 * PAGE_SIZE + 2);
