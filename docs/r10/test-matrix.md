@@ -120,6 +120,22 @@ Linux [补给与短休](../../crates/native-desktop/README.md#出生补给野果
 - 在 `1fff64e` 上用 Linux 复跑[双端热控](../../crates/native-ui/README.md#双端热控冲突)编号 `1798288045305435838`，停服复核修订 4、目标 350 K、手动功率 25%，库存未变。[热流](../../crates/native-ui/README.md#双流换热和密闭罐)编号 `1798288060425088910`，两边各保留 6,000 升，计入泵功后能量差小于 0.000001 焦耳。两组均按准备、原生界面操作和[停服审计](../../crates/client/tests/industry/thermal_flow.rs)分阶段运行，审计前后文件清单与摘要一致。
 - 同一版本在三个独立存档中以虚拟输入连接单人服。[建拆与铺管](../../crates/native-client/src/host/industry/tests/online.rs)确认取消、超距失效与再次铺设。[泵与装配检查](../../crates/native-client/src/host/inspection/tests/online.rs)确认失焦前的操作失效，第二次检查收到四条换热线路。[蒸馏设计](../../crates/native-client/src/host/design/tests/online.rs)确认取消后重算完成，越界参数报告失败，退出后世界文件存在。未操作真实窗口或鼠标。
 
+### 2026-12-26 物性与蒸馏设计
+
+- 对照 `1fff64e` 和 `5db7202` 的求解代码。在 Linux 上记录定温定压 486 例、定压定焓 45 例、定内能定容 50 例、定温定容 216 例，包含拒绝的输入。2、3、6、8、12 块塔板各用 1 和 7 mol/s 进料，10 份报告均通过独立复算。每份分别改动再沸器热负荷、气相组成、冷凝温度和塔底流量，40 次均被拒绝，另拒绝 4 个越界、非数值或已取消的请求。两版的相态、浮点值、报告与错误记录共 88,747 字节，逐字节相同。常规回归见[物性测试](../../crates/process/src/thermo/tests.rs)和[蒸馏测试](../../crates/process/src/distillation/tests.rs)。
+- [连接测试](../../crates/client/src/session/distillation/tests.rs)把同号报告的进料量增大到下一个可表示的浮点数。修复前会话将其标为完成，修复后转为失败，不暴露报告，迟到的重复回复也无法覆盖。下一次提交仍可完成。[后台测试](../../crates/server/src/network/distillation/tests.rs)用通道控制任务返回时机，覆盖取消、同号复用、并发争用、异常与关服。真实 QUIC 的[蒸馏集成测试](../../crates/client/tests/distillation.rs)另查取消期间的移动输入及断线。
+- [工业集成测试](../../crates/client/tests/industry.rs)保留原有 23 个入口，常规运行 9 项。余下 14 项按各自的准备、原生界面虚拟操作、停服重开审计顺序运行，七组共 21 个阶段通过。每组均使用全新隔离目录，审计前后存档文件清单、摘要与修改时间相同。
+
+| 场景 | 本轮编号 | 停服重开后的检查 |
+| --- | --- | --- |
+| [铺管](../../crates/client/tests/industry/pipe.rs) | `1798288450434539954` | 21 段新管、共用支架和 6,500 升水 |
+| [阀门](../../crates/client/tests/industry/valve.rs) | `1798288493089965321` | 发生净输送，水量合计 7,000 升 |
+| [装配](../../crates/client/tests/industry/assembly.rs) | `1798288538243341151` | 新罐 15，四条连接完整 |
+| [塔体](../../crates/client/tests/industry/column.rs) | `1798288584794364293` | 恢复塔 12，原塔和已装入的 40 mol 进料保持不变 |
+| [工艺单元](../../crates/client/tests/industry/units.rs) | `1798288616296276330` | 两种产品和三通两条支路均有累计流量 |
+| [回流](../../crates/client/tests/industry/reflux.rs) | `1798288633790665495` | 原规划回路未变，新设备编号 1000–1003 |
+| [双流换热](../../crates/client/tests/industry/thermal_flow.rs) | `1798288653182159171` | 每侧仍有 6,000 升，计入泵功后能量差小于 0.000001 焦耳 |
+
 ## R7 行为验收矩阵
 
 当前协议 37、世界 v29、工业 v8。下列记录对应实测时的版本，尚未验证的项目单列。

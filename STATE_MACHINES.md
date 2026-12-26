@@ -93,7 +93,8 @@
 | 设备可见性 | [设备索引](crates/simulation/src/equipment_store.rs)按占用范围检查区块段。卸载一列后，只要还有一个相交段留在客户端，就保留该设备 | 卸载时只有实际移除设备才推进设备和几何修订。权威设备列表仍可在相同服务端修订下更新可见范围 |
 | 铺管 | [Route::receive](crates/client/src/session/pipe.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](crates/server/src/voxel/pipe_laying.rs) 从最后回复取起点，重复请求重发缓存结果。成功、拒绝、重放和取消回执都须入队，失败则断开。断线后清除等待，已提交的扣料与设备保留，不自动重试 |
 | 结构检查 | [Assembly](crates/client/src/session/assembly.rs) 从 Idle → Checking → Report。[服务端](crates/server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。报告只接受一次失效通知，迟到的同号回执不能恢复旧报告。诊断不改变设备运行许可 |
-| 蒸馏计算 | [Design](crates/client/src/session/distillation.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](crates/server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
+| 蒸馏回执 | [客户端](crates/client/src/session/distillation.rs)从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed | 忽略其他编号。完成报告必须[匹配提交参数](crates/protocol/src/distillation.rs)，同号异参转为失败且不发布结果。终态拒绝迟到的进度和重复结果。取消入队失败时保留待发编号 |
+| 蒸馏任务 | [每个连接](crates/server/src/network/distillation/session.rs)缓存最近一份答复。同号重放，更新的计算请求先撤销本人的旧任务再检查参数 | [撤销](crates/server/src/network/distillation/delivery.rs)使旧结果失去发布资格。[唯一计算槽](crates/server/src/network/distillation/worker.rs)在工作线程返回且服务端收取结果后才可复用。断线丢弃缓存，关服等待计算结束 |
 | 蒸馏草稿与建造 | [设计面板](crates/native-client/src/host/design.rs) 以已提交规格区分草稿、当前结果和过期图表 | 工艺参数变化显示上次结果。塔径仅改变建造几何。保存草稿和建造都不表示求解成功 |
 | 塔体设计温度 | [Summary](crates/native-client/src/host/design.rs) 从 Empty → Submitted → Completed。关页时从匹配报告取顶板、底板与再沸器温度 | 仅向完整设计匹配的规划塔显示设计值。编辑、重算、取消、观察到死亡、换代或会话重置时失效。沙盒即时复活若没有发布死亡或换代信息，客户端无从识别 |
 | 沙盒物料与热量交换 | [Exchange](crates/server/src/voxel/industry/exchange.rs)区分注水、装料、加减热和排空。核验玩家和目标后在设备与账目副本上试算 | 提交时一起更新设备、账目和修订，清除旧读数。任何一步拒绝均保留原值 |

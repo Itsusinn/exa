@@ -161,7 +161,7 @@ V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`�
 
 - [客户端接收](../crates/client-core/src/distant/receive.rs)只对合法中心且严格更新的视图调用规划器并更新视图号、中心和时钟。瓦片要求非零当前视图、当前需要该键、载荷合法，已有同键记录时还须严格更新来源版本。首次接收允许版本 0。成功交出原消息和加一后的网格版本，拒绝不推进时钟。时钟须有递增空间，规划回调须正常返回。
 - [网格槽位](../crates/client/src/distant/slot.rs)只接收与在建任务完全一致的回复，包括原视图号。当前仍需且驻留同键、连接代次和两个版本均匹配时，普通视图变化允许复用。取出再次核对，只将视图号更新为当前值，保留完整网格和有效步幅。重置把在途任务转为取消中，已就绪结果清空。即使全部键值复用，取消中的旧回复也只能腾空槽位。假定单工作线程对每个任务只回一条消息，重建会话按原流程重置。
-- [蒸馏任务](../crates/server/src/network/distillation/delivery.rs)按玩家和可选请求号取消，关服可无条件取消。匹配时通知原令牌并撤销发布资格。只有未撤销、仍有对应玩家会话且最近同号请求状态为运行中，才能交出原计算结果或错误。假定原生层按玩家查当前会话，注销时先撤销旧任务再复用身份。取消不会提前释放计算槽位。
+- [蒸馏任务](../crates/server/src/network/distillation/delivery.rs)按玩家和可选请求号取消，关服可无条件取消。匹配时通知原令牌并撤销发布资格。只有未撤销、仍有对应玩家会话且最近同号请求状态为运行中，才能交出原计算结果或错误。假定[原生层](../crates/server/src/network/distillation.rs)按玩家查当前会话，注销时先撤销旧任务再复用身份。[计算槽](../crates/server/src/network/distillation/worker.rs)的释放时机、工作线程调度以及[会话重放](../crates/server/src/network/distillation/session.rs)由[原生测试](../crates/server/src/network/distillation/tests.rs)覆盖。
 - 上述接收依赖原生层提供准确的缓存查找、目标集合、版本、会话和任务结果。容器修改、线程与原子信号、求解器、结果数值审计和 QUIC 投递不在证明范围内。
 
 **Windows 回归**

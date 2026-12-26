@@ -157,6 +157,8 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 ### 工业与写实化路线
 
+[物性入口](crates/process/src/thermo.rs)分别提供[定温定压相平衡](crates/process/src/thermo/equilibrium.rs)与[逆算](crates/process/src/thermo/inverse.rs)，共用 [PR78 状态方程](crates/process/src/thermo/pr78.rs)。蒸馏设计用[泡点](crates/process/src/distillation/equilibrium.rs)和[塔方程](crates/process/src/distillation/column.rs)构造残差。[牛顿迭代](crates/process/src/distillation/iteration.rs)与[独立复算](crates/process/src/distillation/validation.rs)共享 8 秒预算，最后一次检查取消和超时后才写回三项残差。服务端将[连接回执](crates/server/src/network/distillation/session.rs)和[单槽后台任务](crates/server/src/network/distillation/worker.rs)分开管理。数值与联机证据见[物性与设计回归](docs/r10/test-matrix.md#2026-12-26-物性与蒸馏设计)。
+
 [换热试步](crates/process/src/process/thermal.rs)先[计算输送](crates/process/src/process/thermal/transport.rs)，再按设备索引[匹配流道并交换热量](crates/process/src/process/thermal/exchange.rs)，最后生成[读数](crates/process/src/process/thermal/readings.rs)。[后台结果](crates/server/src/voxel/industry/flow.rs)经[成员与守恒校验](crates/server/src/voxel/industry/flow/audit.rs)后才可使用权威预算。设备发布顺序、热量和存档互读见[工业回归](docs/r10/test-matrix.md#2026-12-26-工业事务与换热)。
 
 - **工业 1–4B** 已支持设备建拆、两点铺管、参数化罐体、泵阀输送、有限正丁烷/正戊烷物性和双流换热。服务端每 200 ms 检查活跃组，按组校验拓扑、库存和能量后提交，稳定组休眠。
