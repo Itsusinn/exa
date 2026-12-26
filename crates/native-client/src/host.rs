@@ -3,7 +3,7 @@ use exa_client::{
     movement::Movement,
     session::{
         ActionFailure, FrontierEvents, Interaction, Model, PageTurn, Session, SubmitError,
-        VehicleClick,
+        SubmittedEdit, VehicleClick,
     },
 };
 use exa_client_core::voxel::WorldPhase;
@@ -445,21 +445,16 @@ impl Host {
         std::mem::take(&mut self.events)
     }
 
-    // These Session methods report synchronous failures through the same field as snapshots.
-    // Preserve the published value, even if the next attempt produces identical text.
-    fn try_action<T>(&mut self, send: impl FnOnce(&mut Session) -> T) -> Result<T, CommandError> {
-        let previous = std::mem::take(&mut self.session.model.container_error);
-        let value = send(&mut self.session);
-        let error = std::mem::replace(&mut self.session.model.container_error, previous);
-        if error.is_empty() {
-            Ok(value)
-        } else {
-            Err(CommandError::NotSent(error))
-        }
-    }
-
     /// Indicates handoff to Session. Later frames publish authoritative outcomes.
     pub fn dispatch(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
+        self.dispatch_with_edit(scope, command).map(|_| ())
+    }
+
+    pub(crate) fn dispatch_with_edit(
+        &mut self,
+        scope: Scope,
+        command: Command,
+    ) -> Result<Option<SubmittedEdit>, CommandError> {
         use CommandError::*;
         if self.scope != scope {
             return Err(Stale);
@@ -474,14 +469,14 @@ impl Host {
                 return self
                     .session
                     .new_character()
-                    .then_some(())
+                    .then_some(None)
                     .ok_or(Unavailable)
             }
             _ if self.session.model.dead() => return Err(Unavailable),
-            Command::Inventory(action) => return self.submit_inventory(action),
-            Command::Craft(action) => return self.submit_craft(action),
+            Command::Inventory(action) => self.submit_inventory(action)?,
+            Command::Craft(action) => self.submit_craft(action)?,
             Command::Chat(text) => self.session.chat(text),
-            Command::SelectSlot(slot) => return self.select_slot(slot),
+            Command::SelectSlot(slot) => self.select_slot(slot)?,
             Command::EditBlock { yaw, pitch, place } => {
                 if self.session.pipe_mode()
                     || !self.industry.selection_ready(&self.session)
@@ -498,9 +493,9 @@ impl Host {
                 {
                     return Err(InvalidRotation);
                 }
-                let sent = self.try_action(|s| s.edit_block(yaw, pitch, place));
+                let sent = self.session.send_edit(yaw, pitch, place);
                 self.crafting.refresh(&self.session);
-                return sent;
+                return Ok(Some(sent?));
             }
             Command::Vehicle(..) if self.events.vehicle.is_some() => return Err(UnreadReply),
             Command::Resident(..) if self.events.resident.is_some() => return Err(UnreadReply),
@@ -523,6 +518,6 @@ impl Host {
                 self.session.request_page(source, turn).map_err(Frontier)?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 }

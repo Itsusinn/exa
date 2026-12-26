@@ -6,7 +6,7 @@ use crate::{
     inventory::{Chest, Inventory, Shortcut},
     terrain, utility, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
-use exa_client::{presentation::InteractionObstacles, session::FrontierEvents};
+use exa_client::session::{FrontierEvents, SubmittedEdit};
 use exa_protocol::PlayerInput;
 use std::time::Instant;
 
@@ -363,57 +363,52 @@ impl Controller {
             return self.host.dispatch(scope, command);
         }
         let edit = match &command {
-            Command::EditBlock { yaw, pitch, place } => Some((*yaw, *pitch, *place)),
-            Command::Inventory(action) if action.world_request() => None,
+            Command::EditBlock { .. } => true,
+            Command::Inventory(action) if action.world_request() => false,
             _ => return self.host.dispatch(scope, command),
         };
-        let result = self.host.dispatch(scope, command);
+        let result = self.host.dispatch_with_edit(scope, command);
         let now = Instant::now();
-        let frame = self.host.frame();
-        if let Err(error) = &result {
-            let message = match error {
-                CommandError::NotSent(e) if e.starts_with("未瞄准") => {
-                    "未发送 · 靠近并瞄准方块表面"
-                }
-                CommandError::NotSent(e) if e.starts_with("请按 J") => {
-                    "未发送 · 按 J 准备塔体设计"
-                }
-                CommandError::Unavailable if edit.is_some() => "未发送 · 等快捷栏同步后再试",
-                CommandError::Stale => "未发送 · 目标或物品已变化，请重选",
-                _ => "未发送 · 检查连接，稍后重试",
-            };
-            self.observer.report(ActionNotice::Problem(message), now);
-        } else if let Some((yaw, pitch, place)) = edit {
-            let m = frame.world;
-            let equipment = place
-                && m.inventory
-                    .slots
-                    .get(usize::from(m.inventory.selected))
-                    .and_then(Option::as_ref)
-                    .is_some_and(|s| exa_protocol::EquipmentKind::from_item(&s.item_id).is_some());
-            if let Some(hit) = InteractionObstacles::default()
-                .target_block(&m.terrain, m.body.position, yaw, pitch)
-                .filter(|_| !equipment)
-            {
+        match &result {
+            Err(error) => {
+                let message = match error {
+                    CommandError::NotSent(e) if e.starts_with("未瞄准") => {
+                        "未发送 · 靠近并瞄准方块表面"
+                    }
+                    CommandError::NotSent(e) if e.starts_with("请按 J") => {
+                        "未发送 · 按 J 准备塔体设计"
+                    }
+                    CommandError::Unavailable if edit => "未发送 · 等快捷栏同步后再试",
+                    CommandError::Stale => "未发送 · 目标或物品已变化，请重选",
+                    _ => "未发送 · 检查连接，稍后重试",
+                };
+                self.observer.report(ActionNotice::Problem(message), now);
+            }
+            Ok(Some(SubmittedEdit::Block {
+                target,
+                face,
+                place,
+                yaw,
+            })) => {
                 self.observer.observe(
-                    &frame,
+                    &self.host.frame(),
                     feedback::Intent::Edit {
-                        target: hit.position,
-                        face: hit.normal,
-                        place,
-                        yaw,
+                        target: *target,
+                        face: *face,
+                        place: *place,
+                        yaw: *yaw,
                     },
                     now,
                 );
-            } else {
-                self.observer
-                    .report(ActionNotice::Waiting("设备操作已提交，等待同步…"), now);
             }
-        } else {
-            self.observer
-                .report(ActionNotice::Waiting("行动已提交，等待确认…"), now);
+            Ok(Some(SubmittedEdit::Equipment)) => self
+                .observer
+                .report(ActionNotice::Waiting("设备操作已提交，等待同步…"), now),
+            Ok(None) => self
+                .observer
+                .report(ActionNotice::Waiting("行动已提交，等待确认…"), now),
         }
-        result
+        result.map(|_| ())
     }
 
     pub fn take_frontier_events(&mut self) -> FrontierEvents {

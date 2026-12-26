@@ -5,6 +5,18 @@ use exa_simulation::equipment::Placement;
 #[cfg(test)]
 mod tests;
 
+/// What was enqueued for this click. The server still decides whether the edit succeeds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SubmittedEdit {
+    Block {
+        target: [i32; 3],
+        face: [i32; 3],
+        place: bool,
+        yaw: f32,
+    },
+    Equipment,
+}
+
 impl Session {
     pub fn selected_equipment(&self) -> Option<EquipmentKind> {
         self.model
@@ -57,23 +69,27 @@ impl Session {
     }
 
     pub fn edit_block(&mut self, yaw: f32, pitch: f32, place: bool) {
+        let result = self.send_edit(yaw, pitch, place);
+        self.report_action(result);
+    }
+
+    pub fn send_edit(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        place: bool,
+    ) -> Result<SubmittedEdit, ActionFailure> {
         let placement = if place {
-            match self.selected_placement() {
-                Ok(selected) => selected,
-                Err(reason) => {
-                    self.model.container_error = reason.into();
-                    return;
-                }
-            }
+            self.selected_placement()
+                .map_err(|reason| ActionFailure::NotSent(reason.into()))?
         } else {
             None
         };
         if !self.model.ready || self.demo() {
-            return;
+            return Err(ActionFailure::Unavailable);
         }
-        if let Some(hit) =
-            equipment::target(&self.model.terrain, self.model.body.position, yaw, pitch)
-        {
+        let hit = equipment::target(&self.model.terrain, self.model.body.position, yaw, pitch);
+        if let Some(hit) = hit {
             let command = if place {
                 placement.map(|selection| EquipmentCommand::Place {
                     target: hit.position,
@@ -98,28 +114,30 @@ impl Session {
                     })
             };
             if let Some(command) = command {
-                self.configure_equipment(command);
-                return;
+                self.send_equipment(command)?;
+                return Ok(SubmittedEdit::Equipment);
             }
         }
-        let Some(target) = self.block_target(yaw, pitch) else {
+        let Some(hit) = hit.filter(|hit| hit.equipment.is_none()) else {
             // No edit packet will reach the server for an empty ray.
             if let Some(rest) = self.model.survival.as_ref().and_then(|s| s.needs.rest) {
-                self.needs(NeedsAction::CancelRest {
+                let _ = self.send_needs(NeedsAction::CancelRest {
                     action_id: rest.action_id,
                 });
             }
             if let Some(d) = self.model.survival.as_ref().and_then(|s| s.needs.dressing) {
-                self.needs(NeedsAction::CancelBandage {
+                let _ = self.send_needs(NeedsAction::CancelBandage {
                     action_id: d.action_id,
                 });
             }
-            self.model.container_error = match self.interrupt_craft_for_edit() {
-                Ok(()) => "未瞄准可操作的方块。".into(),
-                Err(error) => error.to_string(),
-            };
-            return;
+            return Err(ActionFailure::NotSent(
+                match self.interrupt_craft_for_edit() {
+                    Ok(()) => "未瞄准可操作的方块。".into(),
+                    Err(error) => error.to_string(),
+                },
+            ));
         };
+        let target = hit.position;
         let command = BlockEdit {
             target,
             expected: self.model.terrain.get(target),
@@ -129,11 +147,13 @@ impl Session {
             slot: self.model.inventory.selected,
             inventory_revision: self.model.inventory.revision,
         };
-        if let Some(t) = self.connection.transport() {
-            if let Err(e) = t.send(ClientMessage::EditBlock(self.life_generation(), command)) {
-                self.model.container_error = e;
-            }
-        }
+        self.enqueue(ClientMessage::EditBlock(self.life_generation(), command))?;
+        Ok(SubmittedEdit::Block {
+            target,
+            face: hit.normal,
+            place,
+            yaw,
+        })
     }
 
     pub fn equipment_target(&self, yaw: f32, pitch: f32) -> Option<&Equipment> {
