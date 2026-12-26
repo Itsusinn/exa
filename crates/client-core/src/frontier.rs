@@ -8,7 +8,7 @@ use exa_protocol::{
     frontier::{self, PublicScene},
     valid_column,
     vehicle::{VehicleSnapshot, VehicleTarget},
-    Actor3d, GameMode, NearColumns, CHUNK_EDGE, VIEW_RADIUS, WORLD_HEIGHT,
+    Actor3d, GameMode, NearColumns, Snapshot3d, CHUNK_EDGE, VIEW_RADIUS, WORLD_HEIGHT,
 };
 use exa_simulation::{
     equipment::CollisionBox,
@@ -75,15 +75,41 @@ impl PreparedScene {
         actors: &[Actor3d],
         rows: PublicScene,
     ) -> Result<Self, Error> {
-        if !(1..FIRST_NPC).contains(&receiver) {
-            return Err(Error::Receiver);
-        }
-        if actors.len() > PLAYERS + NPCS {
-            return Err(Error::Capacity);
-        }
+        check_limits(receiver, actors)?;
         let view = rows
             .validate_view(position, actors)
             .map_err(Error::Public)?;
+        Self::build(mode, receiver, position, actors, rows, view)
+    }
+
+    /// The caller has just run FrontierSnapshot::validate_view on these
+    /// rows and actors. Client limits and geometry still need checking.
+    pub(crate) fn from_validated_frame(
+        mode: GameMode,
+        receiver: u32,
+        world: &Snapshot3d,
+        rows: PublicScene,
+        view: NearColumns,
+    ) -> Result<Self, Error> {
+        check_limits(receiver, &world.actors)?;
+        Self::build(
+            mode,
+            receiver,
+            world.body.position,
+            &world.actors,
+            rows,
+            view,
+        )
+    }
+
+    fn build(
+        mode: GameMode,
+        receiver: u32,
+        position: Feet,
+        actors: &[Actor3d],
+        rows: PublicScene,
+        view: NearColumns,
+    ) -> Result<Self, Error> {
         if mode == GameMode::Sandbox
             && (!rows.residents().is_empty() || rows.vehicles().iter().any(|v| v.driver.is_some()))
         {
@@ -245,6 +271,16 @@ impl PreparedScene {
             .flat_map(|(pose, occupied)| pose.occupancy(occupied))
             .filter(move |b| area.overlaps(b))
     }
+}
+
+fn check_limits(receiver: u32, actors: &[Actor3d]) -> Result<(), Error> {
+    if !(1..FIRST_NPC).contains(&receiver) {
+        return Err(Error::Receiver);
+    }
+    if actors.len() > PLAYERS + NPCS {
+        return Err(Error::Capacity);
+    }
+    Ok(())
 }
 
 fn check_actors(

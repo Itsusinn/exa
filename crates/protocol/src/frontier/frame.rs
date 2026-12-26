@@ -11,7 +11,7 @@ use super::{
     private::{self, PrivateSnapshot, Selection},
     PublicScene,
 };
-use crate::{GameMode, ItemRegistry, Snapshot3d, WorldClock};
+use crate::{GameMode, ItemRegistry, NearColumns, Snapshot3d, WorldClock};
 use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(test)]
@@ -72,6 +72,19 @@ impl FrontierSnapshot {
         snapshot: &Snapshot3d,
         items: &ItemRegistry,
     ) -> Result<(), Error> {
+        self.validate_view(mode, player_id, snapshot, items)
+            .map(|_| ())
+    }
+
+    /// Perform the complete frame check and return the exact public coverage
+    /// for preparing the same snapshot's collision and seat geometry.
+    pub fn validate_view(
+        &self,
+        mode: GameMode,
+        player_id: u32,
+        snapshot: &Snapshot3d,
+        items: &ItemRegistry,
+    ) -> Result<NearColumns, Error> {
         self.check_time()?;
         if !(1..=i32::MAX as u32).contains(&player_id) {
             return Err(Error::PlayerId);
@@ -132,7 +145,8 @@ impl FrontierSnapshot {
             .map_err(Error::Notices)?;
         self.notices
             .merge(&self.scene, near, now, private)
-            .map_err(Error::Notices)
+            .map_err(Error::Notices)?;
+        Ok(near)
     }
 
     // The nested codecs already check limits, ordering, individual rows and

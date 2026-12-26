@@ -115,12 +115,11 @@ impl Online {
         life_changed: bool,
     ) -> Result<PreparedFrame<'_>, Error> {
         let id = self.source.player_id;
-        frontier
-            .validate_for(mode, id, world, items)
+        let near = frontier
+            .validate_view(mode, id, world, items)
             .map_err(Error::Frontier)?;
-        let scene =
-            PreparedScene::new(mode, id, world.body.position, &world.actors, frontier.scene)
-                .map_err(Error::Scene)?;
+        let scene = PreparedScene::from_validated_frame(mode, id, world, frontier.scene, near)
+            .map_err(Error::Scene)?;
         let prediction = if scene.driven_by(id).is_some() {
             if world.flying {
                 return Err(Error::Body);

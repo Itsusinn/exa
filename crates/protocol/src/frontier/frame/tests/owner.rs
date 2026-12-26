@@ -12,6 +12,24 @@ fn dead() -> Snapshot3d {
 }
 
 #[test]
+fn frame_coverage_uses_retired_body_and_requires_the_notice_merge() {
+    let mut w = dead();
+    let edge = crate::WORLD_LIMIT as f32;
+    w.body.position = [-edge + 0.5, -2., edge - 0.5];
+    let items = catalog();
+    let mut f = empty();
+    let view = f.validate_view(Survival, ALICE, &w, &items).unwrap();
+    assert_eq!(view.column_count(), 16);
+    assert!(view.contains(crate::column_at(w.body.position)));
+    assert!(!view.contains(crate::column_at(w.actors[0].position)));
+
+    f.notices = frame(ALICE).notices;
+    let error = Error::Notices(notices::Error::ResidentMismatch);
+    assert_eq!(f.validate_view(Survival, ALICE, &w, &items), Err(error));
+    assert_eq!(f.validate_for(Survival, ALICE, &w, &items), Err(error));
+}
+
+#[test]
 fn registered_life_and_mode_are_independent_of_the_private_envelope() {
     let items = catalog();
     let mut w = world(ALICE);

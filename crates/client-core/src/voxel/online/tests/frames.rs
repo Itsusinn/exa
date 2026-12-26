@@ -189,6 +189,62 @@ fn no_skips_duplicate_tick_wrong_owner_or_mutated_life() {
 }
 
 #[test]
+fn frame_checks_precede_scene_limits_and_occupancy_without_confirming_input() {
+    let mut oversized = Packet::new(2, 1);
+    oversized
+        .world
+        .actors
+        .resize(10_017, actor(2, [8., 4., 9.]));
+    let mut missing = oversized.clone();
+    missing.frontier.scene = PublicScene::new(vec![car(7, Some(3))], vec![]).unwrap();
+
+    let mut unordered = Packet::new(2, 1);
+    unordered.world.actors.insert(0, actor(2, [8., 4., 9.]));
+    let mut bad_page = unordered.clone();
+    bad_page.view().tracking.total = 1;
+
+    let mut distant = Packet::new(2, 1);
+    let mut parked = car(7, None);
+    parked.anchor[0] = 150.;
+    distant.frontier.scene = PublicScene::new(vec![parked], vec![]).unwrap();
+
+    for (next, expected) in [
+        (
+            missing,
+            Error::Frontier(frame::Error::Scene(
+                exa_protocol::frontier::Error::MissingDriverActor,
+            )),
+        ),
+        (oversized, Error::Scene(frontier::Error::Capacity)),
+        (
+            bad_page,
+            Error::Frontier(frame::Error::Private(
+                exa_protocol::frontier::private::Error::Page,
+            )),
+        ),
+        (unordered, Error::Scene(frontier::Error::ActorOrder)),
+        (distant, Error::Scene(frontier::Error::DistantVehicle(CAR))),
+    ] {
+        let mut c = client(Survival);
+        let _ = Packet::new(1, 0).adopt(&mut c);
+        c.input(forward(), |_| Ok(())).unwrap();
+        let body = c.body;
+        assert_eq!(next.deliver(&mut c), Err(expected));
+        assert_eq!((c.last_ack(), c.pending.len()), (0, 1));
+        assert_eq!(c.online().unwrap().tick(), Some(1));
+        assert_eq!(c.body, body);
+        assert!(c
+            .online()
+            .unwrap()
+            .scene()
+            .unwrap()
+            .rows()
+            .vehicles()
+            .is_empty());
+    }
+}
+
+#[test]
 fn last_protocol_tick_is_adopted_but_its_successor_is_out_of_range() {
     let mut c = client(Sandbox);
     let last = i64::MAX as u64;
