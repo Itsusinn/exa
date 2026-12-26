@@ -5,7 +5,7 @@ use exa_protocol::{
     valid_column, valid_voxel, DistantTileKey, Equipment, EquipmentSnapshot, CHUNK_EDGE,
     MAX_EQUIPMENT, WORLD_HEIGHT,
 };
-use exa_simulation::grid::Grid;
+use exa_simulation::grid::{EquipmentChange, Grid};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Origin = [i32; 3];
@@ -82,20 +82,12 @@ impl Client3d {
         // A new revision may carry identical records. A change of subscribed
         // columns may also replace records without advancing the revision.
         self.equipment_server_revision = revision;
-        if *self.terrain.equipment == next {
+        let change = self.terrain.equipment.replace_if_changed(next);
+        if change == EquipmentChange::Unchanged {
             return;
         }
-        // Both maps are ordered by ID. Process readings and inventories do
-        // not change collision geometry or invalidate local prediction.
-        let current = &self.terrain.equipment;
-        let geometry_changed = current.len() != next.len()
-            || current
-                .iter()
-                .zip(&next)
-                .any(|((a, old), (b, new))| a != b || old.geometry() != new.geometry());
-        self.terrain.equipment.replace(next);
         self.equipment_revision += 1;
-        if geometry_changed {
+        if change == EquipmentChange::Geometry {
             self.equipment_geometry_revision += 1;
             if self.ready {
                 self.replay_inputs();

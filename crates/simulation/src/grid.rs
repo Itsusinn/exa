@@ -1,6 +1,6 @@
 mod coordinates;
 mod section;
-pub use crate::equipment_store::EquipmentStore;
+pub use crate::equipment_store::{EquipmentChange, EquipmentStore};
 use crate::palette::CELLS;
 use exa_model::{
     block::{valid_block, AIR, WATER},

@@ -12,6 +12,14 @@ type Column = [i32; 2];
 type Records = BTreeMap<u64, Equipment>;
 type Columns = BTreeMap<Column, Vec<u64>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipmentChange {
+    Unchanged,
+    StateOnly,
+    /// Map keys or device geometry changed, even if the same columns remain occupied.
+    Geometry,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct EquipmentStore {
     records: Records,
@@ -69,17 +77,54 @@ impl EquipmentStore {
         self.records.insert(id, device)
     }
 
+    /// Always install the supplied records, even when only the sign of zero differs.
     pub fn replace(&mut self, records: Records) {
-        if self.records.len() != records.len()
-            || self
-                .records
-                .iter()
-                .zip(&records)
-                .any(|((a, old), (b, new))| a != b || column_bounds(old) != column_bounds(new))
-        {
-            self.columns.take();
+        if self.columns.get().is_some() {
+            // Treat state as replaced so only geometry and column membership need checking.
+            self.prepare_replacement(&records, EquipmentChange::StateOnly);
         }
         self.records = records;
+    }
+
+    /// Keep the current map if equal, otherwise replace it and report what changed.
+    pub fn replace_if_changed(&mut self, records: Records) -> EquipmentChange {
+        let change = self.prepare_replacement(&records, EquipmentChange::Unchanged);
+        if change != EquipmentChange::Unchanged {
+            self.records = records;
+        }
+        change
+    }
+
+    fn prepare_replacement(
+        &mut self,
+        records: &Records,
+        mut change: EquipmentChange,
+    ) -> EquipmentChange {
+        if self.records.len() != records.len() {
+            self.columns.take();
+            return EquipmentChange::Geometry;
+        }
+        for ((a, old), (b, new)) in self.records.iter().zip(records) {
+            // The index uses map keys, which can differ from device IDs in drafts.
+            if a != b {
+                self.columns.take();
+                return EquipmentChange::Geometry;
+            }
+            if change == EquipmentChange::Unchanged {
+                if old == new {
+                    continue;
+                }
+                change = EquipmentChange::StateOnly;
+            }
+            if old.geometry() != new.geometry() {
+                change = EquipmentChange::Geometry;
+                if self.columns.get().is_none() || column_bounds(old) != column_bounds(new) {
+                    self.columns.take();
+                    break;
+                }
+            }
+        }
+        change
     }
 
     /// A streamed device remains visible while any section of its footprint is loaded.
