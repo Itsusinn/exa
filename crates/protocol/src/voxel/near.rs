@@ -38,9 +38,9 @@ impl NearColumns {
         std::array::from_fn(|axis| self.first[axis]..self.end[axis])
     }
 
+    #[inline]
     pub fn contains(self, [x, z]: [i32; 2]) -> bool {
-        let [xs, zs] = self.ranges();
-        xs.contains(&x) && zs.contains(&z)
+        self.first[0] <= x && x < self.end[0] && self.first[1] <= z && z < self.end[1]
     }
 
     pub fn column_count(self) -> usize {
