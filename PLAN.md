@@ -142,7 +142,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 - **保存**　`DNG3D001` [世界 v29](crates/server/src/voxel/regions.rs) 清单记录模式、时钟及生存角色世代、死亡时间、遗物包、身体状态和采集计时，原子提交区块（v3）、玩家（v1）、实体（v2）、工业（v8）和[车辆与居民（v1）](crates/server/src/frontier_data.rs)归档。定时及断线保存合并到后台任务，退出前排空命令并等待写盘。不支持的版本在清单首字段处拒载。保留[版本检查和成套备份](crates/server/src/voxel/versions.rs)，当前读档不会创建备份或写回旧档。
 - **发布与重开**　[存档写入](crates/server/src/voxel/regions/write.rs)只跟踪本次排他创建的路径，重命名清单是唯一提交点。[清单读取](crates/server/src/voxel/manifest.rs)先校验格式和同批归档引用，读取区域索引后再逐一核对列。备份工具按有限缓冲区复制和比对文件，缺少空目录也不复用，保留已占用的编号。
 - **归档索引**　[区块归档](crates/server/src/chunk_data.rs)按列定位箱子和地面物品，保留列内输入顺序，落盘按 Z、X 排列。[工业归档](crates/server/src/industry_data.rs)按边长 4 格的立方体寻找可能相交的已读设备，再以整数占地核对重叠和支架共格规则。地形仍逐格验证，加载时只信任本次归档中的设备。
-- **生存记录**　[生存清单](crates/server/src/voxel/survival.rs)按 UUID 校验世代、死因、食水、恢复、体温、伤势、职业与经验。死亡保留本代成长，成功继任后重置。沙盒无成长记录。制作进度和回执不入档。
+- **生存记录**　[生存清单](crates/server/src/voxel/survival.rs)在 v29 中必须含七张 UUID 表及遗物列、采集区域两张坐标表。无人登录时可为空表。[解码](crates/server/src/voxel/survival/maps.rs)拒绝缺表、空值及重复键。[角色记录](crates/server/src/voxel/survival/profile.rs)按 UUID 关联世代、死因、食水、恢复、体温、伤势、职业与经验，读档和重连共用同一查询。死亡保留本代成长，成功继任后重置。沙盒无成长记录。制作进度和回执不入档。
 
 ### 权威世界与补给规则
 
