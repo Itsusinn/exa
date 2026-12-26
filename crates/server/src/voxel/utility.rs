@@ -55,10 +55,7 @@ impl VoxelWorld {
         self.require_external_access(player)?;
         let p = &self.players[&player];
         anyhow::ensure!(
-            p.actions.open_container.is_none()
-                && p.actions.rest.is_none()
-                && p.actions.dressing.is_none()
-                && p.actions.craft_action.is_none(),
+            p.actions.available_for_interaction(),
             "请先关闭容器或结束当前动作。"
         );
         anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");

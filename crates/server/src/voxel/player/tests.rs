@@ -23,6 +23,85 @@ fn next_frame(
 }
 
 #[test]
+fn cancellation_requires_the_action_kind_even_when_request_ids_overlap() {
+    let mut w = VoxelWorld::fixture(1);
+    w.mode = GameMode::Survival;
+    w.npcs.clear();
+    let mut rx = login(&mut w, 1);
+    let p = w.players.get_mut(&1).unwrap();
+    p.hurt(injury::Damage::Enemy(GameMode::Survival));
+    p.character.inventory.slots[9] = Some(InventoryEntry {
+        item_id: "exa:wood".into(),
+        quantity: 1,
+        instance: None,
+    });
+    let before = p.character.inventory.clone();
+    let craft = |request_id, action| CraftRequest {
+        player_id: 1,
+        generation: 1,
+        request_id,
+        revision: before.revision,
+        action,
+    };
+    let needs = |request_id, action| NeedsRequest {
+        player_id: 1,
+        generation: 1,
+        request_id,
+        revision: before.revision,
+        action,
+    };
+
+    w.craft_request(
+        1,
+        craft(
+            1,
+            CraftAction::Start {
+                recipe_id: "exa:plank_from_oak_log".into(),
+                target_slot: None,
+            },
+        ),
+    );
+    let started = w.craft_view(1).unwrap().active.unwrap();
+    w.needs_request(1, needs(2, NeedsAction::CancelBandage { action_id: 1 }));
+    w.needs_request(1, needs(3, NeedsAction::CancelRest { action_id: 1 }));
+    let view = next_frame(&mut w, &mut rx).snapshot.survival.unwrap();
+    let running = view.craft.unwrap().active.unwrap();
+    assert_eq!(running.action_id, 1);
+    assert_eq!(running.remaining_ticks, started.remaining_ticks - 1);
+    assert!(view.needs.rest.is_none() && view.needs.dressing.is_none());
+    w.craft_request(1, craft(2, CraftAction::Cancel { action_id: 1 }));
+
+    w.needs_request(1, needs(4, NeedsAction::StartRest));
+    w.craft_request(1, craft(5, CraftAction::Cancel { action_id: 4 }));
+    w.needs_request(1, needs(5, NeedsAction::CancelBandage { action_id: 4 }));
+    let view = next_frame(&mut w, &mut rx).snapshot.survival.unwrap();
+    assert_eq!(view.needs.rest.unwrap().action_id, 4);
+    assert!(view.needs.dressing.is_none() && view.craft.unwrap().active.is_none());
+    w.needs_request(1, needs(6, NeedsAction::CancelRest { action_id: 4 }));
+
+    w.needs_request(
+        1,
+        needs(
+            7,
+            NeedsAction::Bandage {
+                part: BodyPart::LeftLeg,
+                slot: 8,
+                item_id: BANDAGE.into(),
+            },
+        ),
+    );
+    w.craft_request(1, craft(8, CraftAction::Cancel { action_id: 7 }));
+    w.needs_request(1, needs(8, NeedsAction::CancelRest { action_id: 7 }));
+    let frame = next_frame(&mut w, &mut rx).snapshot;
+    let view = frame.survival.unwrap();
+    assert_eq!(view.needs.dressing.unwrap().action_id, 7);
+    assert!(view.needs.rest.is_none() && view.craft.unwrap().active.is_none());
+    assert_eq!(frame.inventory, before);
+    w.needs_request(1, needs(9, NeedsAction::CancelBandage { action_id: 7 }));
+    assert!(w.players[&1].actions.available_for_interaction());
+}
+
+#[test]
 fn blocked_sandbox_respawn_discards_controls_without_acking_or_reusing_them() {
     let mut w = VoxelWorld::fixture(1);
     w.npcs.clear();

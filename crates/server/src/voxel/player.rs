@@ -77,6 +77,17 @@ pub(super) struct Actions {
     pub(super) tracking: Option<exa_protocol::frontier::private::PageRequest>,
 }
 
+impl Actions {
+    /// Shared gate for vehicles, residents and utility devices. Each caller
+    /// still owns its driver, reachability and request checks.
+    pub(super) fn available_for_interaction(&self) -> bool {
+        self.open_container.is_none()
+            && self.rest.is_none()
+            && self.dressing.is_none()
+            && self.craft_action.is_none()
+    }
+}
+
 /// Successfully queued observations. Preserve across respawns for deltas and unloads.
 #[derive(Default)]
 pub(super) struct Subscriptions {

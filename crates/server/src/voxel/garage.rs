@@ -130,11 +130,7 @@ impl VoxelWorld {
         if self.frontier.fleet.driven_by(id).is_some() {
             return Err("驾驶中不能维护车辆。");
         }
-        if p.actions.open_container.is_some()
-            || p.actions.rest.is_some()
-            || p.actions.dressing.is_some()
-            || p.actions.craft_action.is_some()
-        {
+        if !p.actions.available_for_interaction() {
             return Err("请先关闭容器或结束当前动作。");
         }
         Ok(())

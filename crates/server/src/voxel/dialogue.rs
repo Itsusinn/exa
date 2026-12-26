@@ -38,12 +38,7 @@ impl VoxelWorld {
 
     fn resident_hit(&self, id: u32, target: u32, yaw: f32, pitch: f32) -> Option<Identity> {
         let p = self.players.get(&id)?;
-        if self.frontier.fleet.driven_by(id).is_some()
-            || p.actions.open_container.is_some()
-            || p.actions.rest.is_some()
-            || p.actions.dressing.is_some()
-            || p.actions.craft_action.is_some()
-        {
+        if self.frontier.fleet.driven_by(id).is_some() || !p.actions.available_for_interaction() {
             return None;
         }
 
