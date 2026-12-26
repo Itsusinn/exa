@@ -23,6 +23,7 @@ const RADIUS: i32 = 80;
 const MARGIN: i32 = MAX_DETOUR as i32 / 2 + 1; // out and back, plus shoulder
 const SITES: usize = 6;
 const GATES: usize = 8;
+const NEIGHBORS: usize = 2;
 const TRIES: usize = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -122,6 +123,34 @@ fn distance(a: Xz, b: Xz) -> i32 {
 }
 fn rank([a, b]: Pair) -> (i32, Pair) {
     (distance(a, b), [a, b])
+}
+
+// Keep the smallest keys in order, dropping any overflow at the last slot.
+fn keep_best<T: Ord>(slots: &mut [Option<T>], mut candidate: T) {
+    for slot in slots {
+        let Some(current) = slot else {
+            *slot = Some(candidate);
+            return;
+        };
+        if candidate < *current {
+            std::mem::swap(current, &mut candidate);
+        }
+    }
+}
+
+fn nearest<'a>(
+    center: Xz,
+    reach: i32,
+    sites: impl Iterator<Item = &'a RoadSite>,
+) -> [Option<(i32, Xz)>; NEIGHBORS] {
+    let mut choices = [None; NEIGHBORS];
+    for site in sites {
+        let d = distance(center, site.center);
+        if d > 0 && d <= reach {
+            keep_best(&mut choices, (d, site.center));
+        }
+    }
+    choices
 }
 
 impl RoadSite {
@@ -335,19 +364,18 @@ struct Edge {
 
 impl Edge {
     fn new(a: &RoadSite, b: &RoadSite) -> Self {
-        let mut options = Vec::new();
+        let mut best = [None; TRIES];
         for &x in &a.exits {
             for &z in &b.exits {
-                if distance(horizontal(x.at), horizontal(z.at)) <= MAX_DISTANCE as i32 {
-                    options.push([x, z]);
+                let d = distance(horizontal(x.at), horizontal(z.at));
+                if d <= MAX_DISTANCE as i32 {
+                    keep_best(&mut best, (d, [x, z]));
                 }
             }
         }
-        options.sort_by_key(|&[x, z]| (distance(horizontal(x.at), horizontal(z.at)), [x, z]));
-        options.truncate(TRIES);
         Self {
             pair: [a.center, b.center],
-            options,
+            options: best.into_iter().flatten().map(|(_, gates)| gates).collect(),
         }
     }
     fn may_touch(&self, rect: Rect) -> bool {
@@ -411,6 +439,20 @@ impl Planner<'_> {
         Ok(())
     }
 
+    fn bucket_sites(&self, window: Rect) -> impl Iterator<Item = &RoadSite> {
+        window
+            .buckets()
+            .filter_map(|k| self.local.get(&k))
+            .flat_map(|sites| sites.iter())
+    }
+
+    fn site(&self, center: Xz) -> Option<&RoadSite> {
+        self.local
+            .get(&bucket(center))?
+            .iter()
+            .find(|s| s.center == center)
+    }
+
     // A road can leave its endpoints' rectangle by at most half the detour
     // plus one shoulder. Thus both centers must be inside 'owners'. First
     // reject pairs already outranked locally. More neighbors outside this
@@ -425,39 +467,20 @@ impl Planner<'_> {
         // Two mutual nearest neighbors bound each site's degree. Center
         // coordinates break ties independently of discovery or input order.
         let mut picks = BTreeMap::new();
-        for a in owners
-            .buckets()
-            .filter_map(|k| self.local.get(&k))
-            .flat_map(|v| v.iter())
-        {
-            if !self.net.eligible_neighbor(a) || !owners.contains(a.center) {
-                continue;
-            }
-            let mut nearby = Vec::new();
-            for b in Rect::between(a.center, a.center)
-                .expand(REACH)
-                .buckets()
-                .filter_map(|k| self.local.get(&k))
-                .flat_map(|v| v.iter())
-            {
-                let d = distance(a.center, b.center);
-                if d > 0 && d <= REACH && self.net.eligible_neighbor(b) && owners.contains(b.center)
-                {
-                    nearby.push((d, b.center));
-                }
-            }
-            nearby.sort_unstable();
-            nearby.truncate(2);
+        let eligible = |s: &&RoadSite| self.net.eligible_neighbor(s) && owners.contains(s.center);
+        for a in self.bucket_sites(owners).filter(eligible) {
+            let window = Rect::between(a.center, a.center).expand(REACH);
+            let nearby = nearest(a.center, REACH, self.bucket_sites(window).filter(eligible));
             picks.insert(a.center, (a, nearby));
         }
         let mut edges = Vec::new();
         for (&center, (a, choices)) in &picks {
-            for &(d, other) in choices {
+            for &(d, other) in choices.iter().flatten() {
                 if other <= center {
                     continue;
                 }
                 if let Some((b, reverse)) = picks.get(&other) {
-                    if reverse.contains(&(d, center))
+                    if reverse.contains(&Some((d, center)))
                         && !self.net.trail.is_some_and(|p| [center, other].contains(&p))
                     {
                         let edge = Edge::new(a, b);
@@ -479,15 +502,10 @@ impl Planner<'_> {
         {
             let window = Rect::between(g, g).expand(GUIDE_REACH + RADIUS + MARGIN);
             self.load(window, reads)?;
-            let mut available = window
-                .buckets()
-                .filter_map(|k| self.local.get(&k))
-                .flat_map(|s| s.iter())
-                .filter(|s| !s.exits.is_empty() && distance(s.center, g) <= GUIDE_REACH)
-                .collect::<Vec<_>>();
-            available.sort_by_key(|s| (distance(s.center, g), s.center));
-            if let Some(&guide) = available.first().filter(|s| s.center == g) {
-                for &s in available.iter().skip(1).take(2) {
+            if let Some(guide) = self.site(g).filter(|s| !s.exits.is_empty()) {
+                let available = self.bucket_sites(window).filter(|s| !s.exits.is_empty());
+                for (_, center) in nearest(g, GUIDE_REACH, available).into_iter().flatten() {
+                    let s = self.site(center).ok_or(NetworkError::Invalid)?;
                     let e = if g < s.center {
                         Edge::new(guide, s)
                     } else {
@@ -517,17 +535,13 @@ impl Planner<'_> {
 
     fn nominates(&self, a: Xz, b: Xz) -> bool {
         let order = (distance(a, b), b);
-        Rect::between(a, a)
-            .expand(REACH)
-            .buckets()
-            .filter_map(|k| self.local.get(&k))
-            .flat_map(|v| v.iter())
+        self.bucket_sites(Rect::between(a, a).expand(REACH))
             .filter(|s| {
                 self.net.eligible_neighbor(s)
                     && s.center != a
                     && (distance(a, s.center), s.center) < order
             })
-            .nth(1)
+            .nth(NEIGHBORS - 1)
             .is_none()
     }
 
