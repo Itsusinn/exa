@@ -16,7 +16,7 @@ use exa_simulation::{
     vehicle::{
         drive::DriveState,
         pedestrian::{FrontierObstacles, VehicleObstacles},
-        VehiclePose,
+        VehiclePose, OCCUPANCY_MARGIN,
     },
 };
 use std::collections::BTreeMap;
@@ -213,12 +213,37 @@ impl PreparedScene {
     /// spatial filtering. Collect once per target, not once per replay tick.
     /// Include resident feet separately alongside walkers for that API.
     pub fn other_boxes(&self, target: u64) -> impl Iterator<Item = CollisionBox> + '_ {
+        self.other_poses(target)
+            .flat_map(|(pose, occupied)| pose.occupancy(occupied))
+    }
+
+    fn other_poses(&self, target: u64) -> impl Iterator<Item = (VehiclePose, bool)> + '_ {
         self.rows
             .vehicles()
             .iter()
             .zip(&self.states)
             .filter(move |(row, _)| row.target.id != target)
-            .flat_map(|(row, state)| state.pose.occupancy(row.driver.is_some()))
+            .map(|(row, state)| (state.pose, row.driver.is_some()))
+    }
+
+    // The driver is centred on the chassis. Enlarge the horizontal search
+    // by more than a rotated half-diagonal before computing exact boxes.
+    // The sorted walking obstacles cannot substitute here: they merge equal
+    // boxes even if they belong to different vehicles.
+    fn other_boxes_in(
+        &self,
+        target: u64,
+        area: CollisionBox,
+    ) -> impl Iterator<Item = CollisionBox> + '_ {
+        let min = area.min.map(|v| v - OCCUPANCY_MARGIN);
+        let max = area.max.map(|v| v + OCCUPANCY_MARGIN);
+        self.other_poses(target)
+            .filter(move |(pose, _)| {
+                let [x, _, z] = pose.position();
+                x >= min[0] && x <= max[0] && z >= min[2] && z <= max[2]
+            })
+            .flat_map(|(pose, occupied)| pose.occupancy(occupied))
+            .filter(move |b| area.overlaps(b))
     }
 }
 

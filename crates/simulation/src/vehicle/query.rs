@@ -1,5 +1,5 @@
 use super::{
-    actor_bounds, aim, equipment, in_world, Blocked, CollisionBox, Neighborhood, VehiclePose,
+    actor_bounds, equipment, in_world, Blocked, CollisionBox, Neighborhood, VehiclePose, ViewRay,
 };
 use crate::RADIUS;
 use exa_model::{
@@ -146,10 +146,12 @@ impl Neighborhood<'_> {
         yaw: f32,
         pitch: f32,
     ) -> Option<f32> {
-        let hit = pose.ray_distance(feet, yaw, pitch)?;
-        let (eye, direction) = aim(feet, yaw, pitch)?;
+        let ray = ViewRay::new(feet, yaw, pitch)?;
+        let hit = pose.intersect_ray(ray)?;
+        let ViewRay { eye, direction } = ray;
         if equipment::terrain_hit(self.map, eye, direction, hit, true, None).is_some()
-            || equipment::target(self.map, feet, yaw, pitch).is_some_and(|h| h.distance <= hit)
+            || equipment::ray_target(self.map, ray, false, Default::default())
+                .is_some_and(|h| h.distance <= hit)
             || self
                 .vehicles
                 .iter()

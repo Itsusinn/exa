@@ -1,8 +1,10 @@
 //! Shared device geometry, occupancy and ray selection for authority and prediction.
-use crate::{grid::Grid, targeting::frontier::Obstacles, EYE_HEIGHT};
+use crate::{
+    grid::Grid,
+    targeting::{frontier::Obstacles, ViewRay},
+};
 use exa_model::{
     block::{AIR, WATER},
-    player::PlayerInput,
     ColumnDesign, Equipment, EquipmentKind, TankSize, BLOCK_REACH,
 };
 
@@ -290,14 +292,11 @@ pub(super) fn gather_hit(map: &Grid, hit: WorldHit) -> Option<([i32; 3], u8)> {
 
 pub(super) fn ray_target(
     map: &Grid,
-    feet: [f32; 3],
-    yaw: f32,
-    pitch: f32,
+    ray: ViewRay,
     water: bool,
     obstacles: Obstacles<'_>,
 ) -> Option<WorldHit> {
-    let ray = trace(map, feet, yaw, pitch, |_| water)?;
-    let hit = ray.surface?;
+    let hit = trace(map, ray, |_| water)?;
     (hit.known(map) && !obstacles.blocks_target(map, ray.eye, ray.direction, &hit)).then_some(hit)
 }
 
@@ -308,31 +307,11 @@ impl WorldHit {
 }
 
 /// Keep unknown cells in the trace so a miss can be distinguished from an occlusion.
-pub(super) struct Ray {
-    pub eye: [f32; 3],
-    pub direction: [f32; 3],
-    pub surface: Option<WorldHit>,
-}
-
 pub(super) fn trace(
     map: &Grid,
-    feet: [f32; 3],
-    yaw: f32,
-    pitch: f32,
+    ViewRay { eye, direction }: ViewRay,
     water: impl FnMut(WorldHit) -> bool,
-) -> Option<Ray> {
-    if !feet.iter().all(|v| v.is_finite()) || !PlayerInput::valid_view(yaw, pitch) {
-        return None;
-    }
-    let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
-    let direction = [
-        yaw.sin() * pitch.cos(),
-        pitch.sin(),
-        -yaw.cos() * pitch.cos(),
-    ];
-    if !exa_model::valid_position(eye) {
-        return None;
-    }
+) -> Option<WorldHit> {
     let mut closest = None;
     let mut distance = BLOCK_REACH + 1e-5;
     let end = std::array::from_fn(|i| eye[i] + direction[i] * BLOCK_REACH);
@@ -359,13 +338,7 @@ pub(super) fn trace(
             }
         }
     }
-    let surface =
-        trace_terrain(map, eye, direction, distance.min(BLOCK_REACH), water, None).or(closest);
-    Some(Ray {
-        eye,
-        direction,
-        surface,
-    })
+    trace_terrain(map, eye, direction, distance.min(BLOCK_REACH), water, None).or(closest)
 }
 
 /// DDA visits cells in entry order. Intersect individual parts inside a
@@ -448,7 +421,10 @@ fn trace_terrain(
 mod tests {
     use super::*;
     use crate::{overlaps_grid, step_player_in_grid};
-    use exa_model::{block::STONE, player::Body};
+    use exa_model::{
+        block::STONE,
+        player::{Body, PlayerInput},
+    };
     fn device(kind: EquipmentKind, origin: [i32; 3], axis: u8) -> Equipment {
         Placement {
             kind,

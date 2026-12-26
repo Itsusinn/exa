@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn local_boxes_match_full_scan_across_seams_and_above_the_chassis() {
+    use exa_simulation::equipment::CollisionBox;
+
+    for yaw in [0., 0.5, FRAC_PI_2, -2.5] {
+        let mut occupied = car(3, [-16.125, 4., 0.125]);
+        occupied.yaw = yaw;
+        occupied.driver = Some(DRIVER);
+        let parked = car(1, CENTER);
+        let duplicate = car(2, CENTER);
+        let far = car(4, [42., 4., -36.]);
+        let s = scene(vec![parked, duplicate, occupied, far], vec![], vec![]);
+        let chassis = VehiclePose::new(occupied.anchor, yaw).unwrap().bounds();
+        let corner = CollisionBox {
+            min: [chassis.max[0] - 0.05, 4., 0.],
+            max: [chassis.max[0] + 0.05, 5., 1.],
+        };
+        let driver = CollisionBox {
+            min: [-16., chassis.max[1], 0.],
+            max: [-15., 6., 1.],
+        };
+        for area in [corner, driver, neighbor_bounds(CENTER)] {
+            let expected: Vec<_> = s.other_boxes(1).filter(|b| area.overlaps(b)).collect();
+            assert_eq!(expected.len(), 1);
+            assert_eq!(s.other_boxes_in(1, area).collect::<Vec<_>>(), expected);
+        }
+        assert_eq!(s.other_boxes_in(3, driver).count(), 0);
+    }
+}
+
+#[test]
 fn exact_key_matches_shared_inspect_and_operator_is_restored_for_check() {
     let map = road();
     let v = car(8, CENTER);

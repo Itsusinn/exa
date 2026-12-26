@@ -6,7 +6,7 @@ use exa_protocol::{
     vehicle::{Driver, VehicleSnapshot},
     Actor3d, Equipment, EquipmentKind, GameMode, AIR, CHUNK_EDGE, PLANK, STONE, WORLD_LIMIT,
 };
-use exa_simulation::vehicle::VehiclePose;
+use exa_simulation::{equipment::ray_box, vehicle::VehiclePose, EYE_HEIGHT};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 mod placement;

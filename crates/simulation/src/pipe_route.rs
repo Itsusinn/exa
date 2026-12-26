@@ -2,7 +2,11 @@
 //! The client searches known terrain. The server accepts only a complete checked
 //! proposal; actor overlap, inventory and the player session are server concerns.
 mod path;
-use crate::{equipment, grid::Grid, targeting::frontier::Obstacles, EYE_HEIGHT};
+use crate::{
+    equipment,
+    grid::Grid,
+    targeting::{frontier::Obstacles, ViewRay},
+};
 use exa_model::{block::AIR, EquipmentKind, PipeAnchor, BLOCK_REACH, MAX_PIPE_ROUTE};
 use path::{admits, Room};
 use std::{
@@ -51,19 +55,14 @@ pub fn resolve_anchor_with_obstacles(
     pitch: f32,
     obstacles: Obstacles<'_>,
 ) -> Result<PipeAnchor, String> {
-    let hit = obstacles
-        .target(grid, feet, yaw, pitch)
-        .ok_or("no loaded pipe anchor in sight")?;
+    let missing = "no loaded pipe anchor in sight";
+    let ray = ViewRay::for_terrain(feet, yaw, pitch).ok_or(missing)?;
+    let hit = equipment::ray_target(grid, ray, false, obstacles).ok_or(missing)?;
     let id = hit
         .equipment
         .ok_or("aim at an equipment port or an open pipe end")?;
     let device = &grid.equipment[&id];
-    let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
-    let direction = [
-        yaw.sin() * pitch.cos(),
-        pitch.sin(),
-        -yaw.cos() * pitch.cos(),
-    ];
+    let ViewRay { eye, direction } = ray;
     let point: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * hit.distance);
     let mut candidates: Vec<_> = equipment::ports(device)
         .into_iter()

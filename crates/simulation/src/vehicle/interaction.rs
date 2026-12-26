@@ -3,11 +3,11 @@
 //! vehicle state, inventory and the atomic commit belong to the caller.
 
 use super::{
-    actor_bounds, aim,
+    actor_bounds,
     cargo::{CargoRequest, Direction},
     equipment, in_world,
     service::ServiceRequest,
-    Blocked, CollisionBox, Neighborhood, VehiclePose,
+    Blocked, CollisionBox, Neighborhood, VehiclePose, ViewRay,
 };
 use exa_model::{
     block::{valid_block, CHEST, WATER},
@@ -91,7 +91,8 @@ impl Neighborhood<'_> {
         pitch: f32,
     ) -> Result<Placement, InteractionError> {
         use InteractionError::NotVisible;
-        let (eye, direction) = aim(feet, yaw, pitch).ok_or(Blocked::InvalidPose)?;
+        let ViewRay { eye, direction } =
+            ViewRay::new(feet, yaw, pitch).ok_or(Blocked::InvalidPose)?;
         let actor = actor_bounds(feet);
         in_world(actor)?;
         let hit = equipment::terrain_hit(self.map, eye, direction, BLOCK_REACH, true, None)

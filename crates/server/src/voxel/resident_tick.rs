@@ -3,12 +3,17 @@
 use super::{
     survivors::{
         actor_bounds,
-        patrol::{Local, LOCAL_LIMIT, REACH},
+        patrol::{Local, LOCAL_LIMIT},
     },
     GameMode, Grid, LifePhase, VoxelWorld,
 };
 use exa_protocol::{column_at, valid_position};
-use exa_simulation::{distance, equipment::CollisionBox, RADIUS};
+use exa_simulation::{
+    distance,
+    equipment::CollisionBox,
+    targeting::resident::{local_bounds, LOCAL_MARGIN},
+    RADIUS,
+};
 
 #[cfg(test)]
 mod tests;
@@ -89,15 +94,7 @@ impl VoxelWorld {
     pub(super) fn resident_local(&self, id: u32) -> Option<Neighborhood> {
         let roster = self.frontier.roster.as_ref()?;
         let feet = roster.patrol(id)?.facts().position;
-        // Both sight segments join points in the resident box or the
-        // visitor box at most REACH + 4 mm away. The whole one-cell patrol
-        // sweep fits too. Keep extra margin for contact and coordinate rounding.
-        const PAD: f32 = REACH + 0.1;
-        let body = actor_bounds(feet);
-        let area = CollisionBox {
-            min: body.min.map(|v| v - PAD),
-            max: body.max.map(|v| v + PAD),
-        };
+        let area = local_bounds(feet);
         let nearby = |p: Feet| {
             // An unlocatable body cannot be proved outside the query.
             p.iter()
@@ -135,7 +132,7 @@ impl VoxelWorld {
         }
         // Npcs indexes feet, not full bodies. Include both radii before
         // testing vertical overlap. No scheduling filter: sleepers block.
-        for (_, n) in self.npcs.nearby(feet, PAD + 2. * RADIUS + 0.01) {
+        for (_, n) in self.npcs.nearby(feet, LOCAL_MARGIN + 2. * RADIUS + 0.01) {
             let at = n.body.position;
             if nearby(at)? {
                 push(&mut data.others, at)?;

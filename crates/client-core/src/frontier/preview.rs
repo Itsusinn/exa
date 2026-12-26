@@ -1,23 +1,24 @@
 //! One on-foot gaze into a prepared public frame. No selection, permission,
 //! request allocation or prediction of changes to the scene.
 
-use super::{actor_bounds, CollisionBox, Feet, PreparedScene};
+use super::{actor_bounds, Feet, PreparedScene};
 use exa_protocol::{
     valid_position,
     vehicle::{VehicleAction, VehicleRequest, VehicleTarget},
-    PlayerInput, BLOCK_REACH,
+    PlayerInput,
 };
 use exa_simulation::{
     distance,
-    equipment::ray_box,
     grid::Grid,
     overlaps_grid,
-    targeting::resident::{Sight, CONTACT_EPS, LOCAL_LIMIT, REACH},
+    targeting::{
+        resident::{local_bounds, Sight, CONTACT_EPS, LOCAL_LIMIT, REACH},
+        ViewRay,
+    },
     vehicle::{
         interaction::{Intent, Placement},
-        Neighborhood, LENGTH, WIDTH,
+        neighbor_bounds, Neighborhood, NEIGHBOR_RANGE,
     },
-    EYE_HEIGHT,
 };
 
 #[cfg(test)]
@@ -50,13 +51,8 @@ impl PreparedScene {
         yaw: f32,
         pitch: f32,
     ) -> Option<Preview<'a>> {
-        let view = PlayerInput {
-            yaw,
-            pitch,
-            ..Default::default()
-        };
         if self.driven_by(self.receiver).is_some()
-            || !view.valid()
+            || !PlayerInput::valid_view(yaw, pitch)
             || !valid_position(feet)
             || overlaps_grid(feet, map)
         {
@@ -100,18 +96,12 @@ impl Preview<'_> {
     // The first surface remains opaque even if its owner is unavailable.
     // Every skipped body still participates in the final occlusion query.
     fn nearest(&self) -> Option<Target> {
-        let [x, y, z] = self.feet;
-        let eye = [x, y + EYE_HEIGHT, z];
-        let direction = [
-            self.yaw.sin() * self.pitch.cos(),
-            self.pitch.sin(),
-            -self.yaw.cos() * self.pitch.cos(),
-        ];
+        let ray = ViewRay::new(self.feet, self.yaw, self.pitch)?;
         let residents = self.scene.rows.residents().iter().filter_map(|row| {
             if distance(self.feet, row.position) > REACH + CONTACT_EPS {
                 return None;
             }
-            let (hit, _) = ray_box(eye, direction, actor_bounds(row.position))?;
+            let hit = ray.box_distance(actor_bounds(row.position))?;
             Some((hit, Target::Resident(row.id)))
         });
         let cars = self
@@ -121,7 +111,7 @@ impl Preview<'_> {
             .iter()
             .zip(&self.scene.states)
             .filter_map(|(row, state)| {
-                let hit = state.pose.ray_distance(self.feet, self.yaw, self.pitch)?;
+                let hit = state.pose.intersect_ray(ray)?;
                 Some((hit, Target::Vehicle(row.target)))
             });
         let mut best = f32::INFINITY;
@@ -137,10 +127,6 @@ impl Preview<'_> {
         target
     }
 
-    // The full diagonal, eye offset and snapped cell fit inside this margin
-    // around the viewer, as in garage::neighbors. Test whole vehicle boxes.
-    const RANGE: f32 = BLOCK_REACH + LENGTH + WIDTH + 3.;
-
     fn garage_actors(&self) -> Vec<Feet> {
         self.scene
             .walkers
@@ -150,7 +136,7 @@ impl Preview<'_> {
             .filter(|p| {
                 [0, 2]
                     .into_iter()
-                    .all(|i| (p[i] - self.feet[i]).abs() <= Self::RANGE)
+                    .all(|i| (p[i] - self.feet[i]).abs() <= NEIGHBOR_RANGE)
             })
             .collect()
     }
@@ -170,15 +156,8 @@ impl Preview<'_> {
         };
         // Exclude by ID, never by shape equality. A second car can reserve
         // exactly the same box in a geometrically inconsistent frame.
-        let area = CollisionBox {
-            min: self.feet.map(|v| v - Self::RANGE),
-            max: self.feet.map(|v| v + Self::RANGE),
-        };
-        let vehicles: Vec<_> = self
-            .scene
-            .other_boxes(key.id)
-            .filter(|b| area.overlaps(b))
-            .collect();
+        let area = neighbor_bounds(self.feet);
+        let vehicles: Vec<_> = self.scene.other_boxes_in(key.id, area).collect();
         let mut actors = self.garage_actors();
         let near = Neighborhood {
             map: self.map,
@@ -219,11 +198,7 @@ impl Preview<'_> {
         // Match resident_local's margin on both eye and crosshair segments.
         // Only the receiver ID is retained. Other walking players block as
         // non-interacting actors, so a crowded neighborhood may fail early.
-        const PAD: f32 = REACH + 0.1;
-        let area = CollisionBox {
-            min: body.min.map(|v| v - PAD),
-            max: body.max.map(|v| v + PAD),
-        };
+        let area = local_bounds(at);
         let peers = self
             .scene
             .rows
@@ -258,9 +233,6 @@ impl Preview<'_> {
         let players = [(viewer, self.feet)];
         // An extra entry forces Sight::new to reject an overflowing slice.
         let sight = Sight::new(self.map, at, &players, &others, &vehicles)?;
-        if !sight.visible(viewer) {
-            return None;
-        }
         sight.target_distance(viewer, self.yaw, self.pitch)?;
         Some(())
     }

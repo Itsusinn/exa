@@ -182,10 +182,7 @@ impl Prediction {
             .copied()
             .filter(|&feet| area.overlaps(&actor_bounds(feet)))
             .collect();
-        let vehicles = scene
-            .other_boxes(row.target.id)
-            .filter(|b| area.overlaps(b))
-            .collect();
+        let vehicles = scene.other_boxes_in(row.target.id, area).collect();
         Ok(Self {
             anchor,
             current: anchor,

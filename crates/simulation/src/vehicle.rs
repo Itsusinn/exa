@@ -5,12 +5,9 @@ use crate::{
     actor_bounds,
     equipment::{self, CollisionBox},
     grid::Grid,
-    EYE_HEIGHT,
+    targeting::ViewRay,
 };
-use exa_model::{
-    player::PlayerInput, valid_position, vehicle::VehicleSlot, BLOCK_REACH, WORLD_HEIGHT,
-    WORLD_LIMIT,
-};
+use exa_model::{vehicle::VehicleSlot, BLOCK_REACH, WORLD_HEIGHT, WORLD_LIMIT};
 use std::f32::consts::TAU;
 
 pub mod cargo;
@@ -25,6 +22,9 @@ mod tests;
 
 pub const WIDTH: f32 = 1.4;
 pub const LENGTH: f32 = 2.2;
+/// Broad-phase margin for both the rotated chassis and a seated driver.
+/// Deliberately larger than the half-diagonal to cover rounding at seams.
+pub const OCCUPANCY_MARGIN: f32 = WIDTH + LENGTH;
 pub const BODY_HEIGHT: f32 = 1.25;
 pub const WHEEL_RADIUS: f32 = 0.25;
 pub const DRIVER_FLOOR: f32 = 0.30;
@@ -65,6 +65,19 @@ pub enum Blocked {
 pub struct VehiclePose {
     position: [f32; 3],
     yaw: f32,
+}
+
+/// Search from the operator for placement or from the vehicle for motion
+/// and exits. Cover a hit on the near corner, the entire rotated frame,
+/// the snapped cell and the rider. A boosted step moves at most 0.35 m
+/// horizontally with two half-metre rises, and exits are within 2 m.
+pub const NEIGHBOR_RANGE: f32 = BLOCK_REACH + LENGTH + WIDTH + 3.;
+
+pub fn neighbor_bounds(center: [f32; 3]) -> CollisionBox {
+    CollisionBox {
+        min: center.map(|v| v - NEIGHBOR_RANGE),
+        max: center.map(|v| v + NEIGHBOR_RANGE),
+    }
 }
 
 impl VehiclePose {
@@ -121,7 +134,18 @@ impl VehiclePose {
     /// reservation, its empty diagonal corners cannot be selected. Use
     /// Neighborhood::target_distance for occlusion, including unknown cells.
     pub fn ray_distance(self, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<f32> {
-        let (eye, direction) = aim(feet, yaw, pitch)?;
+        self.intersect_ray(ViewRay::new(feet, yaw, pitch)?)
+    }
+
+    /// Test a candidate against an already prepared crosshair. The horizontal
+    /// margin exceeds the rotated half-diagonal, including rounding at seams.
+    pub fn intersect_ray(self, ViewRay { eye, direction }: ViewRay) -> Option<f32> {
+        if [0, 2]
+            .into_iter()
+            .any(|i| (eye[i] - self.position[i]).abs() > BLOCK_REACH + OCCUPANCY_MARGIN)
+        {
+            return None;
+        }
         let (s, c) = self.yaw.sin_cos();
         let local = |[x, y, z]: [f32; 3]| [x * c + z * s, y, -x * s + z * c];
         let origin = local(std::array::from_fn(|i| eye[i] - self.position[i]));
@@ -132,21 +156,6 @@ impl VehiclePose {
         let (distance, _) = equipment::ray_box(origin, local(direction), body)?;
         (distance <= BLOCK_REACH).then_some(distance)
     }
-}
-
-fn aim(feet: [f32; 3], yaw: f32, pitch: f32) -> Option<([f32; 3], [f32; 3])> {
-    let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
-    if !valid_position(feet) || !valid_position(eye) || !PlayerInput::valid_view(yaw, pitch) {
-        return None;
-    }
-    Some((
-        eye,
-        [
-            yaw.sin() * pitch.cos(),
-            pitch.sin(),
-            -yaw.cos() * pitch.cos(),
-        ],
-    ))
 }
 
 fn in_world(b: CollisionBox) -> Result<(), Blocked> {

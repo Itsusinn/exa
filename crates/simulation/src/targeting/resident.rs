@@ -1,13 +1,14 @@
 //! Geometry for one resident and a complete, current local neighborhood.
 //! No identity resolution, standing/support checks, scheduling or authority.
+use super::{eye, ViewRay};
 pub use crate::actor_bounds;
 use crate::{
     clear_line_grid, distance,
     equipment::{self, ray_box, CollisionBox},
     grid::Grid,
-    overlaps_grid, EYE_HEIGHT,
+    overlaps_grid,
 };
-use exa_model::{player::PlayerInput, valid_position};
+use exa_model::valid_position;
 
 #[cfg(test)]
 mod tests;
@@ -18,8 +19,16 @@ pub const LOCAL_LIMIT: usize = 128;
 pub const CONTACT_EPS: f32 = 0.004;
 type Position = [f32; 3];
 
-fn eye([x, y, z]: Position) -> Position {
-    [x, y + EYE_HEIGHT, z]
+/// Extra room for contact tolerance and rounding at the world limits.
+pub const LOCAL_MARGIN: f32 = REACH + 0.1;
+
+/// Includes the whole one-cell patrol and both interaction segments.
+pub fn local_bounds(feet: Position) -> CollisionBox {
+    let body = actor_bounds(feet);
+    CollisionBox {
+        min: body.min.map(|v| v - LOCAL_MARGIN),
+        max: body.max.map(|v| v + LOCAL_MARGIN),
+    }
 }
 
 /// Borrow the same three bounded slices for all visitors to this resident.
@@ -106,16 +115,12 @@ impl<'a> Sight<'a> {
     /// Reach is measured between feet, not along the pitched ray. The caller
     /// must still validate the live target, reservations and interaction rights.
     pub fn target_distance(&self, viewer: u32, yaw: f32, pitch: f32) -> Option<f32> {
-        if !PlayerInput::valid_view(yaw, pitch) {
-            return None;
-        }
-        let origin = eye(self.visible_player(viewer)?);
-        let direction = [
-            yaw.sin() * pitch.cos(),
-            pitch.sin(),
-            -yaw.cos() * pitch.cos(),
-        ];
-        let (hit, _) = ray_box(origin, direction, actor_bounds(self.resident))?;
+        let ray = ViewRay::new(self.visible_player(viewer)?, yaw, pitch)?;
+        let ViewRay {
+            eye: origin,
+            direction,
+        } = ray;
+        let hit = ray.box_distance(actor_bounds(self.resident))?;
         // DDA accumulates cell steps, whereas ray_box divides once. Include
         // roundoff at the last face. Unknown is a blocker, water is transparent.
         if overlaps_grid(self.resident, self.grid)

@@ -1,9 +1,9 @@
 //! Dynamic obstacles for one synchronous vehicle operation. Recollect after
 //! any intervening world change, even within the same simulation tick.
-use super::{column_at, valid_position, Grid, Outcome, VehicleId, VoxelWorld, BLOCK_REACH};
+use super::{column_at, valid_position, Grid, Outcome, VehicleId, VoxelWorld};
 use exa_simulation::{
     equipment::CollisionBox,
-    vehicle::{Neighborhood, LENGTH, WIDTH},
+    vehicle::{neighbor_bounds, Neighborhood, NEIGHBOR_RANGE as RANGE},
 };
 
 #[cfg(test)]
@@ -14,13 +14,6 @@ mod journey;
 mod regression;
 #[cfg(test)]
 mod tests;
-
-// From the operator: allow a ray to the near corner, the whole rotated
-// diagonal, cell snapping, eye height and blocker radius. From the vehicle:
-// even a boosted tick (0.35 m total, up to two half-metre rises), rotation
-// (corner radius < 1.31 m), rider (2.05 m high), and every transfer corridor
-// (feet within 2 m) fit with room to spare. Do not truncate any local list.
-const RANGE: f32 = BLOCK_REACH + LENGTH + WIDTH + 3.;
 
 pub(in crate::voxel) struct Neighbors {
     pub(in crate::voxel) actors: Vec<[f32; 3]>,
@@ -52,10 +45,7 @@ impl VoxelWorld {
         }
         let roster = self.frontier.roster.as_ref().ok_or("居民状态不可用。")?;
         let fleet = &self.frontier.fleet;
-        let area = CollisionBox {
-            min: center.map(|v| v - RANGE),
-            max: center.map(|v| v + RANGE),
-        };
+        let area = neighbor_bounds(center);
         let mut actors = Vec::new();
         // Same live player set as pedestrian movement. A seated player's
         // last walking position can be stale even if their car is far away.

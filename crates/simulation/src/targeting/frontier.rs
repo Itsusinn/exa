@@ -3,7 +3,7 @@
 //! container parts and candidate ports), excluding the viewer and the subject.
 //! Vehicle maintenance and resident conversations retain their own rules.
 
-use super::{resident::actor_bounds, BlockHit};
+use super::{resident::actor_bounds, BlockHit, ViewRay};
 use crate::{
     distance,
     equipment::{self, ray_box, CollisionBox, WorldHit},
@@ -22,8 +22,7 @@ pub struct Aim {
     pub static_surface: Option<WorldHit>,
     pub surface: Option<WorldHit>,
     pub gather: Option<([i32; 3], u8)>,
-    eye: Point,
-    direction: Point,
+    ray: ViewRay,
     limit: f32,
 }
 
@@ -33,7 +32,7 @@ impl Aim {
         if !valid_position(feet) {
             return None;
         }
-        let (t, _) = ray_box(self.eye, self.direction, actor_bounds(feet))?;
+        let t = self.ray.box_distance(actor_bounds(feet))?;
         (t <= exa_model::BLOCK_REACH && t < self.limit).then_some(t)
     }
 }
@@ -131,17 +130,15 @@ impl<'a> Obstacles<'a> {
     /// Resolve the edit surface, gathering (including water) and actor visibility together.
     pub fn aim(self, map: &Grid, feet: Point, yaw: f32, pitch: f32) -> Option<Aim> {
         let mut water = None;
-        let equipment::Ray {
-            eye,
-            direction,
-            surface,
-        } = equipment::trace(map, feet, yaw, pitch, |hit| {
+        let ray = ViewRay::for_terrain(feet, yaw, pitch)?;
+        let surface = equipment::trace(map, ray, |hit| {
             water.get_or_insert(hit);
             false
-        })?;
+        });
+        let ViewRay { eye, direction } = ray;
         let obstacle = self
             .shapes()
-            .filter_map(|shape| ray_box(eye, direction, shape).map(|(t, _)| t))
+            .filter_map(|shape| ray.box_distance(shape))
             .fold(f32::INFINITY, f32::min);
         let entry = |hit: &WorldHit| Self::entry(map, eye, direction, hit);
         let solid = surface.as_ref().map_or(f32::INFINITY, entry);
@@ -156,8 +153,7 @@ impl<'a> Obstacles<'a> {
             static_surface,
             surface,
             gather,
-            eye,
-            direction,
+            ray,
             limit,
         })
     }
@@ -165,7 +161,7 @@ impl<'a> Obstacles<'a> {
     /// First static surface, unless a dynamic box is nearer or tied. Water
     /// remains transparent. Keep the original face, distance and device ID.
     pub fn target(self, map: &Grid, feet: Point, yaw: f32, pitch: f32) -> Option<WorldHit> {
-        equipment::ray_target(map, feet, yaw, pitch, false, self)
+        equipment::ray_target(map, ViewRay::for_terrain(feet, yaw, pitch)?, false, self)
     }
 
     pub fn target_block(self, map: &Grid, feet: Point, yaw: f32, pitch: f32) -> Option<BlockHit> {
@@ -184,7 +180,7 @@ impl<'a> Obstacles<'a> {
         yaw: f32,
         pitch: f32,
     ) -> Option<([i32; 3], u8)> {
-        let hit = equipment::ray_target(map, feet, yaw, pitch, true, self)?;
+        let hit = equipment::ray_target(map, ViewRay::for_terrain(feet, yaw, pitch)?, true, self)?;
         equipment::gather_hit(map, hit)
     }
 
