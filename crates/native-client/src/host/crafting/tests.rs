@@ -62,12 +62,8 @@ fn progress_keeps_controls_but_a_rejection_does_not_hide_older_completion() {
         remaining_ticks: 74,
     });
     s.model.survival = Some(Box::new(SurvivalSnapshot {
-        life: Default::default(),
-        needs: Default::default(),
         craft: Some(v),
-        utility: None,
-        death_cause: None,
-        remains: vec![],
+        ..exa_snapshot_fixtures::survival(1)
     }));
     let c = Controls::new(&s);
     let v = s.model.survival.as_mut().unwrap().craft.as_mut().unwrap();
@@ -130,12 +126,8 @@ fn life_change_and_blur_have_different_effects_on_queued_work() {
     assert!(h.craft_state().unavailable.is_some());
     assert!(h.craft_catalog().is_err());
     h.session.model.survival = Some(Box::new(SurvivalSnapshot {
-        life: Default::default(),
-        needs: Default::default(),
         craft: Some(view()),
-        utility: None,
-        death_cause: None,
-        remains: vec![],
+        ..exa_snapshot_fixtures::survival(1)
     }));
     let before = h.boundary();
     h.crafting.selection = Some((Scope::default(), 0));

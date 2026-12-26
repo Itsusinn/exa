@@ -709,6 +709,7 @@ dependencies = [
  "exa-protocol",
  "exa-server",
  "exa-simulation",
+ "exa-snapshot-fixtures",
  "quinn",
  "rmp-serde",
  "rustls",
@@ -720,8 +721,10 @@ dependencies = [
 name = "exa-client-core"
 version = "0.1.0"
 dependencies = [
+ "exa-catalog",
  "exa-protocol",
  "exa-simulation",
+ "exa-snapshot-fixtures",
 ]
 
 [[package]]
@@ -801,6 +804,7 @@ dependencies = [
  "exa-protocol",
  "exa-render-replay",
  "exa-simulation",
+ "exa-snapshot-fixtures",
  "serde",
  "serde_json",
 ]
@@ -811,11 +815,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "exa-catalog",
  "exa-client",
  "exa-host-fixtures",
  "exa-local-server",
  "exa-native-client",
  "exa-protocol",
+ "exa-snapshot-fixtures",
  "glam 0.33.12",
  "jpeg-decoder",
  "png",
@@ -837,6 +843,7 @@ dependencies = [
  "exa-local-server",
  "exa-native-client",
  "exa-protocol",
+ "exa-snapshot-fixtures",
  "png",
  "pollster",
  "wgpu",
@@ -959,6 +966,13 @@ dependencies = [
  "exa-catalog",
  "exa-model",
  "rapier3d",
+]
+
+[[package]]
+name = "exa-snapshot-fixtures"
+version = "0.1.0"
+dependencies = [
+ "exa-protocol",
 ]
 
 [[package]]

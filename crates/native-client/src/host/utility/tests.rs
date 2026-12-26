@@ -1,7 +1,5 @@
 use super::*;
-use exa_protocol::{
-    EquipmentReading, GameMode, InventoryEntry, SurvivalSnapshot, UtilityResult, AIR,
-};
+use exa_protocol::{EquipmentReading, GameMode, InventoryEntry, UtilityResult, AIR};
 
 pub(super) fn device(id: u64, kind: Kind, origin: [i32; 3]) -> Equipment {
     Equipment {
@@ -18,14 +16,7 @@ fn scene() -> Session {
     m.hp = 100;
     m.player_id = 4;
     m.calendar = Some((GameMode::Survival, Default::default()));
-    m.survival = Some(Box::new(SurvivalSnapshot {
-        utility: None,
-        craft: None,
-        life: Default::default(),
-        needs: Default::default(),
-        remains: vec![],
-        death_cause: None,
-    }));
+    m.survival = Some(Box::new(exa_snapshot_fixtures::survival(1)));
     m.body.position = [5.5, 3., 8.5];
     assert!(m.terrain.apply_chunk([0; 3], &[AIR; 4096]));
     s

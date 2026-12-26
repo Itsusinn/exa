@@ -4,6 +4,7 @@ members = [
     "crates/codec",
     "crates/host-fixtures",
     "crates/industry-fixtures",
+    "crates/snapshot-fixtures",
     "crates/model",
     "crates/protocol",
     "crates/server",

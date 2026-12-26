@@ -1,34 +1,17 @@
 use super::*;
 use exa_client::session::Model;
-use exa_native_client::{Destination, Flow, Frame, Host, Scope};
-use exa_protocol::CharacterLife;
+use exa_native_client::{Flow, Frame, Scope};
 use exa_protocol::{
-    community::Scores,
     frontier::{
-        frame::FrontierSnapshot,
         ground::{GroundPage, GroundUpdate, PAGE_SIZE},
-        notices::Notices,
-        private::{PrivateSnapshot, TrackingPage},
         PublicScene,
     },
-    Actor3d, Body, DeathCause, GameMode, ItemRegistry, ServerMessage, Snapshot3d, SurvivalSnapshot,
-    WorldClock, AIR, WORLD_HEIGHT,
+    Actor3d, CharacterLife, DeathCause, GameMode, ServerMessage, WorldClock,
 };
-use std::sync::OnceLock;
+use exa_snapshot_fixtures as snapshots;
 
 pub const BODY: [f32; 3] = [5.5, 4., 9.];
 pub const FIRST: u64 = (1 << 33) + 1;
-
-fn catalog() -> ItemRegistry {
-    static ITEMS: OnceLock<ItemRegistry> = OnceLock::new();
-    ITEMS
-        .get_or_init(|| {
-            let mut host = Host::default();
-            host.enter(Destination::Demo);
-            host.frame().world.item_registry.clone().unwrap()
-        })
-        .clone()
-}
 
 pub fn rows(n: usize, mixed: bool) -> Vec<GroundItem3d> {
     (0..n)
@@ -84,22 +67,13 @@ impl World {
             )
             .unwrap();
         model
-            .receive_aux(connection, ServerMessage::ItemCatalog(catalog()))
+            .receive_aux(
+                connection,
+                ServerMessage::ItemCatalog(exa_catalog::registry().unwrap().clone()),
+            )
             .unwrap();
-        for x in [-16, 0, 16] {
-            for z in [-16, 0, 16] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    model
-                        .receive_aux(
-                            connection,
-                            ServerMessage::Chunk3d {
-                                origin: [x, y, z],
-                                blocks: vec![AIR; 4096],
-                            },
-                        )
-                        .unwrap();
-                }
-            }
+        for chunk in snapshots::chunks([0, 0], None) {
+            model.receive_aux(connection, chunk).unwrap();
         }
         Self {
             model,
@@ -167,68 +141,28 @@ impl World {
         let player_id = self.model.player_id;
         let generation = self.life.generation;
         let alive = self.life.died_at.is_none();
-        let mut world = Snapshot3d {
-            seq: 0,
-            survival: Some(Box::new(SurvivalSnapshot {
-                life: self.life,
-                death_cause: (!alive).then_some(DeathCause::Combat),
-                craft: None,
-                utility: None,
-                needs: Default::default(),
-                remains: self.bags.clone(),
-            })),
-            body: Body {
-                position: BODY,
-                grounded: !self
-                    .scene
-                    .vehicles()
-                    .iter()
-                    .any(|r| r.driver.is_some_and(|d| d.player_id == player_id)),
-                ..Default::default()
-            },
-            flying: false,
-            actors: if alive {
-                vec![Actor3d {
-                    id: player_id,
-                    position: BODY,
-                    kind: 0,
-                    yaw: 0.,
-                    hp: 100,
-                    max_hp: 100,
-                }]
-            } else {
-                vec![]
-            },
-            items,
-            hp: if alive { 100 } else { 0 },
-            inventory: Default::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        };
+        let mut world = snapshots::snapshot(generation, BODY);
+        let survival = world.survival.as_mut().unwrap();
+        survival.life = self.life;
+        survival.remains = self.bags.clone();
+        if alive {
+            world.actors.push(snapshots::actor(player_id, BODY));
+        } else {
+            survival.death_cause = Some(DeathCause::Combat);
+            world.hp = 0;
+        }
+        world.body.grounded = !self
+            .scene
+            .vehicles()
+            .iter()
+            .any(|r| r.driver.is_some_and(|d| d.player_id == player_id));
+        world.items = items;
         world.actors.extend_from_slice(&self.peers);
-        let frontier = FrontierSnapshot {
+        let mut frontier = snapshots::frontier(
             tick,
-            clock: WorldClock::default(),
-            scene: self.scene.clone(),
-            notices: Notices::new(vec![]).unwrap(),
-            private: alive.then(|| {
-                Box::new(PrivateSnapshot {
-                    player_id,
-                    generation,
-                    elapsed_ticks: 0,
-                    scores: Scores {
-                        generation,
-                        valley_aid: 0,
-                        road_crew: 0,
-                    },
-                    tracking: TrackingPage::default(),
-                    selection: None,
-                    receipt: None,
-                    vehicle_result: None,
-                })
-            }),
-        };
+            alive.then(|| snapshots::private(player_id, generation)),
+        );
+        frontier.scene = self.scene.clone();
         let _ = self
             .model
             .receive_world(self.connection, world, frontier, update)

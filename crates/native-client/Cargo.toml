@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [dev-dependencies]
+exa-snapshot-fixtures = { path = "../snapshot-fixtures" }
 exa-host-fixtures = { path = "../host-fixtures" }
 exa-industry-fixtures = { path = "../industry-fixtures" }
 exa-local-server = { path = "../local-server" }

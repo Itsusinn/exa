@@ -320,17 +320,13 @@ fn ground_switches_layout_without_multiplying_meshes_or_moving_bags() {
     let w = &mut session.model;
     let position = [-12., 5., 8.];
     w.survival = Some(Box::new(SurvivalSnapshot {
-        life: Default::default(),
-        death_cause: None,
-        craft: None,
-        utility: None,
-        needs: Default::default(),
         remains: vec![RemainsView {
             id: 1,
             position,
             stacks: 2,
             reachable: false,
         }],
+        ..exa_snapshot_fixtures::survival(1)
     }));
     let mut cache = Ground::default();
     let one = model("exa:crowbar");

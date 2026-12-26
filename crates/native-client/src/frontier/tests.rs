@@ -1,7 +1,7 @@
 use super::*;
 use exa_client::session::{Model, VehicleEffect};
 use exa_protocol::{
-    community::{Holder, Notice, Panel as Quote, Phase, Receipt, Resident, Supplies, Tracking},
+    community::{Holder, Panel as Quote, Receipt, Tracking},
     frontier::{private::PrivateSnapshot, PublicScene},
     vehicle::{
         VehicleAction as Car, VehicleCargo, VehicleOperation as Op, VehiclePart, VehicleResult,

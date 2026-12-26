@@ -818,14 +818,7 @@ mod tests {
             body: Body::default(),
             flying: false,
             hp: 0,
-            survival: Some(Box::new(SurvivalSnapshot {
-                utility: None,
-                craft: None,
-                life: CharacterLife::default(),
-                death_cause: None,
-                needs: NeedsView::default(),
-                remains: vec![],
-            })),
+            survival: Some(Box::new(exa_snapshot_fixtures::survival(1))),
             ..s.clone()
         });
         assert!(m.survival.is_none() && m.flying);
@@ -931,28 +924,12 @@ mod tests {
             generation: 2,
             ..alive
         };
-        let snapshot = |life: CharacterLife| Snapshot3d {
-            survival: Some(Box::new(SurvivalSnapshot {
-                utility: None,
-                craft: None,
-                death_cause: None,
-                needs: NeedsView::default(),
-                life,
-                remains: vec![],
-            })),
-            seq: 0,
-            body: Body {
-                position: [25., 15., 25.],
-                ..Default::default()
-            },
-            flying: false,
-            actors: vec![],
-            items: vec![],
-            hp: if life.died_at.is_some() { 0 } else { 100 },
-            inventory: PlayerInventory::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
+        let snapshot = |life: CharacterLife| {
+            let mut state = exa_snapshot_fixtures::snapshot(life.generation, [25., 15., 25.]);
+            state.body.grounded = false;
+            state.survival.as_mut().unwrap().life = life;
+            state.hp = if life.died_at.is_some() { 0 } else { 100 };
+            state
         };
         m.apply_legacy_snapshot(snapshot(alive));
         assert_eq!(m.phase(), WorldPhase::Playing);

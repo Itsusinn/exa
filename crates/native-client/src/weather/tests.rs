@@ -189,7 +189,6 @@ fn signed_grid_edits_jumps_unload_and_distant_only() {
 
 #[test]
 fn a_new_life_replaces_cached_terrain_and_death_keeps_ambience() {
-    use exa_protocol::{CharacterLife, SurvivalSnapshot};
     let (start, _) = start("--demo");
     let (game, file) = Controller::open(&start, Mode::Virtual).unwrap();
     let opts = options(&file.values);
@@ -198,17 +197,9 @@ fn a_new_life_replaces_cached_terrain_and_death_keeps_ambience() {
     let mut d = Driver::default();
     let mut m = mixer();
     for (generation, dead, serial) in [(1, false, 1), (1, true, 1), (2, false, 2)] {
-        session.model.survival = Some(Box::new(SurvivalSnapshot {
-            life: CharacterLife {
-                generation,
-                died_at: dead.then(Default::default),
-            },
-            death_cause: None,
-            craft: None,
-            utility: None,
-            needs: Default::default(),
-            remains: vec![],
-        }));
+        let mut survival = exa_snapshot_fixtures::survival(generation);
+        survival.life.died_at = dead.then(Default::default);
+        session.model.survival = Some(Box::new(survival));
         let frame = Frame {
             world: &session.model,
             ..game.frame()

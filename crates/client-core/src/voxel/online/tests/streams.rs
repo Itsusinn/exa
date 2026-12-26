@@ -116,49 +116,12 @@ fn resident_receipt(request_id: u64) -> Receipt {
 }
 
 fn panel(holder: Holder) -> Panel {
-    Panel {
-        key: PanelKey {
-            id: NPC,
-            token: 21,
-            revision: 2,
-        },
-        faction: 1,
-        scores: Scores {
-            generation: LIFE,
-            valley_aid: 0,
-            road_crew: 0,
-        },
-        stock: Supplies {
-            planks: 0,
-            berries: 0,
-            drinks: 0,
-            rations: 0,
-            bandages: 8,
-            scrap: 0,
-        },
-        created_at: 0,
-        tick: 0,
-        serial: 1,
-        phase: Phase::Active {
-            opened_at: 0,
-            quantity: 2,
-            holder,
-        },
-    }
+    fixture::panel(21, fixture::scores(LIFE), holder)
 }
 
 fn community(tick: u64, seq: u32) -> Packet {
     let mut p = Packet::new(tick, seq);
-    let resident = Resident {
-        id: NPC,
-        faction: 1,
-        position: [5.5, 4., 8.],
-        yaw: 0.,
-        greeting: false,
-    };
-    let (ledger, _) = panel(Holder::Posted).preview_at(0).unwrap();
-    p.frontier.scene = PublicScene::new(vec![], vec![resident]).unwrap();
-    p.frontier.notices = Notices::new(vec![Notice::from_ledger(NPC, ledger).unwrap()]).unwrap();
+    fixture::visit(&mut p.frontier, 21, Holder::Posted);
     p
 }
 

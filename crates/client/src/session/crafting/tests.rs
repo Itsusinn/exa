@@ -114,38 +114,15 @@ fn state(generation: u32) -> Snapshot3d {
             }),
         });
     }
-    Snapshot3d {
-        survival: Some(Box::new(SurvivalSnapshot {
-            utility: None,
-            craft: Some(CraftView {
-                progression: Progression::new(generation).unwrap(),
-                active: None,
-                request_id: 0,
-                result: None,
-            }),
-            life: CharacterLife {
-                generation,
-                died_at: None,
-            },
-            death_cause: None,
-            needs: Default::default(),
-            remains: vec![],
-        })),
-        seq: 0,
-        body: Body {
-            grounded: true,
-            position: [20., 2., 20.],
-            ..Default::default()
-        },
-        flying: false,
-        actors: vec![],
-        items: vec![],
-        hp: 100,
-        inventory,
-        log: vec![],
-        container: None,
-        container_error: String::new(),
-    }
+    let mut state = exa_snapshot_fixtures::snapshot(generation, [20., 2., 20.]);
+    state.inventory = inventory;
+    state.survival.as_mut().unwrap().craft = Some(CraftView {
+        progression: Progression::new(generation).unwrap(),
+        active: None,
+        request_id: 0,
+        result: None,
+    });
+    state
 }
 
 fn view(s: &mut Snapshot3d) -> &mut CraftView {

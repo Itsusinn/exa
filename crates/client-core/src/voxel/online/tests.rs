@@ -1,21 +1,18 @@
 use super::*;
-use crate::fixtures::catalog;
 use exa_protocol::{
-    community::{
-        Action, Holder, Notice, Panel, PanelKey, Phase, Receipt, Resident, Scores, Supplies,
-        Tracking,
-    },
+    community::{Action, Holder, Panel, Receipt, Tracking},
     frontier::{
         ground::INLINE_LIMIT,
         private::{Selection, TrackingPage, TRACKING_PAGE_SIZE},
         PublicScene,
     },
-    vehicle::{Driver, VehicleAction, VehicleCargo, VehicleResult, VehicleSnapshot, VehicleTarget},
-    Actor3d, BodyPart, CharacterLife, ClientMessage, DeathCause, GameMode,
+    vehicle::{VehicleAction, VehicleCargo, VehicleResult, VehicleSnapshot, VehicleTarget},
+    BodyPart, ClientMessage, DeathCause, GameMode,
     GameMode::{Sandbox, Survival},
-    PlayerInput, SurvivalSnapshot, AIR, FIELD_SUPPLIES, GRAVEL, MAX_PENDING_INPUTS, WORLD_HEIGHT,
+    PlayerInput, AIR, FIELD_SUPPLIES, GRAVEL, MAX_PENDING_INPUTS, WORLD_HEIGHT,
 };
 use exa_simulation::vehicle::{drive::BOOST_MM_S, VehiclePose};
+use exa_snapshot_fixtures::{self as fixture, actor, NPC};
 use std::sync::mpsc::sync_channel;
 
 mod frames;
@@ -27,7 +24,6 @@ const ME: u32 = 1;
 const LIFE: u32 = 7;
 const CAR: u64 = 11;
 const VIEW: [f32; 2] = [0.7, -0.25];
-const NPC: u32 = 0x8280_0800;
 
 fn never<T>(_: T) -> Result<(), String> {
     panic!("unexpected send")
@@ -60,17 +56,16 @@ fn login(client: &mut Client3d, source: u64, mode: GameMode) {
         )
         .unwrap();
     client
-        .receive_aux(source, ServerMessage::ItemCatalog(catalog()))
+        .receive_aux(
+            source,
+            ServerMessage::ItemCatalog(exa_catalog::registry().unwrap().clone()),
+        )
         .unwrap();
 }
 
 fn load(client: &mut Client3d, source: u64) {
-    for x in [-16, 0, 16] {
-        for z in [-16, 0, 16] {
-            for y in (0..WORLD_HEIGHT).step_by(16) {
-                client.receive_aux(source, chunk([x, y, z])).unwrap();
-            }
-        }
+    for message in fixture::chunks([0, 0], Some(3)) {
+        client.receive_aux(source, message).unwrap();
     }
 }
 
@@ -83,17 +78,8 @@ fn client(mode: GameMode) -> Client3d {
 
 fn car(revision: u64, driver: Option<u32>) -> VehicleSnapshot {
     VehicleSnapshot {
-        target: VehicleTarget { id: CAR, revision },
-        anchor: [8., 4., 9.],
-        yaw: 0.,
-        speed_mm_s: 0,
-        durability: [Some(100); 5],
         fuel_millijoules: 2_000_000,
-        driver: driver.map(|player_id| Driver {
-            player_id,
-            yaw: 0.,
-            pitch: 0.,
-        }),
+        ..fixture::vehicle(VehicleTarget { id: CAR, revision }, [8., 4., 9.], driver)
     }
 }
 
@@ -126,17 +112,6 @@ fn receipt(request_id: u64, revision: Option<u64>) -> VehicleResult {
     }
 }
 
-fn actor(id: u32, position: [f32; 3]) -> Actor3d {
-    Actor3d {
-        id,
-        position,
-        kind: 0,
-        yaw: 0.,
-        hp: 100,
-        max_hp: 100,
-    }
-}
-
 fn ground_rows(total: usize) -> Vec<GroundItem3d> {
     (0..total)
         .map(|i| GroundItem3d {
@@ -157,57 +132,12 @@ struct Packet {
 
 impl Packet {
     fn new(tick: u64, seq: u32) -> Self {
-        let position = [5.5, 4., 9.];
-        let world = Snapshot3d {
-            seq,
-            survival: Some(Box::new(SurvivalSnapshot {
-                life: CharacterLife {
-                    generation: LIFE,
-                    died_at: None,
-                },
-                death_cause: None,
-                craft: None,
-                utility: None,
-                needs: Default::default(),
-                remains: vec![],
-            })),
-            body: Body {
-                position,
-                grounded: true,
-                ..Default::default()
-            },
-            flying: false,
-            actors: vec![actor(ME, position)],
-            items: vec![],
-            hp: 100,
-            inventory: Default::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        };
-        let private = PrivateSnapshot {
-            player_id: ME,
-            generation: LIFE,
-            elapsed_ticks: 0,
-            scores: Scores {
-                generation: LIFE,
-                valley_aid: 0,
-                road_crew: 0,
-            },
-            tracking: TrackingPage::default(),
-            selection: None,
-            receipt: None,
-            vehicle_result: None,
-        };
         Self {
-            world,
-            frontier: FrontierSnapshot {
-                tick,
-                clock: WorldClock::default(),
-                scene: PublicScene::default(),
-                notices: Notices::new(vec![]).unwrap(),
-                private: Some(Box::new(private)),
+            world: Snapshot3d {
+                seq,
+                ..fixture::standing(ME, LIFE, [5.5, 4., 9.])
             },
+            frontier: fixture::frontier(tick, Some(fixture::private(ME, LIFE))),
             update: GroundUpdate::Inline,
         }
     }

@@ -872,14 +872,7 @@ mod tests {
         };
         session.model.ready = true;
         assert!(!session.needs(NeedsAction::Claim));
-        session.model.survival = Some(Box::new(SurvivalSnapshot {
-            utility: None,
-            craft: None,
-            death_cause: None,
-            life: CharacterLife::default(),
-            needs: NeedsView::default(),
-            remains: vec![],
-        }));
+        session.model.survival = Some(Box::new(exa_snapshot_fixtures::survival(1)));
         assert!(!session.needs(NeedsAction::Claim));
         assert_eq!(session.connection.request_ids().unwrap().needs.last(), 0);
         session.connection = Connection::remote(Queue { fail: false });

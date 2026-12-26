@@ -2,23 +2,19 @@
 use super::*;
 use exa_client::session::Model;
 use exa_protocol::{
-    community::{
-        Holder, Notice, Panel as Quote, PanelKey, Phase, Resident, Scores, Supplies, Tracking,
-    },
+    community::{Holder, Scores, Tracking},
     frontier::{
         frame::FrontierSnapshot,
         ground::GroundUpdate,
-        notices::Notices,
         private::{PrivateSnapshot, Selection, TrackingPage},
         PublicScene,
     },
     vehicle::{VehicleCargo, VehiclePart, VehicleSnapshot, VehicleTarget},
-    Actor3d, Body, CharacterLife, GameMode, InventoryEntry, ServerMessage, Snapshot3d,
-    SurvivalSnapshot, AIR, GRAVEL, TICKS_PER_SECOND, WORLD_HEIGHT,
+    GameMode, InventoryEntry, ServerMessage, TICKS_PER_SECOND,
 };
+use exa_snapshot_fixtures::{self as snapshots, NPC};
 
 const SOURCE: u64 = 8;
-const NPC: u32 = 0x8280_0800;
 
 pub(super) struct Scene {
     world: Model,
@@ -53,9 +49,6 @@ impl Scene {
             })
             .collect();
         let private = PrivateSnapshot {
-            player_id: 1,
-            generation: 1,
-            elapsed_ticks: 0,
             scores: Scores {
                 generation: 1,
                 valley_aid: 1,
@@ -67,20 +60,13 @@ impl Scene {
                 rows,
                 ..Default::default()
             },
-            selection: None,
-            receipt: None,
-            vehicle_result: None,
+            ..snapshots::private(1, 1)
         };
-        let snapshot = FrontierSnapshot {
-            tick: 0,
-            clock: Default::default(),
-            scene: PublicScene::default(),
-            notices: Notices::new(vec![]).unwrap(),
-            private: Some(Box::new(private)),
-        };
-        let mut scene = Self { world, snapshot };
-        scene.terrain();
-        scene
+        let snapshot = snapshots::frontier(0, Some(private));
+        for chunk in snapshots::chunks([0, 0], Some(3)) {
+            world.receive_aux(SOURCE, chunk).unwrap();
+        }
+        Self { world, snapshot }
     }
 
     pub fn apply<'a>(&'a self, frame: &mut Frame<'a>) {
@@ -95,13 +81,8 @@ impl Scene {
     pub fn garage(&mut self, id: u64, revision: u64) {
         let target = VehicleTarget { id, revision };
         let car = VehicleSnapshot {
-            target,
-            anchor: [5.5, 4., 6.5],
-            yaw: 0.,
-            speed_mm_s: 0,
-            durability: [Some(100); 5],
             fuel_millijoules: 87,
-            driver: None,
+            ..snapshots::vehicle(target, [5.5, 4., 6.5], None)
         };
         self.snapshot.scene = PublicScene::new(vec![car], vec![]).unwrap();
         let cargo = VehicleCargo {
@@ -113,42 +94,7 @@ impl Scene {
     }
 
     pub fn talk(&mut self, token: u64) {
-        let npc = Resident {
-            id: NPC,
-            faction: 1,
-            position: [5.5, 4., 8.],
-            yaw: 0.,
-            greeting: false,
-        };
-        let quote = Quote {
-            key: PanelKey {
-                id: NPC,
-                token,
-                revision: 2,
-            },
-            faction: 1,
-            scores: self.private().scores,
-            stock: Supplies {
-                planks: 0,
-                berries: 0,
-                drinks: 0,
-                rations: 0,
-                bandages: 8,
-                scrap: 0,
-            },
-            created_at: 0,
-            tick: 0,
-            serial: 1,
-            phase: Phase::Active {
-                opened_at: 0,
-                quantity: 2,
-                holder: Holder::Posted,
-            },
-        };
-        let ledger = quote.preview_at(0).unwrap().0;
-        self.snapshot.notices =
-            Notices::new(vec![Notice::from_ledger(NPC, ledger).unwrap()]).unwrap();
-        self.snapshot.scene = PublicScene::new(vec![], vec![npc]).unwrap();
+        let quote = snapshots::visit(&mut self.snapshot, token, Holder::Posted);
         self.private().selection = Some(Selection::Resident(quote));
         self.publish();
     }
@@ -167,24 +113,6 @@ impl Scene {
         row.position[2] += 16.;
         page.rows = vec![row];
         self.publish();
-    }
-
-    fn terrain(&mut self) {
-        for x in [-16, 0, 16] {
-            for z in [-16, 0, 16] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let mut blocks = vec![AIR; 4096];
-                    if y == 0 {
-                        blocks[768..1024].fill(GRAVEL);
-                    }
-                    let chunk = ServerMessage::Chunk3d {
-                        origin: [x, y, z],
-                        blocks,
-                    };
-                    self.world.receive_aux(SOURCE, chunk).unwrap();
-                }
-            }
-        }
     }
 
     pub fn placements(&mut self) {
@@ -210,41 +138,8 @@ impl Scene {
     }
 
     fn publish(&mut self) {
-        let position = [5.5, 4., 9.5];
-        let state = Snapshot3d {
-            seq: 0,
-            survival: Some(Box::new(SurvivalSnapshot {
-                life: CharacterLife {
-                    generation: 1,
-                    died_at: None,
-                },
-                death_cause: None,
-                craft: None,
-                utility: None,
-                needs: Default::default(),
-                remains: vec![],
-            })),
-            body: Body {
-                position,
-                grounded: true,
-                ..Default::default()
-            },
-            flying: false,
-            actors: vec![Actor3d {
-                id: 1,
-                position,
-                kind: 0,
-                yaw: 0.,
-                hp: 100,
-                max_hp: 100,
-            }],
-            items: vec![],
-            hp: 100,
-            inventory: self.world.inventory.clone(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        };
+        let mut state = snapshots::standing(1, 1, [5.5, 4., 9.5]);
+        state.inventory = self.world.inventory.clone();
         self.snapshot.tick += 1;
         let _ = self
             .world

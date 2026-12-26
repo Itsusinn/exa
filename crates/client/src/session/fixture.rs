@@ -1,12 +1,7 @@
 //! Real login messages and authoritative frames for tests that exercise tick.
 use super::*;
-use exa_protocol::{
-    community::Scores,
-    frontier::{
-        frame::FrontierSnapshot, ground::GroundUpdate, notices::Notices, private::PrivateSnapshot,
-        world::WorldFrame, PublicScene,
-    },
-};
+use exa_protocol::frontier::{ground::GroundUpdate, world::WorldFrame};
+use exa_snapshot_fixtures as snapshots;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -33,51 +28,11 @@ pub(super) fn login() -> [ServerMessage; 4] {
 }
 
 pub(super) fn chunks(center: [i32; 2], floor: i32) -> impl Iterator<Item = ServerMessage> {
-    (-1..=1).flat_map(move |x| {
-        (-1..=1).flat_map(move |z| {
-            (0..WORLD_HEIGHT).step_by(16).map(move |y| {
-                let mut blocks = vec![AIR; 4096];
-                if (y..y + 16).contains(&floor) {
-                    let base = (floor - y) as usize * 256;
-                    blocks[base..base + 256].fill(GRAVEL);
-                }
-                ServerMessage::Chunk3d {
-                    origin: [(center[0] + x) * 16, y, (center[1] + z) * 16],
-                    blocks,
-                }
-            })
-        })
-    })
+    snapshots::chunks(center, Some(floor))
 }
 
 pub(super) fn snapshot(generation: u32) -> Snapshot3d {
-    Snapshot3d {
-        survival: Some(Box::new(SurvivalSnapshot {
-            life: CharacterLife {
-                generation,
-                died_at: None,
-            },
-            death_cause: None,
-            craft: None,
-            utility: None,
-            needs: Default::default(),
-            remains: vec![],
-        })),
-        seq: 0,
-        body: Body {
-            position: [5.5, 4., 9.],
-            grounded: true,
-            ..Default::default()
-        },
-        flying: false,
-        actors: vec![],
-        items: vec![],
-        hp: 100,
-        inventory: Default::default(),
-        log: vec![],
-        container: None,
-        container_error: String::new(),
-    }
+    snapshots::snapshot(generation, [5.5, 4., 9.])
 }
 
 pub(super) fn dead(mut snapshot: Snapshot3d) -> Snapshot3d {
@@ -93,42 +48,16 @@ pub(super) fn frame(tick: u64, mut snapshot: Snapshot3d) -> WorldFrame {
         .survival
         .as_ref()
         .filter(|s| s.life.died_at.is_none())
-        .map(|s| {
-            let generation = s.life.generation;
-            Box::new(PrivateSnapshot {
-                player_id: ME,
-                generation,
-                elapsed_ticks: 0,
-                scores: Scores {
-                    generation,
-                    valley_aid: 0,
-                    road_crew: 0,
-                },
-                tracking: Default::default(),
-                selection: None,
-                receipt: None,
-                vehicle_result: None,
-            })
-        });
+        .map(|s| snapshots::private(ME, s.life.generation));
     if private.is_some() || snapshot.survival.is_none() {
         snapshot.actors.push(Actor3d {
-            id: ME,
-            kind: 0,
-            position: snapshot.body.position,
-            yaw: 0.,
             hp: snapshot.hp,
-            max_hp: 100,
+            ..snapshots::actor(ME, snapshot.body.position)
         });
     }
     WorldFrame {
         snapshot,
-        frontier: FrontierSnapshot {
-            tick,
-            clock: Default::default(),
-            scene: PublicScene::default(),
-            notices: Notices::new(vec![]).unwrap(),
-            private,
-        },
+        frontier: snapshots::frontier(tick, private),
         ground: GroundUpdate::Inline,
     }
 }

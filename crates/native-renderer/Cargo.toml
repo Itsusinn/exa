@@ -21,6 +21,8 @@ jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 
 [dev-dependencies]
+exa-catalog = { path = "../catalog" }
+exa-snapshot-fixtures = { path = "../snapshot-fixtures" }
 exa-host-fixtures = { path = "../host-fixtures" }
 exa-local-server = { path = "../local-server" }
 png = "=0.18.1"

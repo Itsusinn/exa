@@ -3,31 +3,29 @@ use exa_simulation::equipment::Footprint;
 
 #[test]
 fn abandoned_inline_login_allows_pages_but_a_rejected_world_never_exposes_them() {
-    let items = catalog();
+    let items = exa_catalog::registry().unwrap();
     let source = rows(LARGE);
     let mut ground = cache();
     {
         let _abandoned = ground
-            .prepare(ME, TICK, &GroundUpdate::Inline, rows(1), &items)
+            .prepare(ME, TICK, &GroundUpdate::Inline, rows(1), items)
             .unwrap();
     }
     hidden(&ground);
-    ground.stage(ME, page(&source, 0), &items).unwrap();
+    ground.stage(ME, page(&source, 0), items).unwrap();
     {
         let _abandoned = ground
-            .prepare(ME, TICK, &paged(LARGE), vec![], &items)
+            .prepare(ME, TICK, &paged(LARGE), vec![], items)
             .unwrap();
     }
     assert_eq!(
         ground
-            .prepare(ME, TICK + 1, &paged(LARGE), vec![], &items)
+            .prepare(ME, TICK + 1, &paged(LARGE), vec![], items)
             .err(),
         Some(Error::Protocol(ProtocolError::Staging))
     );
     assert_eq!(
-        ground
-            .prepare(ME, TICK, &paged(LARGE), vec![], &items)
-            .err(),
+        ground.prepare(ME, TICK, &paged(LARGE), vec![], items).err(),
         Some(Error::FailedConnection)
     );
     hidden(&ground);
@@ -39,7 +37,7 @@ fn abandoned_inline_login_allows_pages_but_a_rejected_world_never_exposes_them()
 
 #[test]
 fn rejected_inline_transition_preserves_index_and_last_change_across_failure() {
-    let items = catalog();
+    let items = exa_catalog::registry().unwrap();
     let mut source = rows(LARGE);
     let cell = [-1, 12, 4];
     source[0].position = [-0.5, 12., 4.];
@@ -47,13 +45,13 @@ fn rejected_inline_transition_preserves_index_and_last_change_across_failure() {
     let allocation = packet.rows().as_ptr();
     let key = packet.rows()[0].item_id.as_ptr();
     let mut ground = cache();
-    ground.stage(ME, packet, &items).unwrap();
+    ground.stage(ME, packet, items).unwrap();
     ground
-        .prepare(ME, TICK, &paged(LARGE), vec![], &items)
+        .prepare(ME, TICK, &paged(LARGE), vec![], items)
         .unwrap()
         .adopt();
     ground
-        .prepare(ME, TICK + 1, &delta(TICK, LARGE, &[]), vec![], &items)
+        .prepare(ME, TICK + 1, &delta(TICK, LARGE, &[]), vec![], items)
         .unwrap()
         .adopt();
     {
@@ -63,7 +61,7 @@ fn rejected_inline_transition_preserves_index_and_last_change_across_failure() {
                 TICK + 2,
                 &GroundUpdate::Inline,
                 source[1..].to_vec(),
-                &items,
+                items,
             )
             .unwrap();
     }
@@ -71,12 +69,12 @@ fn rejected_inline_transition_preserves_index_and_last_change_across_failure() {
     edited[0].position[0] = -0.0;
     assert_eq!(
         ground
-            .prepare(ME, TICK + 2, &GroundUpdate::Inline, edited, &items)
+            .prepare(ME, TICK + 2, &GroundUpdate::Inline, edited, items)
             .err(),
         Some(Error::ChangedRow(source[1].id))
     );
     assert_eq!(
-        ground.stage(RECONNECT, page(&source, 0), &items),
+        ground.stage(RECONNECT, page(&source, 0), items),
         Err(Error::FailedConnection)
     );
     published(&ground, TICK + 1, TICK, &source);
@@ -89,7 +87,7 @@ fn rejected_inline_transition_preserves_index_and_last_change_across_failure() {
 
 #[test]
 fn staged_and_abandoned_changes_are_invisible_to_construction_and_pickup_feedback() {
-    let items = catalog();
+    let items = exa_catalog::registry().unwrap();
     let mut source = rows(PAGE_SIZE + 1);
     source[0].position = [-0.01, 15.99, -16.01];
     source[1].position = [0., 16., -16.];
@@ -99,18 +97,18 @@ fn staged_and_abandoned_changes_are_invisible_to_construction_and_pickup_feedbac
     let volume = Footprint::cell(right).with_border();
     let mut ground = cache();
     for offset in [0, PAGE_SIZE] {
-        ground.stage(ME, page(&source, offset), &items).unwrap();
+        ground.stage(ME, page(&source, offset), items).unwrap();
         let view = ground.view();
         assert!(!view.contains_id(source[0].id));
         assert!(!view.at_cell(left) && !view.occupies(volume));
     }
     let update = paged(source.len());
     {
-        let _abandoned = ground.prepare(ME, TICK, &update, vec![], &items).unwrap();
+        let _abandoned = ground.prepare(ME, TICK, &update, vec![], items).unwrap();
     }
     assert!(!ground.view().occupies(volume));
     ground
-        .prepare(ME, TICK, &update, vec![], &items)
+        .prepare(ME, TICK, &update, vec![], items)
         .unwrap()
         .adopt();
     assert!(ground.view().at_cell(left) && ground.view().at_cell(right));
@@ -124,13 +122,13 @@ fn staged_and_abandoned_changes_are_invisible_to_construction_and_pickup_feedbac
     let removal = delta(TICK, source.len(), &ids);
     {
         let _abandoned = ground
-            .prepare(ME, TICK + 1, &removal, vec![], &items)
+            .prepare(ME, TICK + 1, &removal, vec![], items)
             .unwrap();
     }
     assert!(ground.view().contains_id(ids[0]));
     assert!(ground.view().at_cell(right));
     ground
-        .prepare(ME, TICK + 1, &removal, vec![], &items)
+        .prepare(ME, TICK + 1, &removal, vec![], items)
         .unwrap()
         .adopt();
     assert!(!ground.view().at_cell(right));
@@ -140,7 +138,7 @@ fn staged_and_abandoned_changes_are_invisible_to_construction_and_pickup_feedbac
     assert!(ground.view().contains_id(last));
     let removal = delta(TICK + 1, source.len() - 2, &[last]);
     ground
-        .prepare(ME, TICK + 2, &removal, vec![], &items)
+        .prepare(ME, TICK + 2, &removal, vec![], items)
         .unwrap()
         .adopt();
     assert!(!ground.view().at_cell(left) && !ground.view().occupies(volume));
@@ -149,12 +147,12 @@ fn staged_and_abandoned_changes_are_invisible_to_construction_and_pickup_feedbac
 
 #[test]
 fn accepted_deltas_and_inline_transition_match_published_rows_only() {
-    let items = catalog();
+    let items = exa_catalog::registry().unwrap();
     let mut source = rows(INLINE_LIMIT + 32);
     for (i, row) in source.iter_mut().enumerate() {
         row.position = [(i % 32) as f32 - 15.25, 4., -(i as f32 / 32.).floor()];
     }
-    let mut ground = baseline(&source, &items);
+    let mut ground = baseline(&source, items);
     for step in 0..=3 {
         for (i, row) in source.iter().enumerate() {
             assert!(ground.view().contains_id(row.id));
@@ -175,7 +173,7 @@ fn accepted_deltas_and_inline_transition_match_published_rows_only() {
                     TICK + step + 1,
                     &GroundUpdate::Inline,
                     source.clone(),
-                    &items,
+                    items,
                 )
                 .unwrap()
                 .adopt();
@@ -193,7 +191,7 @@ fn accepted_deltas_and_inline_transition_match_published_rows_only() {
             (GroundUpdate::Inline, source.clone())
         };
         ground
-            .prepare(ME, TICK + step + 1, &update, inline, &items)
+            .prepare(ME, TICK + step + 1, &update, inline, items)
             .unwrap()
             .adopt();
         for row in removed {

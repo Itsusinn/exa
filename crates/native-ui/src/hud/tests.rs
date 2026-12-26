@@ -110,16 +110,12 @@ impl Driver {
         world.item_registry = game.frame().world.item_registry.clone();
         world.calendar = Some((GameMode::Survival, WorldClock::default()));
         world.survival = Some(Box::new(SurvivalSnapshot {
-            craft: None,
-            utility: None,
-            death_cause: None,
-            life: Default::default(),
             needs: NeedsView {
                 food: 9800,
                 water: 9600,
                 ..Default::default()
             },
-            remains: vec![],
+            ..exa_snapshot_fixtures::survival(1)
         }));
         let mut d = Self {
             game,

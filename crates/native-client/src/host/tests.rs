@@ -1,5 +1,5 @@
 use super::*;
-use exa_protocol::{frontier::private::PageRequest, SurvivalSnapshot};
+use exa_protocol::frontier::private::PageRequest;
 use exa_simulation::DT;
 
 fn action() -> PlayerInput {
@@ -31,14 +31,7 @@ fn seat_reply_frame_neither_spends_a_click_nor_banks_time() {
 fn death_successor_and_batched_life_change_expire_actions_and_ui() {
     let mut host = Host::default();
     host.enter(Destination::Demo);
-    host.session.model.survival = Some(Box::new(SurvivalSnapshot {
-        life: CharacterLife::default(),
-        death_cause: None,
-        craft: None,
-        utility: None,
-        needs: Default::default(),
-        remains: vec![],
-    }));
+    host.session.model.survival = Some(Box::new(exa_snapshot_fixtures::survival(1)));
     let start = host.frame().world.body;
     for (generation, dead) in [(1, true), (2, false), (3, false)] {
         let before = host.boundary();

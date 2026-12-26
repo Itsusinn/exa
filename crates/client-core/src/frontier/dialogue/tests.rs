@@ -1,27 +1,26 @@
 //! Checked, typed frames. No transport, clock-order filtering or Client3d.
 use super::*;
-use crate::fixtures::catalog;
 use exa_protocol::{
-    community::{Notice, PanelKey, Resident, Scores, Supplies, Tracking, Trade},
+    community::{Notice, PanelKey, Resident, Tracking, Trade},
     frontier::{
         frame::FrontierSnapshot,
         notices::Notices,
         private::{TrackingPage, TRACKING_PAGE_SIZE},
         PublicScene,
     },
-    vehicle::{Driver, VehicleCargo, VehicleResult, VehicleSnapshot, VehicleTarget},
-    Actor3d, Body, CharacterLife, CraftView,
+    vehicle::{VehicleCargo, VehicleResult, VehicleSnapshot, VehicleTarget},
+    CraftView,
     GameMode::Survival,
-    PlayerInventory, Progression, SurvivalSnapshot, WorldClock, CHUNK_EDGE,
+    Progression, WorldClock, CHUNK_EDGE,
 };
 use exa_simulation::vehicle::VehiclePose;
+use exa_snapshot_fixtures::{self as fixture, NPC};
 
 mod actions;
 mod streams;
 
 const PLAYER: u32 = 17;
 const LIFE: u32 = 9;
-const NPC: u32 = 0x8280_0800;
 const REMOTE: u32 = NPC + 100;
 const BAG: u64 = (1 << 53) + 3;
 const KEY: PanelKey = PanelKey {
@@ -69,31 +68,7 @@ fn receipt(request_id: u64, success: bool) -> Receipt {
 }
 
 fn panel(holder: Holder) -> Panel {
-    Panel {
-        key: KEY,
-        faction: 1,
-        scores: Scores {
-            generation: LIFE,
-            valley_aid: 0,
-            road_crew: 0,
-        },
-        stock: Supplies {
-            planks: 0,
-            berries: 0,
-            drinks: 0,
-            rations: 0,
-            bandages: 8,
-            scrap: 0,
-        },
-        created_at: 0,
-        tick: 0,
-        serial: 1,
-        phase: Phase::Active {
-            opened_at: 0,
-            quantity: 2,
-            holder,
-        },
-    }
+    fixture::panel(KEY.token, fixture::scores(LIFE), holder)
 }
 
 fn resident(id: u32) -> Resident {
@@ -136,62 +111,18 @@ struct Frame {
 impl Frame {
     fn new() -> Self {
         let p = panel(Holder::Posted);
-        let position = [3., 26., 3.];
-        let world = Snapshot3d {
-            survival: Some(Box::new(SurvivalSnapshot {
-                life: CharacterLife {
-                    generation: LIFE,
-                    died_at: None,
-                },
-                craft: Some(CraftView {
-                    progression: Progression::new(LIFE).unwrap(),
-                    request_id: 0,
-                    active: None,
-                    result: None,
-                }),
-                utility: None,
-                death_cause: None,
-                needs: Default::default(),
-                remains: vec![],
-            })),
-            seq: 72,
-            hp: 100,
-            flying: false,
-            body: Body {
-                position,
-                grounded: true,
-                ..Default::default()
-            },
-            actors: vec![Actor3d {
-                id: PLAYER,
-                kind: 0,
-                position,
-                yaw: 0.,
-                hp: 100,
-                max_hp: 100,
-            }],
-            inventory: PlayerInventory {
-                revision: BAG,
-                ..Default::default()
-            },
-            items: vec![],
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        };
-        let view = PrivateSnapshot {
-            player_id: PLAYER,
-            generation: LIFE,
-            elapsed_ticks: 0,
-            scores: p.scores,
-            selection: None,
-            tracking: TrackingPage::default(),
-            receipt: None,
-            vehicle_result: None,
-        };
+        let mut world = fixture::standing(PLAYER, LIFE, [3., 26., 3.]);
+        world.seq = 72;
+        world.inventory.revision = BAG;
+        world.survival.as_mut().unwrap().craft = Some(CraftView {
+            progression: Progression::new(LIFE).unwrap(),
+            request_id: 0,
+            active: None,
+            result: None,
+        });
         Self {
             world,
-            view,
+            view: fixture::private(PLAYER, LIFE),
             public: Some(p),
             car: None,
         }
@@ -214,19 +145,11 @@ impl Frame {
     }
 
     fn vehicle(&mut self, driving: bool) {
-        let car = VehicleSnapshot {
-            target: VehicleTarget { id: 1, revision: 2 },
-            anchor: [10., 26., 5.],
-            yaw: 0.,
-            speed_mm_s: 0,
-            durability: [Some(100); 5],
-            fuel_millijoules: 0,
-            driver: driving.then_some(Driver {
-                player_id: PLAYER,
-                yaw: 0.,
-                pitch: 0.,
-            }),
-        };
+        let car = fixture::vehicle(
+            VehicleTarget { id: 1, revision: 2 },
+            [10., 26., 5.],
+            driving.then_some(PLAYER),
+        );
         if driving {
             let feet = VehiclePose::new(car.anchor, car.yaw).unwrap().driver_feet();
             self.world.body.position = feet;
@@ -262,7 +185,7 @@ impl Frame {
         };
         let id = self.world.actors[0].id;
         frame
-            .validate_for(Survival, id, &self.world, &catalog())
+            .validate_for(Survival, id, &self.world, exa_catalog::registry().unwrap())
             .unwrap();
         PreparedScene::new(
             Survival,

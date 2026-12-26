@@ -89,36 +89,9 @@ impl Peer {
 }
 
 fn snapshot(generation: u32) -> Snapshot3d {
-    Snapshot3d {
-        survival: Some(Box::new(SurvivalSnapshot {
-            utility: None,
-            craft: None,
-            life: CharacterLife {
-                generation,
-                died_at: None,
-            },
-            needs: Default::default(),
-            remains: vec![],
-            death_cause: None,
-        })),
-        seq: 0,
-        body: Body {
-            position: [30.5, 20., 33.5],
-            grounded: true,
-            ..Default::default()
-        },
-        flying: false,
-        actors: vec![],
-        items: vec![],
-        hp: 100,
-        inventory: PlayerInventory {
-            revision: 8,
-            ..Default::default()
-        },
-        log: vec![],
-        container: None,
-        container_error: String::new(),
-    }
+    let mut state = exa_snapshot_fixtures::snapshot(generation, [30.5, 20., 33.5]);
+    state.inventory.revision = 8;
+    state
 }
 
 fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {

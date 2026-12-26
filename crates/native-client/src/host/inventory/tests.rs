@@ -1,8 +1,8 @@
 use super::{slots::Move, *};
 use crate::input::{Command as Key, Direction};
 use exa_protocol::{
-    DressingView, Equipment, EquipmentKind, ItemInstance, RestView, SurvivalSnapshot, BANDAGE,
-    CHEST, CROWBAR, GRASS, RATION, WATER,
+    DressingView, Equipment, EquipmentKind, ItemInstance, RestView, BANDAGE, CHEST, CROWBAR, GRASS,
+    RATION, WATER,
 };
 use Slot::{Chest as BoxSlot, Player};
 
@@ -19,14 +19,7 @@ fn stack(id: &str, n: u32) -> InventoryEntry {
 fn host() -> Host {
     let mut h = Host::default();
     let m = &mut h.session.model;
-    m.survival = Some(Box::new(SurvivalSnapshot {
-        life: Default::default(),
-        needs: Default::default(),
-        craft: None,
-        utility: None,
-        death_cause: None,
-        remains: vec![],
-    }));
+    m.survival = Some(Box::new(exa_snapshot_fixtures::survival(1)));
     m.inventory.revision = 17;
     m.inventory.slots[5] = Some(stack(RATION, 5));
     m.inventory.slots[35] = Some(stack(BANDAGE, 2));

@@ -17,6 +17,7 @@ bytemuck = { version = "=1.25.2", optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 
 [dev-dependencies]
+exa-snapshot-fixtures = { path = "../snapshot-fixtures" }
 exa-host-fixtures = { path = "../host-fixtures" }
 exa-local-server = { path = "../local-server" }
 exa-client = { path = "../client" }

@@ -198,14 +198,7 @@ mod tests {
         s.model.ready = true;
         s.model.hp = 100;
         s.model.calendar = Some((GameMode::Survival, Default::default()));
-        s.model.survival = Some(Box::new(SurvivalSnapshot {
-            utility: None,
-            craft: None,
-            life: Default::default(),
-            needs: Default::default(),
-            remains: vec![],
-            death_cause: None,
-        }));
+        s.model.survival = Some(Box::new(exa_snapshot_fixtures::survival(1)));
         s.model.body.position = [30.5, 20., 33.5];
         s.model.terrain = Grid::empty();
         s.model.terrain.equipment.insert(

@@ -4,7 +4,6 @@ use CraftUpdate::{Accept, Preflight, Reject};
 // Request 2 was rejected while action 1 kept running.
 fn running() -> SurvivalSnapshot {
     SurvivalSnapshot {
-        life: CharacterLife::default(),
         craft: Some(CraftView {
             progression: Progression::new(1).unwrap(),
             active: Some(CraftActionView {
@@ -21,10 +20,7 @@ fn running() -> SurvivalSnapshot {
                 message: String::new(),
             }),
         }),
-        needs: Default::default(),
-        remains: vec![],
-        death_cause: None,
-        utility: None,
+        ..exa_snapshot_fixtures::survival(1)
     }
 }
 

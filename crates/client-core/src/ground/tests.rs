@@ -1,5 +1,4 @@
 use super::*;
-use crate::fixtures::catalog;
 use exa_protocol::{
     frontier::ground::{INLINE_LIMIT, MAX_ITEMS, MAX_PAGES, MAX_REMOVED, PAGE_SIZE},
     ItemInstance, CROWBAR, FIELD_SUPPLIES,

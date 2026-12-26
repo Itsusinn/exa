@@ -19,6 +19,7 @@ exa-process = { path = "../process" }
 uuid = { version = "1.29", features = ["v4"] }
 
 [dev-dependencies]
+exa-snapshot-fixtures = { path = "../snapshot-fixtures" }
 exa-industry-fixtures = { path = "../industry-fixtures" }
 exa-server = { path = "../server" }
 exa-model = { path = "../model" }

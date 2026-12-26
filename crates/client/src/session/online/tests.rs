@@ -4,20 +4,19 @@ use crate::{
     session::fixture::{self, dead, frame, snapshot, Peer, ME},
 };
 use exa_protocol::{
-    community::{Action, Holder, Notice, Panel, PanelKey, Phase, Resident, Scores, Supplies},
+    community::{Action, Holder},
     frontier::{
         ground::{GroundPage, GroundUpdate, PAGE_SIZE},
-        notices::Notices,
         private::{PrivateSnapshot, Selection},
         world::WorldFrame,
         PublicScene,
     },
-    vehicle::{Driver, VehicleAction, VehicleCargo, VehicleSnapshot, VehicleTarget},
+    vehicle::{VehicleAction, VehicleCargo, VehicleSnapshot, VehicleTarget},
 };
 use exa_simulation::{vehicle::VehiclePose, DT};
+use exa_snapshot_fixtures::{self as snapshots, NPC};
 
 const CAR: u64 = 11;
-const NPC: u32 = 0x8280_0800;
 
 fn open(first: WorldFrame) -> (Session, Peer, u64) {
     let mut s = Session::default();
@@ -89,45 +88,7 @@ fn receipt(request_id: u64) -> Receipt {
 
 fn community(tick: u64) -> WorldFrame {
     let mut f = frame(tick, snapshot(1));
-    let row = Resident {
-        id: NPC,
-        faction: 1,
-        position: [5.5, 4., 8.],
-        yaw: 0.,
-        greeting: false,
-    };
-    let panel = Panel {
-        key: PanelKey {
-            id: NPC,
-            token: 21,
-            revision: 2,
-        },
-        faction: 1,
-        scores: Scores {
-            generation: 1,
-            valley_aid: 0,
-            road_crew: 0,
-        },
-        stock: Supplies {
-            planks: 0,
-            berries: 0,
-            drinks: 0,
-            rations: 0,
-            bandages: 8,
-            scrap: 0,
-        },
-        created_at: 0,
-        tick: 0,
-        serial: 1,
-        phase: Phase::Active {
-            opened_at: 0,
-            quantity: 2,
-            holder: Holder::Posted,
-        },
-    };
-    let (ledger, _) = panel.preview_at(0).unwrap();
-    f.frontier.scene = PublicScene::new(vec![], vec![row]).unwrap();
-    f.frontier.notices = Notices::new(vec![Notice::from_ledger(NPC, ledger).unwrap()]).unwrap();
+    let panel = snapshots::visit(&mut f.frontier, 21, Holder::Posted);
     view(&mut f).selection = Some(Selection::Resident(panel));
     f
 }
@@ -307,17 +268,12 @@ fn car(
     let mut f = frame(tick, snapshot(1));
     f.snapshot.seq = seq;
     let row = VehicleSnapshot {
-        target: VehicleTarget { id: CAR, revision },
-        anchor: [8., 4., 9.],
-        yaw: 0.,
-        speed_mm_s: 0,
-        durability: [Some(100); 5],
         fuel_millijoules: 2_000_000,
-        driver: seated.then_some(Driver {
-            player_id: ME,
-            yaw: 0.,
-            pitch: 0.,
-        }),
+        ..snapshots::vehicle(
+            VehicleTarget { id: CAR, revision },
+            [8., 4., 9.],
+            seated.then_some(ME),
+        )
     };
     if seated {
         let position = VehiclePose::new(row.anchor, row.yaw).unwrap().driver_feet();

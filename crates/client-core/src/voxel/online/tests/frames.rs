@@ -41,7 +41,10 @@ fn welcome_requires_own_catalog_mode_and_source_even_when_player_id_repeats() {
     c.begin_online(SOURCE, ME, VIEW).unwrap();
     assert_eq!(Packet::new(1, 0).deliver(&mut c), Err(Error::Login));
     assert_eq!(
-        c.receive_aux(SOURCE, ServerMessage::ItemCatalog(catalog())),
+        c.receive_aux(
+            SOURCE,
+            ServerMessage::ItemCatalog(exa_catalog::registry().unwrap().clone())
+        ),
         Err(Error::Failed)
     );
     login(&mut c, SOURCE + 1, Sandbox);
@@ -552,7 +555,11 @@ fn online_dispatch_publishes_only_the_complete_world_from_this_connection() {
         mode: Sandbox,
         clock: WorldClock::default(),
     };
-    for aux in [sync, ServerMessage::ItemCatalog(catalog()), chunk([0; 3])] {
+    for aux in [
+        sync,
+        ServerMessage::ItemCatalog(exa_catalog::registry().unwrap().clone()),
+        chunk([0; 3]),
+    ] {
         assert_eq!(c.receive_online(SOURCE, aux), Ok(None));
     }
     let rows = ground_rows(INLINE_LIMIT + 1);

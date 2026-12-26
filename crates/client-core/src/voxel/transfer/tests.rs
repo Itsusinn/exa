@@ -1,15 +1,14 @@
 use super::*;
-use crate::fixtures::catalog;
 use crate::voxel::inputs;
 use exa_protocol::{
-    community::Scores,
-    frontier::{frame::FrontierSnapshot, notices::Notices, private::TrackingPage, PublicScene},
-    vehicle::{Driver, VehicleCargo, VehicleOperation, VehicleResult, VehicleSnapshot},
-    Actor3d, Body, CharacterLife, DeathCause,
+    frontier::{frame::FrontierSnapshot, notices::Notices, PublicScene},
+    vehicle::{VehicleCargo, VehicleOperation, VehicleResult, VehicleSnapshot},
+    DeathCause,
     GameMode::Survival,
-    Snapshot3d, SurvivalSnapshot, WorldClock,
+    Snapshot3d, WorldClock,
 };
 use exa_simulation::vehicle::VehiclePose;
+use exa_snapshot_fixtures as fixture;
 use VehicleAction::*;
 
 mod queue;
@@ -29,17 +28,8 @@ const VIEW: [f32; 2] = [0.7, -0.25];
 
 fn car(revision: u64, driver: Option<u32>) -> VehicleSnapshot {
     VehicleSnapshot {
-        target: VehicleTarget { id: CAR, revision },
-        anchor: [8., 4., 9.],
-        yaw: 0.,
-        speed_mm_s: 0,
         durability: [Some(100), Some(100), Some(100), None, None],
-        fuel_millijoules: 0,
-        driver: driver.map(|player_id| Driver {
-            player_id,
-            yaw: 0.,
-            pitch: 0.,
-        }),
+        ..fixture::vehicle(VehicleTarget { id: CAR, revision }, [8., 4., 9.], driver)
     }
 }
 
@@ -81,61 +71,24 @@ fn packet(
             _ if id == ME => [5.5, 4., 9.],
             _ => [12., 4., 9.],
         };
-        Actor3d {
-            id,
-            position,
-            kind: 0,
-            yaw: 0.,
-            hp: 100,
-            max_hp: 100,
-        }
+        fixture::actor(id, position)
     };
     let walking = row.and_then(|v| v.driver).is_none_or(|d| d.player_id != ME);
-    let world = Snapshot3d {
-        seq,
-        survival: Some(Box::new(SurvivalSnapshot {
-            life: CharacterLife {
-                generation: LIFE,
-                died_at: None,
-            },
-            death_cause: None,
-            craft: None,
-            utility: None,
-            needs: Default::default(),
-            remains: vec![],
-        })),
-        body: Body {
-            position: actor(ME).position,
-            grounded: walking,
-            ..Default::default()
-        },
-        flying: false,
-        actors: vec![actor(ME), actor(OTHER)],
-        items: vec![],
-        hp: 100,
-        inventory: Default::default(),
-        log: vec![],
-        container: None,
-        container_error: String::new(),
-    };
+    let me = actor(ME);
+    let mut world = fixture::snapshot(LIFE, me.position);
+    world.seq = seq;
+    world.body.grounded = walking;
+    world.actors = vec![me, actor(OTHER)];
     let view = PrivateSnapshot {
-        player_id: ME,
-        generation: LIFE,
         elapsed_ticks: clock.elapsed_ticks(),
-        scores: Scores {
-            generation: LIFE,
-            valley_aid: 0,
-            road_crew: 0,
-        },
-        tracking: TrackingPage::default(),
         selection: row.filter(|v| v.driver.is_none()).map(|v| {
             Selection::Vehicle(Box::new(VehicleCargo {
                 target: v.target,
                 slots: None,
             }))
         }),
-        receipt: None,
         vehicle_result: result,
+        ..fixture::private(ME, LIFE)
     };
     (
         world,
@@ -151,7 +104,7 @@ fn packet(
 
 fn checked(world: Snapshot3d, frame: FrontierSnapshot) -> Frame {
     frame
-        .validate_for(Survival, ME, &world, &catalog())
+        .validate_for(Survival, ME, &world, exa_catalog::registry().unwrap())
         .unwrap();
     let scene = PreparedScene::new(
         Survival,
@@ -614,7 +567,7 @@ fn life_and_connection_are_independent_of_public_player_ids() {
     let (mut world, mut death) = packet(3, 0, None, None);
     death.private = None;
     assert!(death
-        .validate_for(Survival, ME, &world, &catalog())
+        .validate_for(Survival, ME, &world, exa_catalog::registry().unwrap())
         .is_err());
     world.hp = 0;
     world.actors.remove(0);
@@ -622,7 +575,7 @@ fn life_and_connection_are_independent_of_public_player_ids() {
     owner.life.died_at = Some(death.clock);
     owner.death_cause = Some(DeathCause::Unknown);
     death
-        .validate_for(Survival, ME, &world, &catalog())
+        .validate_for(Survival, ME, &world, exa_catalog::registry().unwrap())
         .unwrap();
     // The owner discards the stream on death and again on disconnect.
     let mut slot = Some(s);
