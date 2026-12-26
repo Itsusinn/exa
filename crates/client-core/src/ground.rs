@@ -34,18 +34,23 @@ pub enum Error {
     ChangedRow(u32),
 }
 
-struct Staging {
-    expected: GroundState,
-    uuids: HashSet<[u8; 16]>,
+enum Baseline {
+    Empty,
+    Receiving {
+        expected: GroundState,
+        uuids: HashSet<[u8; 16]>,
+    },
+    Published {
+        state: GroundState,
+        changed_at: u64,
+    },
 }
 
 pub struct GroundCache {
     recipient: Recipient,
     failed: bool,
-    staging: Option<Staging>,
-    adopted: Option<GroundState>,
-    changed_at: Option<u64>,
-    // Before first adoption this storage is private to the page assembler.
+    baseline: Baseline,
+    // Pages build the final storage in place. Only Published exposes it.
     rows: Vec<GroundItem3d>,
     index: PagedIndex,
 }
@@ -58,21 +63,22 @@ impl GroundCache {
         Ok(Self {
             recipient,
             failed: false,
-            staging: None,
-            adopted: None,
-            changed_at: None,
+            baseline: Baseline::Empty,
             rows: Vec::new(),
             index: PagedIndex::default(),
         })
     }
 
     pub fn state(&self) -> Option<GroundState> {
-        self.adopted
+        match self.baseline {
+            Baseline::Published { state, .. } => Some(state),
+            _ => None,
+        }
     }
 
     /// Only published rows, including when the final page has just arrived.
     pub fn rows(&self) -> &[GroundItem3d] {
-        if self.adopted.is_some() {
+        if self.state().is_some() {
             &self.rows
         } else {
             &[]
@@ -81,7 +87,10 @@ impl GroundCache {
 
     /// Pair with the connection generation when caching a projection.
     pub fn changed_at(&self) -> Option<u64> {
-        self.changed_at
+        match self.baseline {
+            Baseline::Published { changed_at, .. } => Some(changed_at),
+            _ => None,
+        }
     }
 
     fn check_source(&self, source: Recipient) -> Result<(), Error> {
@@ -109,50 +118,44 @@ impl GroundCache {
     }
 
     fn append(&mut self, page: GroundPage, catalog: &ItemRegistry) -> Result<(), Error> {
-        if self.adopted.is_some() {
-            return Err(Error::UnexpectedPage);
-        }
-        let expected = self.staging.as_ref().map_or(
-            GroundState {
-                player_id: self.recipient.player_id,
-                ..page.state
-            },
-            |batch| batch.expected,
-        );
-        if self.rows.len() == expected.total && self.staging.is_some() {
-            return Err(Error::UnexpectedPage);
-        }
-        page.validate_for(expected, self.rows.len(), catalog)
-            .map_err(Error::Protocol)?;
-
-        // Only allocate from a protocol-checked total. Page-local uniqueness
-        // was checked above. Check the entire page against earlier pages
-        // before changing either index or appending any rows.
-        if self.staging.is_none() {
-            self.rows.reserve_exact(expected.total);
-            self.index.reserve(expected.total);
-        }
-        let batch = self.staging.get_or_insert_with(|| Staging {
-            expected,
-            uuids: HashSet::new(),
-        });
-        for row in page.rows() {
-            if self.index.contains(row.id) {
-                return Err(Error::Protocol(ProtocolError::DuplicateId));
+        let start = self.rows.len();
+        match &mut self.baseline {
+            Baseline::Empty => {
+                let expected = GroundState {
+                    player_id: self.recipient.player_id,
+                    ..page.state
+                };
+                page.validate_for(expected, 0, catalog)
+                    .map_err(Error::Protocol)?;
+                // Reserve only after checking the total. Reuse a single-page
+                // baseline directly and skip lookups against an empty index.
+                self.rows = page.into_rows();
+                self.rows.reserve_exact(expected.total - self.rows.len());
+                self.index.reserve(expected.total);
+                let mut uuids = HashSet::new();
+                index_page(&self.rows, &mut self.index, &mut uuids);
+                self.baseline = Baseline::Receiving { expected, uuids };
             }
-            if row
-                .instance
-                .is_some_and(|tool| batch.uuids.contains(&tool.uuid))
-            {
-                return Err(Error::Protocol(ProtocolError::DuplicateUuid));
+            Baseline::Receiving { expected, uuids } => {
+                if start == expected.total {
+                    return Err(Error::UnexpectedPage);
+                }
+                page.validate_for(*expected, start, catalog)
+                    .map_err(Error::Protocol)?;
+                // Check the entire page against earlier pages before mutating
+                // either index. The protocol checked page-local uniqueness.
+                for row in page.rows() {
+                    if self.index.contains(row.id) {
+                        return Err(Error::Protocol(ProtocolError::DuplicateId));
+                    }
+                    if row.instance.is_some_and(|tool| uuids.contains(&tool.uuid)) {
+                        return Err(Error::Protocol(ProtocolError::DuplicateUuid));
+                    }
+                }
+                self.rows.extend(page.into_rows());
+                index_page(&self.rows[start..], &mut self.index, uuids);
             }
-        }
-        for row in page.into_rows() {
-            self.index.insert(&row);
-            if let Some(tool) = row.instance {
-                batch.uuids.insert(tool.uuid);
-            }
-            self.rows.push(row);
+            Baseline::Published { .. } => return Err(Error::UnexpectedPage),
         }
         Ok(())
     }
@@ -185,28 +188,32 @@ impl GroundCache {
         inline: Vec<GroundItem3d>,
         catalog: &ItemRegistry,
     ) -> Result<(GroundState, Change), Error> {
-        let staged = self.staging.as_ref().map(|batch| batch.expected);
-        if let Some(state) = staged {
-            if self.rows.len() != state.total {
-                return Err(Error::Incomplete {
-                    received: self.rows.len(),
-                    total: state.total,
-                });
+        let (staged, previous) = match self.baseline {
+            Baseline::Empty => (None, None),
+            Baseline::Receiving { expected, .. } => {
+                if self.rows.len() != expected.total {
+                    return Err(Error::Incomplete {
+                        received: self.rows.len(),
+                        total: expected.total,
+                    });
+                }
+                (Some(expected), None)
             }
-        }
+            Baseline::Published { state, .. } => (None, Some(state)),
+        };
         let next = update
             .validate_for(
                 self.recipient.player_id,
                 tick,
                 &inline,
                 staged,
-                self.adopted,
+                previous,
                 catalog,
             )
             .map_err(Error::Protocol)?;
         let change = match update {
             GroundUpdate::Inline => {
-                if self.adopted.is_some() {
+                if previous.is_some() {
                     // The protocol already bounded the difference to 0..=16.
                     // Even on transition from Delta this scans at most 1040 rows.
                     let mut prior = self.rows.iter();
@@ -239,6 +246,15 @@ impl GroundCache {
     }
 }
 
+fn index_page(rows: &[GroundItem3d], index: &mut PagedIndex, uuids: &mut HashSet<[u8; 16]>) {
+    for row in rows {
+        index.insert(row);
+        if let Some(tool) = row.instance {
+            uuids.insert(tool.uuid);
+        }
+    }
+}
+
 enum Change {
     Keep,
     Inline(Vec<GroundItem3d>),
@@ -258,18 +274,23 @@ impl Candidate<'_> {
     pub fn adopt(self) {
         let cache = self.cache;
         // With edits and insertions forbidden, count identifies every change.
-        if cache.adopted.is_none_or(|old| old.total != self.next.total) {
-            cache.changed_at = Some(self.next.tick);
-            match self.change {
-                Change::Keep => {}
-                Change::Inline(rows) => {
-                    cache.rows = rows;
-                    cache.index = PagedIndex::default();
-                }
-                Change::Remove(ids) => cache.index.apply_removals(&mut cache.rows, &ids),
+        if let Baseline::Published { state, .. } = &mut cache.baseline {
+            if state.total == self.next.total {
+                *state = self.next;
+                return;
             }
         }
-        cache.staging = None;
-        cache.adopted = Some(self.next);
+        match self.change {
+            Change::Keep => {}
+            Change::Inline(rows) => {
+                cache.rows = rows;
+                cache.index = PagedIndex::default();
+            }
+            Change::Remove(ids) => cache.index.apply_removals(&mut cache.rows, &ids),
+        }
+        cache.baseline = Baseline::Published {
+            state: self.next,
+            changed_at: self.next.tick,
+        };
     }
 }

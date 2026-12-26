@@ -2,6 +2,92 @@ use super::*;
 use exa_simulation::equipment::Footprint;
 
 #[test]
+fn abandoned_inline_login_allows_pages_but_a_rejected_world_never_exposes_them() {
+    let items = catalog();
+    let source = rows(LARGE);
+    let mut ground = cache();
+    {
+        let _abandoned = ground
+            .prepare(ME, TICK, &GroundUpdate::Inline, rows(1), &items)
+            .unwrap();
+    }
+    hidden(&ground);
+    ground.stage(ME, page(&source, 0), &items).unwrap();
+    {
+        let _abandoned = ground
+            .prepare(ME, TICK, &paged(LARGE), vec![], &items)
+            .unwrap();
+    }
+    assert_eq!(
+        ground
+            .prepare(ME, TICK + 1, &paged(LARGE), vec![], &items)
+            .err(),
+        Some(Error::Protocol(ProtocolError::Staging))
+    );
+    assert_eq!(
+        ground
+            .prepare(ME, TICK, &paged(LARGE), vec![], &items)
+            .err(),
+        Some(Error::FailedConnection)
+    );
+    hidden(&ground);
+    let cell = [0, 22, -4];
+    assert!(!ground.view().contains_id(source[0].id));
+    assert!(!ground.view().at_cell(cell));
+    assert!(!ground.view().occupies(Footprint::cell(cell)));
+}
+
+#[test]
+fn rejected_inline_transition_preserves_index_and_last_change_across_failure() {
+    let items = catalog();
+    let mut source = rows(LARGE);
+    let cell = [-1, 12, 4];
+    source[0].position = [-0.5, 12., 4.];
+    let packet = page(&source, 0);
+    let allocation = packet.rows().as_ptr();
+    let key = packet.rows()[0].item_id.as_ptr();
+    let mut ground = cache();
+    ground.stage(ME, packet, &items).unwrap();
+    ground
+        .prepare(ME, TICK, &paged(LARGE), vec![], &items)
+        .unwrap()
+        .adopt();
+    ground
+        .prepare(ME, TICK + 1, &delta(TICK, LARGE, &[]), vec![], &items)
+        .unwrap()
+        .adopt();
+    {
+        let _abandoned = ground
+            .prepare(
+                ME,
+                TICK + 2,
+                &GroundUpdate::Inline,
+                source[1..].to_vec(),
+                &items,
+            )
+            .unwrap();
+    }
+    let mut edited = source[1..].to_vec();
+    edited[0].position[0] = -0.0;
+    assert_eq!(
+        ground
+            .prepare(ME, TICK + 2, &GroundUpdate::Inline, edited, &items)
+            .err(),
+        Some(Error::ChangedRow(source[1].id))
+    );
+    assert_eq!(
+        ground.stage(RECONNECT, page(&source, 0), &items),
+        Err(Error::FailedConnection)
+    );
+    published(&ground, TICK + 1, TICK, &source);
+    assert_eq!(ground.rows().as_ptr(), allocation);
+    assert_eq!(ground.rows()[0].item_id.as_ptr(), key);
+    assert!(ground.view().contains_id(source[0].id));
+    assert!(ground.view().at_cell(cell));
+    assert!(ground.view().occupies(Footprint::cell(cell)));
+}
+
+#[test]
 fn staged_and_abandoned_changes_are_invisible_to_construction_and_pickup_feedback() {
     let items = catalog();
     let mut source = rows(PAGE_SIZE + 1);
@@ -81,6 +167,21 @@ fn accepted_deltas_and_inline_transition_match_published_rows_only() {
             }
         }
         if step == 3 {
+            let allocation = ground.rows().as_ptr();
+            let key = ground.rows()[0].item_id.as_ptr();
+            ground
+                .prepare(
+                    ME,
+                    TICK + step + 1,
+                    &GroundUpdate::Inline,
+                    source.clone(),
+                    &items,
+                )
+                .unwrap()
+                .adopt();
+            published(&ground, TICK + step + 1, TICK + step, &source);
+            assert_eq!(ground.rows().as_ptr(), allocation);
+            assert_eq!(ground.rows()[0].item_id.as_ptr(), key);
             break;
         }
         let before = source.len();
