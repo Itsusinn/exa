@@ -7,6 +7,7 @@ use exa_model::{
     column_at, valid_column, valid_voxel, CHUNK_EDGE, WORLD_HEIGHT, WORLD_SIZE,
 };
 pub use section::Section;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -75,6 +76,15 @@ impl Grid {
             .unwrap_or_else(|| vec![255; CELLS])
     }
     pub fn apply_chunk(&mut self, origin: [i32; 3], blocks: &[u8]) -> bool {
+        self.install_chunk(origin, Cow::Borrowed(blocks))
+    }
+
+    /// Reuse a decoded section's allocation after the same checks as borrowed terrain.
+    pub fn apply_owned_chunk(&mut self, origin: [i32; 3], blocks: Vec<u8>) -> bool {
+        self.install_chunk(origin, Cow::Owned(blocks))
+    }
+
+    fn install_chunk(&mut self, origin: [i32; 3], blocks: Cow<'_, [u8]>) -> bool {
         if blocks.len() != CELLS
             || blocks.iter().any(|b| !valid_block(*b))
             || !valid_voxel(origin)
@@ -82,8 +92,10 @@ impl Grid {
         {
             return false;
         }
-        self.blocks
-            .insert(origin, Arc::new(Section::raw(blocks.to_vec())));
+        let mut blocks = blocks.into_owned();
+        // Do not pin a decoder's oversized buffer for the lifetime of the section.
+        blocks.shrink_to_fit();
+        self.blocks.insert(origin, Arc::new(Section::raw(blocks)));
         true
     }
     pub fn has_column(&self, c: [i32; 2]) -> bool {
@@ -169,6 +181,48 @@ mod tests {
         ));
         world.unload_column([0, 0]);
         assert!(snapshot.has_column([0, 0]));
+    }
+
+    #[test]
+    fn owned_sections_reuse_decoded_bytes_and_preserve_in_flight_snapshots() {
+        let origin = [-16, WORLD_HEIGHT - CHUNK_EDGE, 0];
+        let mut grid = Grid::unknown();
+        let mut blocks = vec![AIR; CELLS];
+        blocks[CELLS - 1] = WATER;
+        let data = blocks.as_ptr();
+        assert!(grid.apply_owned_chunk(origin, blocks));
+        assert!(std::ptr::eq(data, &grid.blocks[&origin][0]));
+        let snapshot = grid.clone();
+        let corner = [-1, WORLD_HEIGHT - 1, CHUNK_EDGE - 1];
+        grid.set(corner, AIR);
+        assert_eq!(snapshot.get(corner), WATER);
+        assert_eq!(grid.get(corner), AIR);
+        assert!(grid.apply_owned_chunk(origin, vec![WATER; CELLS]));
+        assert_eq!(grid.get(origin), WATER);
+        assert_eq!(snapshot.get(origin), AIR);
+    }
+
+    #[test]
+    fn invalid_borrowed_and_owned_sections_leave_the_resident_section_untouched() {
+        let mut grid = Grid::unknown();
+        let origin = [-16, 0, 16];
+        assert!(grid.apply_chunk(origin, &[AIR; CELLS]));
+        let resident = grid.blocks[&origin].clone();
+        let mut invalid = vec![WATER; CELLS];
+        invalid[CELLS - 1] = 255;
+        for (key, blocks) in [
+            (origin, invalid),
+            (origin, vec![WATER; CELLS - 1]),
+            (origin, vec![WATER; CELLS + 1]),
+            ([-15, 0, 16], vec![WATER; CELLS]),
+            ([-16, WORLD_HEIGHT, 16], vec![WATER; CELLS]),
+            ([i32::MIN, 0, 16], vec![WATER; CELLS]),
+        ] {
+            assert!(!grid.apply_chunk(key, &blocks));
+            assert!(!grid.apply_owned_chunk(key, blocks));
+            assert_eq!(grid.blocks.len(), 1);
+            assert!(Arc::ptr_eq(&grid.blocks[&origin], &resident));
+        }
     }
 
     #[test]

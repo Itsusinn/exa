@@ -209,7 +209,7 @@ impl Client3d {
                 self.spawn_rotation = rotation;
             }
             ServerMessage::Chunk3d { origin, blocks } => {
-                if self.terrain.apply_chunk(origin, &blocks) {
+                if self.terrain.apply_owned_chunk(origin, blocks) {
                     self.revision += 1;
                     self.dirty_section(origin);
                 }

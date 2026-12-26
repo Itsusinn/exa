@@ -261,9 +261,9 @@ impl ChunkArchive {
                     "duplicate or invalid section Y"
                 );
                 anyhow::ensure!(
-                    terrain.apply_chunk(
+                    terrain.apply_owned_chunk(
                         [chunk.x_pos * 16, section.y * 16, chunk.z_pos * 16],
-                        &section.block_states.restore()?
+                        section.block_states.restore()?
                     ),
                     "invalid decoded section"
                 );
