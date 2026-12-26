@@ -145,11 +145,7 @@ fn only_published_frames_drive_time_and_actor_revision() {
 #[test]
 #[ignore = "requires exclusive loopback and a new EXA_HOST_TEST_DIR"]
 fn isolated_controller_clock_and_disconnect() {
-    assert!(std::env::var_os("EXA_HOST_TEST_DIR").is_some());
     let (start, dir) = start("--singleplayer");
-    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
-    std::fs::create_dir(&dir).unwrap();
-    eprintln!("weather test {dir:?}");
     let (mut game, file) =
         Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(game.set_identity_path(dir.join("client.uuid")));

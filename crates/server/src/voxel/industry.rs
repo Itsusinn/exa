@@ -1126,7 +1126,7 @@ mod tests {
         world
             .terrain
             .equipment
-            .replace(crate::assembly::reflux_fixture([0, 81, 0]));
+            .replace(exa_industry_fixtures::reflux([0, 81, 0]));
         let mut legacy = world.terrain.equipment[&1].clone();
         legacy.id = 90;
         legacy.kind = EquipmentKind::Column;

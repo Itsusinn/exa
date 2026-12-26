@@ -6,8 +6,6 @@ use exa_protocol::{
 use exa_simulation::equipment::{connected, ports, EquipmentPort};
 use std::collections::{BTreeMap, BTreeSet};
 mod reflux;
-#[cfg(test)]
-pub(crate) use reflux::fixture::fixture as reflux_fixture;
 
 /// Only built structure affects report validity; running material/control readings do not.
 #[derive(Clone, Debug, PartialEq)]

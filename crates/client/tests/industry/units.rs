@@ -103,8 +103,6 @@ fn stopped() {
 
 use exa_server::{industry_data::ExchangeLedger, process};
 use std::{collections::BTreeMap, path::Path};
-#[path = "../../../server/tests/support/units_fixture.rs"]
-mod units_fixture;
 impl Peer {
     async fn toggle(&mut self, id: u64, enabled: bool, request_id: u64) -> ClientMessage {
         let (stance, target) = match id {
@@ -161,7 +159,7 @@ fn close(a: f64, b: f64) {
     );
 }
 fn seed_world(path: &Path) -> VoxelWorld {
-    let mut devices = units_fixture::fixture([0, 81, 16]);
+    let mut devices = exa_industry_fixtures::units([0, 81, 16]);
     for (id, amounts, t) in [
         (1, [1500.0, 1500.0], 330.0),
         (3, [7000.0, 7000.0], 330.0),

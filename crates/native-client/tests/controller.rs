@@ -9,24 +9,13 @@ use exa_protocol::{GameMode, PlayerInput, AIR};
 use exa_simulation::{targeting::target_block, DT, EYE_HEIGHT};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn isolated(args: &[&str]) -> (Startup, PathBuf) {
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-controller"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!("controller-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("controller test {dir:?}");
+    let dir = exa_host_fixtures::host_dir::create("controller", false);
     let start = Startup::resolve(args, &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })

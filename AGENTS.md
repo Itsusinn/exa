@@ -44,6 +44,7 @@
 | `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期。只持有单人启动接口与非阻塞控制句柄。 |
 | `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
 | `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/render-*` | 原生 Rust + wgpu 桌面客户端、渲染器、UI 与离线回放/捕获验证。 |
+| [industry-fixtures](crates/industry-fixtures/)、[host-fixtures](crates/host-fixtures/) | 只作开发依赖。前者只用模型构造工业布局，后者管理原生测试的隔离目录、回环服和一次性供水存档。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
 | `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
 
@@ -53,6 +54,7 @@
 
 - [层级规则](scripts/layers.json)按 Cargo 包名列出允许的工作区直接依赖。新成员须归层，依赖只能指向[检查器](scripts/check_layers.rs)中排在前面的层。普通、可选、构建、可选构建依赖分别用 `normal`、`optional`、`build`、`optional_build`。所有平台的声明都要检查，开发依赖只用于测试等开发目标。
 - `just layers` 使用 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
+- `State`、`Session`、`Controller` 和 `View` 各层的生产依赖树均须与权威服和单人适配层隔离。共享测试包归入 `TestSupport` 层，其他包只能在 `[dev-dependencies]` 中引用，检查器同时检查间接依赖与构建依赖。
 - `cargo tree --locked -p exa-simulation -e normal` 列出的工作区依赖应只有 `exa-model`。共享模拟使用模型定义，禁止经直接或间接生产依赖引入 `exa-protocol`。
 - `exa-client-core`、`exa-client`、`exa-native-client`、`exa-native-ui`、`exa-native-renderer` 的生产依赖树均不得引入 `exa-server` 或 `exa-local-server`。真实单人服测试用开发依赖。正式桌面启用 `desktop`，由 [main](crates/native-desktop/src/main.rs) 装配。分包验证命令见[原生回归](docs/r10/acceptance.md#原生回归)。
 
@@ -157,7 +159,7 @@
 
 ### 测试分工
 
-- 按[当前回归分工](docs/r10/test-matrix.md#当前回归分工)在规则所属层枚举边界。双端、重开或窗口用例应指出只有跨层才能检测的故障。工业双端测试统一用 `cargo test --locked --jobs 2 -p exa-client --test industry`。会话、存档和测试夹具共享代码放在测试目录，避免扩大生产依赖。
+- 按[当前回归分工](docs/r10/test-matrix.md#当前回归分工)在规则所属层枚举边界。双端、重开或窗口用例应指出只有跨层才能检测的故障。工业双端测试统一用 `cargo test --locked --jobs 2 -p exa-client --test industry`。单包测试夹具放在本包测试目录。跨包复用工业布局或原生回环环境时，使用对应的测试包，避免通过 `#[path]` 引用其他包的私有测试文件。原生测试共用的 `EXA_HOST_TEST_DIR` 指向本树 `target/` 下的绝对路径。
 - Linux 构建与验证可用 `nix develop --command bash -lc 'just check && just test && just scripts-test && just test-multiplayer'`，包含 pkg-config 和 ALSA。桌面专项用 `cargo test --locked --jobs 2 -p exa-desktop --features window-check`，默认只跑无需窗口的用例。
 - 实窗只保留漫游输入、菜单、生存 UI 回环、工业、双窗口拾取和远景。真实 Vulkan、隔离双窗口和长时负载按场景单独启动。不要对全仓库批量使用 `--ignored`，需要分阶段运行的夹具必须按文档使用全新编号和隔离路径。
 

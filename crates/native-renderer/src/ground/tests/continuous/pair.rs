@@ -1,8 +1,7 @@
 //! Two independent multiplayer controllers share an ephemeral loopback authority.
 mod split;
 use super::*;
-#[path = "../../../../../../tests/support/local_pair.rs"]
-mod local;
+use exa_host_fixtures::local_pair as local;
 
 use exa_protocol::{InventoryEntry, PlayerInput, PlayerInventory};
 use std::io::Write;

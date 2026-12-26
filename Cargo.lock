@@ -703,6 +703,7 @@ dependencies = [
  "exa-catalog",
  "exa-client-core",
  "exa-codec",
+ "exa-industry-fixtures",
  "exa-model",
  "exa-process",
  "exa-protocol",
@@ -739,6 +740,7 @@ dependencies = [
  "anyhow",
  "clipboard-win",
  "cpal",
+ "exa-host-fixtures",
  "exa-local-server",
  "exa-native-client",
  "exa-native-renderer",
@@ -750,6 +752,22 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "exa-host-fixtures"
+version = "0.1.0"
+dependencies = [
+ "exa-client",
+ "exa-local-server",
+ "exa-protocol",
+]
+
+[[package]]
+name = "exa-industry-fixtures"
+version = "0.1.0"
+dependencies = [
+ "exa-model",
 ]
 
 [[package]]
@@ -777,6 +795,7 @@ version = "0.1.0"
 dependencies = [
  "exa-client",
  "exa-client-core",
+ "exa-host-fixtures",
  "exa-local-server",
  "exa-protocol",
  "exa-render-replay",
@@ -792,6 +811,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "exa-client",
+ "exa-host-fixtures",
  "exa-local-server",
  "exa-native-client",
  "exa-protocol",
@@ -812,6 +832,7 @@ dependencies = [
  "bytemuck",
  "egui",
  "exa-client",
+ "exa-host-fixtures",
  "exa-local-server",
  "exa-native-client",
  "exa-protocol",
@@ -824,6 +845,7 @@ dependencies = [
 name = "exa-process"
 version = "0.1.0"
 dependencies = [
+ "exa-industry-fixtures",
  "exa-model",
  "serde",
  "serde_json",
@@ -905,6 +927,7 @@ dependencies = [
  "anyhow",
  "exa-catalog",
  "exa-codec",
+ "exa-industry-fixtures",
  "exa-model",
  "exa-process",
  "exa-protocol",

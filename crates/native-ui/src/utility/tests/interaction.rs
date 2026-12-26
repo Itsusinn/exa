@@ -12,11 +12,6 @@ use exa_native_client::{
     settings::{Settings, Startup},
 };
 use exa_protocol::Equipment;
-use std::{
-    fs,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
 
 struct Driver {
     game: Controller,
@@ -32,16 +27,7 @@ struct Driver {
 
 impl Driver {
     fn new(kind: Kind) -> Self {
-        let root = std::env::var_os("EXA_HOST_TEST_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = root.join(format!("utility-ui-{}-{stamp}", std::process::id()));
-        fs::create_dir_all(root).unwrap();
-        fs::create_dir(&dir).unwrap();
+        let dir = crate::host_dir::create("utility-ui", false);
         let start = Startup::resolve(["--demo"], &dir, Some(&dir), |_| None).unwrap();
         let (mut game, file) = Controller::open(&start, input::Mode::Virtual).unwrap();
         let _ = game.focus(true);

@@ -35,6 +35,17 @@ enum Layer {
     Capture,
     Scene,
     Comparison,
+    // Only development dependencies may point here.
+    TestSupport,
+}
+
+impl Layer {
+    fn client(self) -> bool {
+        matches!(
+            self,
+            Self::State | Self::Session | Self::Controller | Self::View
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -186,14 +197,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
         .collect();
     for id in &meta.workspace_members {
         let name = &by_id[id].name;
-        let isolated = matches!(
-            name.as_str(),
-            "exa-client"
-                | "exa-client-core"
-                | "exa-native-client"
-                | "exa-native-ui"
-                | "exa-native-renderer"
-        );
+        let isolated = policy.get(name).is_some_and(|r| r.layer.client());
         let mut stack = vec![id];
         let mut visited = BTreeSet::new();
         while let Some(current) = stack.pop() {
@@ -207,8 +211,13 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
                     package.name
                 ));
             }
-            if isolated && matches!(package.name.as_str(), "exa-server" | "exa-local-server") {
-                errors.push(format!("{name}: production tree reaches {}", package.name));
+            if current != id {
+                let layer = policy.get(&package.name).map(|r| r.layer);
+                let authority = matches!(package.name.as_str(), "exa-server" | "exa-local-server")
+                    || matches!(layer, Some(Layer::Authority | Layer::Loopback));
+                if layer == Some(Layer::TestSupport) || (isolated && authority) {
+                    errors.push(format!("{name}: production tree reaches {}", package.name));
+                }
             }
             for edge in graph[current] {
                 if edge
@@ -431,6 +440,50 @@ mod tests {
             check(&meta, &policy, None)
                 .iter()
                 .any(|e| e.contains("exa-client: production tree reaches exa-server"))
+        );
+    }
+
+    #[test]
+    fn new_client_and_authority_packages_inherit_layer_isolation() {
+        let (mut meta, mut policy) = fixture();
+        for (index, name) in [(0, "exa-viewer"), (2, "exa-world")] {
+            let old = std::mem::replace(&mut meta.packages[index].name, name.into());
+            let rule = policy.remove(&old).unwrap();
+            policy.insert(name.into(), rule);
+        }
+        meta.packages[0].dependencies[1].name = "exa-world".into();
+        let rule = policy.get_mut("exa-viewer").unwrap();
+        rule.layer = Layer::View;
+        rule.normal.push("exa-world".into());
+        meta.packages[0].dependencies[1].kind = None;
+        meta.resolve.nodes[0].deps[0].dep_kinds[0].kind = None;
+        assert_eq!(
+            check(&meta, &policy, None),
+            ["exa-viewer: production tree reaches exa-world"]
+        );
+    }
+
+    #[test]
+    fn fixtures_cannot_leak_through_transitive_build_dependencies() {
+        let (mut meta, mut policy) = fixture();
+        let mut rule = policy.remove("exa-server").unwrap();
+        rule.layer = Layer::TestSupport;
+        policy.insert("exa-fixture".into(), rule);
+        meta.packages[2].name = "exa-fixture".into();
+        meta.packages[0].dependencies[1].name = "exa-fixture".into();
+        assert!(check(&meta, &policy, None).is_empty());
+        meta.resolve.nodes[1].deps.push(Edge {
+            pkg: "server".into(),
+            dep_kinds: vec![Kind {
+                kind: Some("build".into()),
+            }],
+        });
+        assert_eq!(
+            check(&meta, &policy, None),
+            [
+                "exa-client: production tree reaches exa-fixture",
+                "exa-model: production tree reaches exa-fixture",
+            ]
         );
     }
 }

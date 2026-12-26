@@ -84,13 +84,8 @@ fn offline_session_can_aim_but_cannot_create_controls_or_submit() {
 #[test]
 fn virtual_controller_drops_scope_on_blur_and_refuses_an_unopened_or_closed_page() {
     use crate::{controller::Ui, input, settings::Startup, Controller};
-    use std::path::PathBuf;
 
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    let dir = root.join(format!("utility-demo-{}", std::process::id()));
+    let dir = crate::host_dir::create("utility-demo", false);
     let start = Startup::resolve(["--demo"], &dir, Some(&dir), |_| None).unwrap();
     let (mut game, _) = Controller::open(&start, input::Mode::Virtual).unwrap();
     let _ = game.focus(true);

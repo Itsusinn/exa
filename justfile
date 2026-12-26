@@ -43,7 +43,7 @@ desktop_features := if os() =~ "^(windows|linux)$" { "--features exa-desktop/des
 clippy:
     cargo clippy --workspace --all-targets {{desktop_features}} --jobs 2 -- -D warnings
 
-# Check all workspace dependencies, optionally comparing with a Git revision
+# Check workspace dependencies and test-only boundaries, optionally against a Git revision
 layers *args:
     cargo +nightly -Zscript scripts/check_layers.rs {{args}}
 
@@ -85,7 +85,7 @@ scripts-check:
     cargo +nightly clippy -Zscript --manifest-path scripts/dev.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/thermo_oracle.rs --all-targets --jobs 2 -- -D warnings
 
-# Test package receipts, notices, build paths, and launcher helpers
+# Test dependency boundaries, package receipts, notices, build paths and launcher helpers
 scripts-test:
     cargo +nightly -Zscript test --manifest-path scripts/check_layers.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/dev.rs --jobs 2

@@ -4,8 +4,7 @@ pub mod controller;
 pub mod frontier;
 mod host;
 #[cfg(test)]
-#[path = "../../../tests/support/host_dir.rs"]
-mod host_dir;
+use exa_host_fixtures::host_dir;
 pub mod input;
 pub mod render;
 pub mod settings;

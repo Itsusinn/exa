@@ -1,9 +1,7 @@
 use super::*;
-#[path = "../../../server/tests/support/units_fixture.rs"]
-mod fixture;
 
 fn prepared() -> Vec<Equipment> {
-    let mut ds = fixture::fixture([0, 20, 0]);
+    let mut ds = exa_industry_fixtures::units([0, 20, 0]);
     for (id, n, t) in [
         (1, [1500.0; 2], 330.0),
         (3, [7000.0; 2], 330.0),

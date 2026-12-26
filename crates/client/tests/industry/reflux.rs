@@ -63,10 +63,8 @@ fn stopped() {
     );
 }
 
-#[path = "../../../server/tests/support/reflux_fixture.rs"]
-mod reflux_fixture;
 fn seed_world(path: &std::path::Path) -> VoxelWorld {
-    let devices = reflux_fixture::fixture([0, 81, 16]);
+    let devices = exa_industry_fixtures::reflux([0, 81, 16]);
     checkpoint::seed_devices(path, devices, None, false)
 }
 

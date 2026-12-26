@@ -9,22 +9,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
 
 fn isolated(name: &str) -> (Host, PathBuf) {
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-host"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!("{name}-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("host test {dir:?}");
+    let dir = exa_host_fixtures::host_dir::create(name, false);
     let mut host = Host::with_launcher(exa_local_server::start);
     assert!(host.set_identity_path(dir.join("client.uuid")));
     (host, dir)

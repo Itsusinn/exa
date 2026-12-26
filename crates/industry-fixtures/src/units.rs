@@ -1,96 +1,14 @@
 //! Test-only process units and finite utility circuits; no production fixture API.
-use exa_model::geometry::{face_normal, ports};
-use exa_model::{Equipment, EquipmentKind, HeatControlMode, ThermalSettings};
-use std::collections::BTreeMap;
-
-fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
-    Equipment {
-        id,
-        revision: 0,
-        kind,
-        origin,
-        axis: 0,
-        tank_size: None,
-        column_design: None,
-        pipe_ends: None,
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: true,
-        unit_enabled: false,
-        utility: None,
-        opening: 1.0,
-        pump_reversed: false,
-        thermal: matches!(kind, EquipmentKind::Condenser | EquipmentKind::Reboiler).then_some(
-            ThermalSettings {
-                mode: HeatControlMode::Manual,
-                ..Default::default()
-            },
-        ),
-        reading: None,
-    }
-}
-
-struct Builder {
-    devices: BTreeMap<u64, Equipment>,
-    next: u64,
-}
-impl Builder {
-    fn path(
-        &mut self,
-        from: (u64, usize),
-        to: (u64, usize),
-        cells: &[[i32; 3]],
-        fittings: &[([i32; 3], u64, EquipmentKind)],
-    ) {
-        let start = ports(&self.devices[&from.0])[from.1];
-        let end = ports(&self.devices[&to.0])[to.1];
-        let face = |normal| (0..6).find(|&f| face_normal(f) == Some(normal)).unwrap();
-        for (index, &cell) in cells.iter().enumerate() {
-            let before = if index == 0 {
-                start.normal.map(|v| -v)
-            } else {
-                std::array::from_fn(|a| cells[index - 1][a] - cell[a])
-            };
-            let after = if index + 1 == cells.len() {
-                end.normal.map(|v| -v)
-            } else {
-                std::array::from_fn(|a| cells[index + 1][a] - cell[a])
-            };
-            let (id, kind) = fittings
-                .iter()
-                .find(|(p, _, _)| *p == cell)
-                .map(|(_, id, kind)| (*id, *kind))
-                .unwrap_or_else(|| {
-                    let id = self.next;
-                    self.next += 1;
-                    (id, EquipmentKind::Pipe)
-                });
-            let mut d = device(id, kind, cell);
-            let mut ends = [face(before), face(after)];
-            ends.sort_unstable();
-            if kind == EquipmentKind::Pipe {
-                d.pipe_ends = Some(ends);
-            } else {
-                assert_eq!(before, after.map(|v| -v));
-                d.axis = before.iter().position(|&v| v != 0).unwrap() as u8;
-                d.pump_reversed = before[usize::from(d.axis)] > 0;
-            }
-            assert!(self.devices.insert(id, d).is_none());
-        }
-    }
-}
+use super::*;
+use exa_model::HeatControlMode;
 
 /// IDs: reboiler 1, condenser 2, feed/bottom/condensate 3/4/5,
 /// hot supply/return 6/7, cold supply/return 8/9, pumps 10/11/12,
 /// valves 13..16. Independent liquid tee is 21, vessels 20/22/23,
 /// pump 24, valves 25..27. Pipes start at 100. All units start stopped.
-pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, Equipment> {
+pub fn units(offset: [i32; 3]) -> BTreeMap<u64, Equipment> {
     use EquipmentKind::*;
-    let mut b = Builder {
-        devices: BTreeMap::new(),
-        next: 100,
-    };
-    for (id, kind, origin) in [
+    let mut b = Builder::new(&[
         (1, Reboiler, [0, 0, 0]),
         (2, Condenser, [6, 1, 0]),
         (3, Vessel, [-5, 0, 0]),
@@ -104,8 +22,15 @@ pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, Equipment> {
         (21, Tee, [24, 0, 0]),
         (22, Vessel, [29, 0, 0]),
         (23, Vessel, [29, 0, 4]),
-    ] {
-        b.devices.insert(id, device(id, kind, origin));
+    ]);
+    for id in [1, 2] {
+        b.devices
+            .get_mut(&id)
+            .unwrap()
+            .thermal
+            .as_mut()
+            .unwrap()
+            .mode = HeatControlMode::Manual;
     }
     b.devices.get_mut(&21).unwrap().axis = 3; // X trunk and +Z branch.
     b.path(
@@ -206,9 +131,5 @@ pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, Equipment> {
         ],
         &[([24, 0, 1], 27, Valve)],
     );
-    for d in b.devices.values_mut() {
-        d.origin = std::array::from_fn(|i| d.origin[i] + offset[i]);
-        assert!(d.valid(), "invalid fixture device {}", d.id);
-    }
-    b.devices
+    b.finish(offset)
 }

@@ -4,8 +4,7 @@ pub mod crafting;
 pub mod design;
 pub mod frontier;
 #[cfg(test)]
-#[path = "../../../tests/support/host_dir.rs"]
-mod host_dir;
+use exa_host_fixtures::host_dir;
 pub mod hud;
 mod icons;
 pub mod inspection;

@@ -2,11 +2,6 @@
 use super::*;
 use crate::{Command, Flow};
 use exa_protocol::GameMode;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
 
 fn wait_world(host: &mut Host, destination: Option<[i32; 2]>) -> BTreeSet<Ticket> {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -41,18 +36,7 @@ fn wait_world(host: &mut Host, destination: Option<[i32; 2]>) -> BTreeSet<Ticket
 
 #[test]
 fn isolated_login_teleport_disconnect_and_reconnect() {
-    let base = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-host"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    fs::create_dir_all(&base).unwrap();
-    let dir = base.join(format!("terrain-{}-{stamp}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    eprintln!("terrain test {dir:?}");
+    let dir = crate::host_dir::create("terrain", false);
     let mut host = Host::with_launcher(exa_local_server::start);
     assert!(host.set_identity_path(dir.join("client.uuid")));
     let enter = || Destination::Singleplayer {

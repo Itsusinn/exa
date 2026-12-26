@@ -9,9 +9,9 @@ use exa_native_client::{
 use exa_protocol::{BodyPart, BANDAGE, BERRIES, CHEST, CROWBAR};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn wait(game: &mut Controller, done: impl Fn(&Frame<'_>) -> bool) {
@@ -76,18 +76,7 @@ fn receipt(game: &mut Controller, id: u64) {
 }
 
 fn isolated() -> (Controller, Startup, PathBuf) {
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-inventory"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!("inventory-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("isolated survival world {dir:?}");
+    let dir = exa_host_fixtures::host_dir::create("inventory", false);
     let start = Startup::resolve(["--singleplayer", "--survival"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })

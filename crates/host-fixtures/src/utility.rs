@@ -2,16 +2,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn plain(path: &Path) -> fs::Metadata {
-    let meta = fs::symlink_metadata(path).unwrap();
-    assert!(!meta.is_symlink());
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        assert_eq!(meta.file_attributes() & 0x400, 0, "Reparse point rejected");
-    }
-    meta
-}
+use crate::plain;
 
 fn check_tree(path: &Path) {
     if plain(path).is_dir() {
@@ -23,6 +14,7 @@ fn check_tree(path: &Path) {
     }
 }
 pub fn claim(prefix: &str) -> (PathBuf, PathBuf) {
+    crate::check_label(prefix);
     let id = std::env::var("EXA_UTILITY_FIXTURE").unwrap();
     assert_eq!(id.len(), 36);
     for (i, b) in id.bytes().enumerate() {
@@ -33,12 +25,7 @@ pub fn claim(prefix: &str) -> (PathBuf, PathBuf) {
             _ => b.is_ascii_digit() || matches!(b, b'a'..=b'f'),
         });
     }
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("target");
+    let target = crate::target();
     assert!(plain(&target).is_dir());
     let mut root = target.clone();
     for name in ["r6-d2-validation", "quic", &id] {

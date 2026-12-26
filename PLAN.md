@@ -93,10 +93,13 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
 | [render-replay](crates/render-replay/)、[render-capture](crates/render-capture/)、[render-scene](crates/render-scene/)、[render-wgpu](crates/render-wgpu/) | 回放与显示覆盖是共享逻辑，捕获、场景编译和对照工具独立于正式桌面入口。 |
+| [industry-fixtures](crates/industry-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。工业布局只依赖模型。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
 ### 依赖与单人服边界
 
 [依赖规则](scripts/layers.json)逐包列出层级和允许的直接依赖。[检查器](scripts/check_layers.rs)从 stable Cargo 取得所有特性、所有平台的声明及解析图，区分普通、可选、构建和开发依赖。仅测试使用的边不进入生产树。缺失分层、失效许可和越层均失败，[CI](.github/workflows/verus.yml) 还与合并基线比较已有包的权限。运行 `just layers` 可单独检查，规则说明见[依赖检查](AGENTS.md#依赖检查)。
+
+共享夹具归入 `TestSupport` 层，生产依赖树不得通过普通依赖或构建依赖到达该层。客户端隔离规则按层覆盖新增的状态、会话、控制器和视图包。分包测试与职责见[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
 
 **P1-1 共享模拟**　`exa-simulation` 的工作区生产依赖只有 `exa-model`。协议 37 沿用原字段与次序，世界 v29 存档布局不变。车辆请求的玩家、世代与请求序号留在[协议层](crates/protocol/src/vehicle.rs)，预览与权威服共用[车辆动作与视角](crates/model/src/vehicle/interaction.rs)，服务端继续核验身份、世代、重放和提交条件。[兼容测试](crates/protocol/tests/shared_layout.rs)对照迁移前的 MessagePack 字节和旧背包物品键。分层复核执行 `just layers --base HEAD` 和 `cargo tree --locked -p exa-simulation -e normal`。
 

@@ -10,7 +10,6 @@ use exa_protocol::{AssemblyLine, AssemblyReport, AssemblyStatus, EquipmentReadin
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 mod online;
@@ -208,18 +207,7 @@ struct Driver {
 impl Driver {
     fn open(args: &[&str]) -> Self {
         let online = !args.contains(&"--demo");
-        let root = std::env::var_os("EXA_HOST_TEST_DIR").map(PathBuf::from);
-        assert!(!online || root.is_some());
-        let root =
-            root.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = root.join(format!("inspection-ui-{stamp}-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir(&dir).unwrap();
-        eprintln!("inspection directory {dir:?}");
+        let dir = crate::host_dir::create("inspection-ui", online);
         let start = Startup::resolve(args, &dir, Some(&dir), |k| {
             (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
         })

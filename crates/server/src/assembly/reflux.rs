@@ -14,10 +14,6 @@ const LABELS: [&str; 9] = [
     "塔底产品",
 ];
 
-#[cfg(test)]
-#[path = "../../tests/support/reflux_fixture.rs"]
-pub(crate) mod fixture;
-
 #[derive(Default)]
 struct Walk {
     end: Option<(u64, u8)>,
@@ -307,7 +303,7 @@ mod tests {
     #[test]
     fn reflux_blueprint_has_nine_role_checked_lines_and_nonoverlapping_geometry() {
         for offset in [[0, 10, 0], [-20, 81, -20]] {
-            let devices = fixture::fixture(offset);
+            let devices = exa_industry_fixtures::reflux(offset);
             let mut occupied = BTreeMap::new();
             for device in devices.values() {
                 assert!(device.valid(), "{device:?}");
@@ -335,7 +331,7 @@ mod tests {
 
     #[test]
     fn reflux_blueprint_rejects_missing_wrong_direction_role_and_extra_connections() {
-        let initial = fixture::fixture([0, 10, 0]);
+        let initial = exa_industry_fixtures::reflux([0, 10, 0]);
         for (missing, line) in [(3, 1), (4, 2), (5, 3), (13, 4), (14, 5), (7, 6), (15, 8)] {
             let mut changed = initial.clone();
             changed.remove(&missing);

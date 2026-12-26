@@ -1,0 +1,11 @@
+[package]
+name = "exa-host-fixtures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exa-client = { path = "../client" }
+exa-local-server = { path = "../local-server" }
+exa-protocol = { path = "../protocol" }

@@ -32,5 +32,7 @@
     "normal": ["exa-client", "exa-client-core", "exa-codec", "exa-protocol", "exa-render-replay", "exa-server", "exa-simulation"]
   },
   "exa-render-scene": { "layer": "Scene", "optional": ["exa-client", "exa-render-capture", "exa-render-replay"] },
-  "exa-render-wgpu": { "layer": "Comparison", "normal": ["exa-render-scene"] }
+  "exa-render-wgpu": { "layer": "Comparison", "normal": ["exa-render-scene"] },
+  "exa-host-fixtures": { "layer": "TestSupport", "normal": ["exa-client", "exa-local-server", "exa-protocol"] },
+  "exa-industry-fixtures": { "layer": "TestSupport", "normal": ["exa-model"] }
 }

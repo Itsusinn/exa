@@ -1,6 +1,5 @@
 //! A shared loopback authority for isolated two-controller tests.
-#[path = "../../../tests/support/local_pair.rs"]
-mod local;
+use exa_host_fixtures::local_pair as local;
 use exa_native_client::settings::Startup;
 use std::path::Path;
 pub(crate) fn session<T>(

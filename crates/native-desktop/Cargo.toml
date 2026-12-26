@@ -46,4 +46,5 @@ clipboard-win = { version = "=5.4.3", default-features = false, optional = true 
 windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
+exa-host-fixtures = { path = "../host-fixtures" }
 exa-local-server = { path = "../local-server" }

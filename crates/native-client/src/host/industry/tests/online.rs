@@ -10,8 +10,6 @@ use crate::{
 use exa_protocol::{GameMode, TankSize, AIR, PIPE_ITEM};
 use exa_simulation::EYE_HEIGHT;
 use std::{
-    fs,
-    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -33,10 +31,7 @@ fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
 }
 
 fn game() -> Controller {
-    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
-    let dir = root.join(format!("industry-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    eprintln!("isolated sandbox directory {dir:?}");
+    let dir = crate::host_dir::create("industry", true);
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })

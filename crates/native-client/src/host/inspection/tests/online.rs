@@ -9,8 +9,6 @@ use crate::{
 use exa_protocol::GameMode;
 use exa_simulation::EYE_HEIGHT;
 use std::{
-    fs,
-    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -136,10 +134,7 @@ fn place(g: &mut Controller, kind: Kind) -> u64 {
 #[test]
 #[ignore = "isolated sandbox over IPv4 loopback with session certificate"]
 fn sandbox_inspect_pump_and_check_assembly() {
-    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
-    let dir = root.join(format!("inspection-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    eprintln!("inspection sandbox directory {dir:?}");
+    let dir = crate::host_dir::create("inspection", true);
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })

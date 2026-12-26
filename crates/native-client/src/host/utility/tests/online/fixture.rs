@@ -1,8 +1,8 @@
 use super::*;
 use std::path::PathBuf;
 
-#[path = "../../../../../../../tests/support/utility_fixture.rs"]
-mod shared;
+use exa_host_fixtures::utility as shared;
+
 pub(super) struct Fixture {
     dir: PathBuf,
     startup: Startup,

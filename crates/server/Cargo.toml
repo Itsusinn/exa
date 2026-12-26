@@ -29,6 +29,7 @@ memmap2 = "=0.9.12"
 uuid = { version = "1.29", features = ["v4"] }
 
 [dev-dependencies]
+exa-industry-fixtures = { path = "../industry-fixtures" }
 tempfile = "3"
 
 [lints.rust]

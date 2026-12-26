@@ -5,23 +5,12 @@ use crate::{
     settings::{Preset, Startup},
 };
 use exa_protocol::{ServerMessage, AIR, SNOW, STONE, WORLD_HEIGHT};
-use std::{
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::{Path, PathBuf};
 
 mod online;
 
 fn start(arg: &str) -> (Startup, PathBuf) {
-    let base = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-weather"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = base.join(format!("weather-{}-{stamp}", std::process::id()));
+    let dir = crate::host_dir::create("weather", arg == "--singleplayer");
     let start = Startup::resolve([arg], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
