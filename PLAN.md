@@ -141,6 +141,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 - **输入与同步**　Rust 以 30 Hz 模拟，未知空间和世界边界阻挡移动。输入进入有界队列后才预测。`World3d.seq` 确认该玩家最后执行的输入，客户端应用权威快照后重放未确认输入。纠正、复活和切换会话时重置插值。QUIC 验证 TLS 证书并拒绝协议版本不匹配的客户端。
 - **P1-2 消息交付**　[权威服](crates/server/src/voxel/delivery.rs)按连接维护 64 槽实时队列和 2 槽远景队列。[连接任务](crates/server/src/network/peer.rs)先写登录消息，再由唯一写入方优先发送实时消息。铺管、装配检查、蒸馏和 Pong 与已订阅地形变更、设备状态一样，入队失败即终止该连接。独立终止信号可打断卡在 QUIC 流量控制上的写入，登出仍清理设计任务并请求保存。已提交的铺管保留扣料与设备，重连读取权威状态，不自动重试。
+- **整帧校验**　[协议校验](crates/protocol/src/frontier/frame.rs)从本人权威身体位置推导近区，核对同帧的公开角色、座位、私人页和公告。全部通过后，[在线接收](crates/client-core/src/voxel/online/adoption.rs)才把同一帧的范围和记录交给[场景准备](crates/client-core/src/frontier.rs)，继续检查人数、顺序、车辆姿态、座位坐标和占位。单独构建场景仍校验公开记录。
 - **批次与限流**　[实时快照](crates/server/src/voxel/live.rs)一次预留当步可选的时钟、全部地面物品分页与对应 `World3d`，整批入队后才推进地面物品基线。容量不足时不发送前缀，完成同一轮广播后移除失败玩家。[近区](crates/server/src/voxel/streaming.rs)加载整列先预留 8 槽，未发的加载和卸载按最新位置重算。[远景](crates/server/src/voxel/distant.rs)拥堵时暂停预览，未入队的视图与瓦片不推进代次或修订。整批预留只保证入队，客户端仍须完整校验后才发布。
 - **P1-3 玩家生命周期**　[Player](crates/server/src/voxel/player.rs) 按五种职责组织在线状态。`Profile` 保存 UUID、名字及领取和采果冷却，`Character` 保存本代生命、身体、背包与成长。`Connection` 持有输入序号、发送通道、地形额度及按连接去重的工业请求，`Actions` 管理当前生命的操作和私人面板，`Subscriptions` 记录已入队的近区、远景、设备与地面物品基线。[登录恢复](crates/server/src/voxel/persistence.rs)只读取持久事实，确认角色绑定或发放起始工具后才发布连接。[食水存档](crates/server/src/voxel/needs.rs)按原顺序合并本代消耗与 UUID 冷却，协议 37、世界 v29 字节布局不变。
 - **生命与连接边界**　[输入队列](crates/server/src/voxel/inputs.rs)在死亡时丢弃未执行输入，保留接收序号和最后执行序号。沙盒没有可用出生点时继续等待，复活保留背包。生存死亡先[核对遗物编号及停车条件](crates/server/src/voxel/survival/driver_death.rs)，再处理车辆和名册事务，最后由[既有验证内核](crates/server/src/voxel/ownership/life.rs)结算遗物或提交继任。非空背包要求下一遗物编号小于 `i64::MAX`。若[结算或离线记录生成失败](crates/server/src/voxel/survival/death_tests.rs)，保留当前角色供重试，禁止发布残缺的离线记录。同一连接沿用观察基线，重连重建订阅和请求状态。[跨生命回归](crates/server/src/voxel/player/tests.rs)覆盖堵塞出生点、过期请求、分页增量和远景重订阅，[死亡重连回归](crates/server/src/voxel/personal/tests/lifecycle.rs)覆盖私人选择、回执、旧输入与新一代工具。这些跨模块行为由原生测试覆盖。
@@ -165,7 +166,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 ### 丧尸调度与局部查询
 
-[分格索引](crates/server/src/voxel/npcs/spatial.rs)统一枚举水平 4 米格，按 X、Z 和格内顺序返回候选。调度再看三维距离，快照按接收者的水平范围裁剪，听觉单独轮查每类声音的听者。[步行占位](crates/server/src/voxel/pedestrians.rs)在一步内复用障碍列表的内存，每次移动前重新查询邻居。玩家移动后更新脚位，丧尸移动或移除后立即更新索引。
+[分格索引](crates/server/src/voxel/npcs/spatial.rs)使用水平 4 米格。碰撞和听觉按 X、Z 和格内顺序访问。调度与快照最终按网络编号排序，可以在格表容量较小时直接筛查已占格。调度再看三维距离，快照按接收者的水平范围裁剪。[步行占位](crates/server/src/voxel/pedestrians.rs)在一步内复用障碍列表的内存，每次移动前重新查询邻居。玩家移动后更新脚位，丧尸移动或移除后立即更新索引。
 
 [目标选择](crates/server/src/voxel/npcs/decision.rs)在每只丧尸决策时重新检查玩家存活状态，依距离和玩家 ID 依次投射视线，找到第一名可见玩家即停止。同一步内前一只丧尸击杀的玩家不再参与后续决策。声音的[材料衰减与读格预算](crates/server/src/voxel/acoustics/samples.rs)由直达探测和绕行传播共用。
 
@@ -179,7 +180,9 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [委托账本](crates/server/src/voxel/survivors/roster/ledger/settlement.rs)按到期时刻和居民编号结算。同一世代的多笔违约连续计入暂存声望，整批通过后才更新居民、持有人索引、声望和日历。角色死亡先结算到期批次，再单独处理仍持有的委托。死亡处理失败后重试不会重复扣除已到期委托的声望。
 
-[居民交互](crates/server/src/voxel/dialogue.rs)先排除远目标，再用一次巡逻视线查询核对站位、遮挡和瞄准。[会话](crates/server/src/voxel/survivors/exchange.rs)保管报价与最近的回执。[结算](crates/server/src/voxel/survivors/exchange/settlement.rs)从同一请求导出名册操作和背包交易，分别试算，核对两者的交易结果和声望，再以名册提交作为最后一个可失败步骤。接单不改背包。
+[车库](crates/server/src/voxel/garage.rs)和[居民对话](crates/server/src/voxel/dialogue.rs)共用[玩家](crates/server/src/voxel/player.rs)的生存角色与连接检查。居民对话还要求名册绑定当前世代。[私人快照](crates/server/src/voxel/personal.rs)先只读核对回执、游标和名册时刻，再分别刷新两类面板。发布前核对所选居民的实际位置、本人声望、协议约束和连接状态。
+
+居民交互先排除远目标，再用一次巡逻视线查询核对站位、遮挡和瞄准。[会话](crates/server/src/voxel/survivors/exchange.rs)保管报价与最近的回执。[结算](crates/server/src/voxel/survivors/exchange/settlement.rs)从同一请求导出名册操作和背包交易，分别试算，核对两者的交易结果和声望，再以名册提交作为最后一个可失败步骤。接单不改背包。
 
 ### 权威世界与补给规则
 
@@ -187,7 +190,9 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 **地面物品查询**　[权威列表](crates/server/src/voxel/ground/store.rs)是拾取、分页、保存共同使用的顺序。在线唯一移除路径在拾取成功后维护[空间索引](crates/server/src/voxel/ground/store/cells.rs)。大集合在恢复物品实例后建索引，查询用[整数占地](crates/simulation/src/equipment/footprint.rs)枚举相交的 4 米立方格。拾取继续检查精确距离、地形与实体遮挡。索引保留列表下标，跨格取最小合格下标，单次成功移除仍需线性修正。小集合直接扫描。
 
-[客户端只读视图](crates/client-core/src/ground/view.rs)与服务端分工不同。预览只需知道某格是否被占用，分页时按物品所在方块计数，拾取反馈复用物品 ID 集合。两者和首帧一起发布，降至 1,024 件时释放索引。[复核记录](docs/r10/test-matrix.md#地面物品局部查询复核)列出查询收益、分页和移除成本。
+[服务端分页](crates/server/src/voxel/ground.rs)先用[协议构造器](crates/protocol/src/frontier/ground.rs)核对整页结构，再查登录物品表，通过后复制当页。跨页物品编号和工具 UUID 仍由发送方和接收方各自核对。
+
+[客户端只读视图](crates/client-core/src/ground/view.rs)只暴露整帧已采纳的列表和索引。预览只需知道某格是否被占用，分页时按物品所在方块计数，拾取反馈复用物品 ID 集合。两者和首帧一起发布，降至 1,024 件时释放索引。[复核记录](docs/r10/test-matrix.md#地面物品局部查询复核)列出查询收益、分页和移除成本。
 
 **同一步内的操作顺序**　[固定步](crates/server/src/voxel/tick.rs)在地形与设备广播后按玩家 ID 移动全员，再依次处理[拾取和近战](crates/server/src/voxel/survival/actions.rs)。同一输入共用遮挡判断，先结算拾取，再按当前手持工具结算攻击。丧尸行动后仍按玩家 ID 处理死亡，剔除中途断线者。[方块编辑](crates/server/src/voxel/editing.rs)在改写地形前确定箱子与背包变化。采掘预先试放掉落物，放置只扣选中槽位。[背包移动](crates/server/src/voxel/inventory.rs)复用共享模拟的失败原子性，成功才推进版本。
 
