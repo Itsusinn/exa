@@ -15,6 +15,11 @@ pub use exa_model::geometry::*;
 pub use footprint::Footprint;
 pub use placement::{routed_pipe, Placement};
 
+/// The cell immediately outside a device face. Callers check build limits separately.
+pub(crate) fn adjacent_cell(port: EquipmentPort) -> [i32; 3] {
+    std::array::from_fn(|i| (port.position[i] + port.normal[i] as f32 * 0.5).floor() as i32)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionBox {
     pub min: [f32; 3],

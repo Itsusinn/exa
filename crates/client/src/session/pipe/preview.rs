@@ -78,10 +78,7 @@ impl Session {
         }
         self.discard_pipe_plan();
         self.pipe_plan_key = Some(key);
-        match pipe_route::plan(&self.model.terrain, start, end).and_then(|cells| {
-            let ends = pipe_route::validate(&self.model.terrain, start, end, &cells)?;
-            Ok(cells.into_iter().zip(ends).collect::<Vec<_>>())
-        }) {
+        match pipe_route::plan_segments(&self.model.terrain, start, end) {
             Ok(plan) => {
                 self.pipe_status = if plan.is_empty() {
                     "两个接口已相接，无需新管段。".into()

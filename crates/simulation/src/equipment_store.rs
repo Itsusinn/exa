@@ -169,10 +169,8 @@ impl EquipmentStore {
             return self.candidates(port.position, port.position).any(matches);
         }
         // An opposing port must belong to the cell just beyond this face.
-        let cell = std::array::from_fn(|i| {
-            (port.position[i] + port.normal[i] as f32 * 0.5).floor() as i32
-        });
-        self.at_cell(cell).any(matches)
+        self.at_cell(crate::equipment::adjacent_cell(port))
+            .any(matches)
     }
 }
 
