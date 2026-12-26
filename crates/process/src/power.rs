@@ -2,7 +2,9 @@
 //! budget from current facts each dispatch, including after any topology change.
 //! Process ports, generator fuel and world publication belong to the caller.
 
-use exa_model::{valid_voxel, MAX_EQUIPMENT};
+mod topology;
+
+use exa_model::MAX_EQUIPMENT;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,104 +90,40 @@ fn check_id(id: u64) -> Result<(), PowerError> {
     Ok(())
 }
 
-// Only called on validated cells, so the one-cell halo fits in i32.
-fn neighbors([x, y, z]: [i32; 3]) -> [[i32; 3]; 6] {
-    [
-        [x - 1, y, z],
-        [x + 1, y, z],
-        [x, y - 1, z],
-        [x, y + 1, z],
-        [x, y, z - 1],
-        [x, y, z + 1],
-    ]
-}
-
-fn endpoint(position: [i32; 3], cables: &BTreeMap<[i32; 3], u64>) -> Connection {
-    let mut adjacent = neighbors(position)
-        .into_iter()
-        .filter_map(|p| cables.get(&p).copied());
-    let Some(grid_id) = adjacent.next() else {
-        return Connection::Disconnected;
-    };
-    if adjacent.any(|id| id != grid_id) {
-        Connection::Ambiguous
-    } else {
-        Connection::Connected { grid_id }
+impl Grid {
+    fn add_generator(&mut self, id: u64, available_mj: u64) -> Result<(), PowerError> {
+        self.remaining_mj = self
+            .remaining_mj
+            .checked_add(available_mj)
+            .ok_or(PowerError::EnergyOverflow)?;
+        if available_mj > 0 {
+            self.generators.insert(id, available_mj);
+        }
+        Ok(())
     }
 }
 
 impl PowerBudget {
-    /// Label cable components in ascending ID order, then attach endpoints.
+    /// Label cable components in ascending ID order and attach endpoints.
     /// Supply is checked and pooled independently per grid, in millijoules.
     pub fn new(nodes: &[PowerNode]) -> Result<Self, PowerError> {
-        if nodes.len() > MAX_EQUIPMENT {
-            return Err(PowerError::TooManyNodes);
-        }
-        let mut ordered = BTreeMap::new();
-        let mut occupied = BTreeSet::new();
-        let mut unvisited = BTreeSet::new();
-        for node in nodes {
-            check_id(node.id)?;
-            if ordered.insert(node.id, node).is_some() {
-                return Err(PowerError::DuplicateId(node.id));
-            }
-            if !valid_voxel(node.position) {
-                return Err(PowerError::InvalidPosition(node.position));
-            }
-            if !occupied.insert(node.position) {
-                return Err(PowerError::DuplicatePosition(node.position));
-            }
-            if node.role == PowerRole::Cable {
-                unvisited.insert(node.position);
-            }
-        }
-
-        let mut cables = BTreeMap::new();
-        let mut grids = BTreeMap::new();
-        let mut stack = Vec::new();
-        for node in ordered.values() {
-            if !unvisited.remove(&node.position) {
-                continue;
-            }
-            grids.insert(node.id, Grid::default());
-            stack.push(node.position);
-            while let Some(cell) = stack.pop() {
-                cables.insert(cell, node.id);
-                for next in neighbors(cell) {
-                    if unvisited.remove(&next) {
-                        stack.push(next);
-                    }
-                }
-            }
-        }
-
+        let (topology, mut grids) = topology::Topology::build(nodes)?;
         let mut connections = BTreeMap::new();
         let mut loads = BTreeSet::new();
-        for (id, node) in ordered {
-            let connection = match node.role {
-                PowerRole::Cable => Connection::Connected {
-                    grid_id: cables[&node.position],
-                },
+        for (node, connection) in topology.connections() {
+            match node.role {
+                PowerRole::Cable => {}
                 PowerRole::Load => {
-                    loads.insert(id);
-                    endpoint(node.position, &cables)
+                    loads.insert(node.id);
                 }
                 PowerRole::Generator { available_mj } => {
-                    let connection = endpoint(node.position, &cables);
                     if let Connection::Connected { grid_id } = connection {
                         let grid = grids.get_mut(&grid_id).expect("labeled cable has a grid");
-                        grid.remaining_mj = grid
-                            .remaining_mj
-                            .checked_add(available_mj)
-                            .ok_or(PowerError::EnergyOverflow)?;
-                        if available_mj > 0 {
-                            grid.generators.insert(id, available_mj);
-                        }
+                        grid.add_generator(node.id, available_mj)?;
                     }
-                    connection
                 }
-            };
-            connections.insert(id, connection);
+            }
+            connections.insert(node.id, connection);
         }
         Ok(Self {
             connections,
@@ -199,11 +137,7 @@ impl PowerBudget {
         self.connections.get(&id).copied()
     }
 
-    /// Plan one atomic request. Each load may appear once per request. Even a
-    /// zero entry must name a connected load, but draws no energy. Omit idle
-    /// devices and skip the request entirely when no devices require power.
-    /// The caller orders successive requests and commits only after publication.
-    pub fn plan(&mut self, demands: &[Demand]) -> Result<Candidate<'_>, PowerError> {
+    fn demand_by_grid(&self, demands: &[Demand]) -> Result<BTreeMap<u64, u64>, PowerError> {
         if demands.is_empty() {
             return Err(PowerError::EmptyRequest);
         }
@@ -236,6 +170,15 @@ impl PowerBudget {
             *by_grid.entry(grid_id).or_default() += energy_mj;
         }
 
+        Ok(by_grid)
+    }
+
+    /// Plan one atomic request. Each load may appear once per request. Even a
+    /// zero entry must name a connected load, but draws no energy. Omit idle
+    /// devices and skip the request entirely when no devices require power.
+    /// The caller orders successive requests and commits only after publication.
+    pub fn plan(&mut self, demands: &[Demand]) -> Result<Candidate<'_>, PowerError> {
+        let by_grid = self.demand_by_grid(demands)?;
         let mut debits = Vec::new();
         for (grid_id, required_mj) in by_grid {
             let grid = &self.grids[&grid_id];
