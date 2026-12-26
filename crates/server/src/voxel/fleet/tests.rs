@@ -1,5 +1,5 @@
 use super::*;
-use exa_model::vehicle::{AssemblyFields, FUEL_CAPACITY_MILLIJOULES};
+use exa_model::vehicle::{AssemblyFields, VehicleSlot, FUEL_CAPACITY_MILLIJOULES};
 use exa_protocol::{ItemInstance, PlayerInput, AIR, GRAVEL, ITEM_STACK_LIMIT, STONE, WORLD_LIMIT};
 use exa_simulation::vehicle::drive;
 
@@ -165,6 +165,59 @@ fn driving_across_a_seam_reindexes_immediately_and_reopens_parked() {
     assert_eq!(fleet.get(id).unwrap().state, DriveState::parked(p));
     assert!(fleet.driven_by(11).is_none());
     assert_eq!(fleet.nearby(head).count(), 0);
+}
+
+#[test]
+fn rejected_seam_crossing_preserves_the_live_row_and_indexes_for_retry() {
+    let map = road();
+    let mut fleet = Fleet::default();
+    let start = pose(3., 1.102);
+    let id = assembled(&mut fleet, &map, start);
+    change(
+        &mut fleet,
+        &map,
+        id,
+        Change::Deposit {
+            slot: 4,
+            item: tool(5),
+        },
+    )
+    .unwrap();
+    let boarded = change(&mut fleet, &map, id, Change::Board(11)).unwrap();
+    let before = fleet.snapshot();
+    let step = drive_step(&fleet, &map, id);
+    assert!(start.bounds().min[2] > 0. && step.state.pose.bounds().min[2] < 0.);
+    let drive = || Change::Drive { driver: 11, step };
+    assert_eq!(
+        fleet.replace(
+            id,
+            boarded.revision,
+            drive(),
+            &map,
+            &[step.state.pose.position()]
+        ),
+        Err(FleetError::Blocked(Blocked::Actor))
+    );
+    assert_eq!(fleet.snapshot(), before);
+    let row = fleet.driven_by(11).unwrap();
+    assert_eq!(row.driver, Some(11));
+    assert_eq!(row.state, boarded.state);
+    assert_eq!(fleet.tool_owner(&[5; 16]), Some(id));
+    assert_eq!(fleet.in_columns([[0, 0]]).next(), Some(row));
+    assert!(fleet.in_columns([[0, -1]]).next().is_none());
+
+    let moved = fleet
+        .replace(id, boarded.revision, drive(), &map, &[])
+        .unwrap();
+    assert_eq!(moved.revision, boarded.revision + 1);
+    assert_eq!(moved.state, step.state);
+    let row = fleet.driven_by(11).unwrap();
+    assert_eq!(row.state, moved.state);
+    assert_eq!(row.cargo[4], Some(tool(5)));
+    assert_eq!(fleet.tool_owner(&[5; 16]), Some(id));
+    for z in [-1, 0] {
+        assert_eq!(fleet.in_columns([[0, z]]).next(), Some(row));
+    }
 }
 
 #[test]
@@ -349,6 +402,22 @@ fn cargo_changes_reject_overwrites_overflow_and_duplicate_instances_atomically()
     assert_eq!(fleet.snapshot(), before);
     assert_eq!(fleet.tool_owner(&[5; 16]), None);
     assert_eq!(fleet.tool_owner(&[7; 16]), Some(b));
+
+    let withdraw = || Change::Withdraw {
+        slot: 2,
+        quantity: 1,
+    };
+    let rev = fleet.get(b).unwrap().revision;
+    assert_eq!(
+        fleet.replace(b, rev, withdraw(), &map, &[[4., 4., 0.]]),
+        Err(FleetError::Blocked(Blocked::Actor))
+    );
+    assert_eq!(fleet.snapshot(), before);
+    assert_eq!(fleet.tool_owner(&[7; 16]), Some(b));
+    let receipt = fleet.replace(b, rev, withdraw(), &map, &[]).unwrap();
+    assert_eq!(receipt.withdrawn, Some(tool(7)));
+    assert_eq!(fleet.tool_owner(&[7; 16]), None);
+    assert!(fleet.get(b).unwrap().cargo[2].is_none());
 }
 
 #[test]
@@ -406,7 +475,13 @@ fn conflicting_drivers_stale_actions_and_unoccupied_motion_never_publish() {
     assert_eq!(fleet.get(a).unwrap().state.speed_mm_s(), 0);
     change(&mut fleet, &map, a, Change::Leave(2)).unwrap();
     change(&mut fleet, &map, b, Change::Board(2)).unwrap();
+    change(&mut fleet, &map, a, Change::Board(3)).unwrap();
+    assert_eq!(
+        change(&mut fleet, &map, a, Change::Leave(2)),
+        Err(FleetError::WrongDriver)
+    );
     assert_eq!(fleet.driven_by(2).unwrap().id, b);
+    assert_eq!(fleet.driven_by(3).unwrap().id, a);
 }
 
 #[test]
@@ -633,12 +708,32 @@ fn final_id_and_revision_cannot_wrap_or_trap_a_driver() {
         fleet.create(pose(5., 0.), &map, &[]),
         Err(FleetError::IdExhausted)
     );
-    change(&mut fleet, &map, id, Change::Board(1)).unwrap();
+    let boarded = change(&mut fleet, &map, id, Change::Board(1)).unwrap();
     let step = drive_step(&fleet, &map, id);
-    assert_eq!(
-        change(&mut fleet, &map, id, Change::Drive { driver: 1, step }),
-        Err(FleetError::RevisionExhausted)
-    );
+    // The target is occupied and the destination is blocked. Check each
+    // earlier rejection before spending the sole remaining exit revision.
+    let rev = boarded.revision;
+    for (expected, action, error) in [
+        (rev - 1, Change::Leave(2), FleetError::Stale),
+        (rev, Change::Board(0), FleetError::InvalidDriver),
+        (rev, Change::Board(1), FleetError::SeatTaken),
+        (
+            rev,
+            Change::Drive { driver: 2, step },
+            FleetError::WrongDriver,
+        ),
+        (
+            rev,
+            Change::Drive { driver: 1, step },
+            FleetError::RevisionExhausted,
+        ),
+    ] {
+        assert_eq!(
+            fleet.replace(id, expected, action, &map, &[step.state.pose.position()]),
+            Err(error)
+        );
+    }
+    assert_eq!(fleet.driven_by(1).unwrap().revision, rev);
     assert_eq!(
         change(&mut fleet, &map, id, Change::Leave(1))
             .unwrap()
@@ -647,11 +742,78 @@ fn final_id_and_revision_cannot_wrap_or_trap_a_driver() {
     );
     let before = fleet.snapshot();
     assert_eq!(
+        change(
+            &mut fleet,
+            &map,
+            id,
+            Change::Withdraw {
+                slot: 0,
+                quantity: 1
+            }
+        ),
+        Err(FleetError::MissingSlot)
+    );
+    assert_eq!(
         change(&mut fleet, &map, id, Change::Board(2)),
         Err(FleetError::RevisionExhausted)
     );
     assert_eq!(fleet.snapshot(), before);
     assert!(fleet.driven_by(2).is_none());
+}
+
+#[test]
+fn final_drive_checks_the_unparked_step_and_rejects_mount_changes() {
+    let map = road();
+    let mut fleet = Fleet::default();
+    let start = pose(2., 2.);
+    let id = assembled(&mut fleet, &map, start);
+    let mut saved = fleet.snapshot();
+    saved.vehicles[0].revision = MAX_REVISION - 3;
+    let mut fleet = Fleet::restore(saved, &map, |_| false).unwrap();
+    let boarded = change(&mut fleet, &map, id, Change::Board(1)).unwrap();
+    let before = fleet.snapshot();
+    let mut step = drive_step(&fleet, &map, id);
+    // Force the pose to stay unchanged. Only the original speed requires working pedals.
+    step.state.pose = start;
+    assert_ne!(step.state.speed_mm_s(), 0);
+    step.assembly
+        .impact(VehicleSlot::FrontAxle, 12_000)
+        .unwrap();
+    assert_eq!(
+        change(&mut fleet, &map, id, Change::Drive { driver: 1, step }),
+        Err(FleetError::Assembly(VehicleError::Broken(
+            VehicleSlot::FrontAxle
+        )))
+    );
+    step.state = DriveState::parked(start);
+    let missing = DriveStep {
+        assembly: VehicleAssembly::default(),
+        ..step
+    };
+    assert_eq!(
+        change(
+            &mut fleet,
+            &map,
+            id,
+            Change::Drive {
+                driver: 1,
+                step: missing
+            }
+        ),
+        Err(FleetError::Assembly(VehicleError::WrongPart))
+    );
+    assert_eq!(fleet.snapshot(), before);
+    let stopped = fleet
+        .replace(
+            id,
+            boarded.revision,
+            Change::Drive { driver: 1, step },
+            &map,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(stopped.revision, VehicleTarget::MAX_OCCUPIED_REVISION);
+    assert_eq!(fleet.driven_by(1).unwrap().assembly, step.assembly);
 }
 
 #[test]

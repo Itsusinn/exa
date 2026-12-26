@@ -7,9 +7,7 @@
 use crate::items;
 use exa_model::{
     item::ItemRegistry,
-    vehicle::{
-        ServiceContext, VehicleAssembly, VehicleError, VehicleSlot, VehicleTarget, CARGO_SLOTS,
-    },
+    vehicle::{ServiceContext, VehicleAssembly, VehicleError, VehicleTarget, CARGO_SLOTS},
 };
 use exa_protocol::InventoryEntry;
 use exa_simulation::{
@@ -22,6 +20,7 @@ use exa_simulation::{
 };
 use std::collections::{BTreeMap, HashMap};
 
+mod replace;
 mod snapshot;
 mod spatial;
 pub use snapshot::{FleetSnapshot, ParkedVehicle};
@@ -104,32 +103,6 @@ impl Vehicle {
     pub fn occupancy(&self) -> impl Iterator<Item = CollisionBox> {
         self.state.pose.occupancy(self.driver.is_some())
     }
-
-    fn require_parked(&self) -> Result<(), FleetError> {
-        if self.driver.is_some() {
-            return Err(FleetError::SeatTaken);
-        }
-        Ok(())
-    }
-
-    fn deposit(&self, slot: usize, mut item: InventoryEntry) -> Result<InventoryEntry, FleetError> {
-        self.require_parked()?;
-        self.assembly.check_deposit()?;
-        if item.quantity == 0 {
-            return Err(FleetError::InvalidItem);
-        }
-        if let Some(stack) = self.cargo.get(slot).ok_or(FleetError::MissingSlot)? {
-            if !stack.stacks_with(&item) {
-                return Err(FleetError::InvalidItem);
-            }
-            item.quantity = stack
-                .quantity
-                .checked_add(item.quantity)
-                .ok_or(FleetError::InvalidItem)?;
-        }
-        check_item(&item)?;
-        Ok(item)
-    }
 }
 
 /// Trusted server proposals from the expected revision. Never deserialize a
@@ -164,44 +137,6 @@ pub struct Receipt {
     /// drive revision commits the simulated pose but ends at zero speed.
     pub state: DriveState,
     pub withdrawn: Option<InventoryEntry>,
-}
-
-/// Only a split stack needs to duplicate an item key.
-enum CargoEdit {
-    Deposit(usize, InventoryEntry),
-    Withdraw(usize, u32),
-}
-
-impl CargoEdit {
-    fn commit(
-        self,
-        row: &mut Vehicle,
-        tools: &mut HashMap<[u8; 16], VehicleId>,
-    ) -> Option<InventoryEntry> {
-        match self {
-            Self::Deposit(slot, item) => {
-                if let Some(tool) = item.instance {
-                    tools.insert(tool.uuid, row.id);
-                }
-                row.cargo[slot] = Some(item);
-                None
-            }
-            Self::Withdraw(slot, quantity) => {
-                let mut item = row.cargo[slot].take().expect("checked cargo");
-                if let Some(tool) = item.instance {
-                    tools.remove(&tool.uuid);
-                }
-                if quantity < item.quantity {
-                    row.cargo[slot] = Some(InventoryEntry {
-                        quantity: item.quantity - quantity,
-                        ..item.clone()
-                    });
-                    item.quantity = quantity;
-                }
-                Some(item)
-            }
-        }
-    }
 }
 
 pub struct Fleet {
@@ -308,129 +243,6 @@ impl Fleet {
         retire()?;
         commit();
         Ok(())
-    }
-
-    fn prepare_replace(
-        &mut self,
-        id: VehicleId,
-        expected: u64,
-        change: Change,
-        map: &Grid,
-        actors: &[[f32; 3]],
-    ) -> Result<impl FnOnce() -> Receipt + '_, FleetError> {
-        use FleetError::*;
-        let old = self.current(id, expected)?;
-        let revision = expected + 1;
-        let (mut state, mut assembly, mut driver) = (old.state, old.assembly, old.driver);
-        let mut cargo = None;
-        match change {
-            Change::Board(player) => {
-                if !(1..(1 << 31)).contains(&player) {
-                    return Err(InvalidDriver);
-                }
-                if driver.is_some() {
-                    return Err(SeatTaken);
-                }
-                if self.drivers.contains_key(&player) {
-                    return Err(AlreadyDriving);
-                }
-                assembly.check_pedal()?;
-                driver = Some(player);
-            }
-            Change::Leave(player) => {
-                if driver != Some(player) || self.drivers.get(&player) != Some(&id) {
-                    return Err(WrongDriver);
-                }
-                state = DriveState::parked(state.pose);
-                driver = None;
-            }
-            Change::Drive {
-                driver: player,
-                step,
-            } => {
-                if driver != Some(player) {
-                    return Err(WrongDriver);
-                }
-                assembly = step.assembly;
-                // A collision may disable a mounted axle at rest. Driving
-                // never installs or removes parts, even on an empty vehicle.
-                for slot in VehicleSlot::ALL {
-                    if old.assembly.durability(slot).is_some()
-                        != assembly.durability(slot).is_some()
-                    {
-                        return Err(Assembly(VehicleError::WrongPart));
-                    }
-                }
-                if step.state.speed_mm_s() != 0 || step.state.pose != old.state.pose {
-                    assembly.check_pedal()?;
-                }
-                state = step.state_for_revision(revision);
-            }
-            Change::Service(next) => {
-                old.require_parked()?;
-                if next.cargo_slots() == 0 && old.service_context().cargo_nonempty {
-                    return Err(Assembly(VehicleError::CargoNotEmpty));
-                }
-                assembly = next;
-            }
-            Change::Deposit { slot, item } => {
-                let item = old.deposit(slot, item)?;
-                if item
-                    .instance
-                    .is_some_and(|tool| self.tools.contains_key(&tool.uuid))
-                {
-                    return Err(DuplicateTool);
-                }
-                cargo = Some(CargoEdit::Deposit(slot, item));
-            }
-            Change::Withdraw { slot, quantity } => {
-                old.require_parked()?;
-                let item = old
-                    .cargo
-                    .get(slot)
-                    .and_then(Option::as_ref)
-                    .ok_or(MissingSlot)?;
-                if !(1..=item.quantity).contains(&quantity) {
-                    return Err(InvalidItem);
-                }
-                cargo = Some(CargoEdit::Withdraw(slot, quantity));
-            }
-        }
-        if revision > MAX_REVISION || (driver.is_some() && revision == MAX_REVISION) {
-            return Err(RevisionExhausted);
-        }
-        self.check_space(map, actors, Some(id), state.pose, driver.is_some())?;
-
-        let Self {
-            records,
-            spatial,
-            drivers,
-            tools,
-            ..
-        } = self;
-        let row = records.get_mut(&id).ok_or(NotFound)?;
-        // Nothing below this point can veto the action.
-        Ok(move || {
-            spatial.update(id, row.state.pose, state.pose);
-            if row.driver != driver {
-                if let Some(player) = row.driver {
-                    drivers.remove(&player);
-                }
-                if let Some(player) = driver {
-                    drivers.insert(player, id);
-                }
-            }
-            let withdrawn = cargo.and_then(|edit| edit.commit(row, tools));
-            row.revision = revision;
-            row.state = state;
-            row.assembly = assembly;
-            row.driver = driver;
-            Receipt {
-                revision,
-                state,
-                withdrawn,
-            }
-        })
     }
 
     /// Pair success with the prepared frame credit. Removing even the last
