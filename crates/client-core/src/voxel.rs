@@ -181,13 +181,11 @@ impl Client3d {
                 }
                 self.terrain.unload_column(column);
                 let blocks = &self.terrain.blocks;
-                let before = self.terrain.equipment.len();
-                self.terrain.equipment.retain(|_, device| {
-                    exa_simulation::equipment::occupied_cells(device)
-                        .iter()
-                        .any(|p| blocks.contains_key(&Grid::origin(*p)))
-                });
-                if before != self.terrain.equipment.len() {
+                if self
+                    .terrain
+                    .equipment
+                    .retain_in_sections(|origin| blocks.contains_key(&origin))
+                {
                     self.equipment_revision += 1;
                     self.equipment_geometry_revision += 1;
                 }
@@ -681,8 +679,13 @@ mod tests {
         });
         assert_eq!(m.terrain.equipment.len(), 1);
         // A spanning tank remains while one of its columns is still visible.
+        let revisions = (m.equipment_revision, m.equipment_geometry_revision);
         m.apply(ServerMessage::UnloadColumn { column: [0, 0] });
         assert_eq!(m.terrain.equipment.len(), 1);
+        assert_eq!(
+            (m.equipment_revision, m.equipment_geometry_revision),
+            revisions
+        );
         m.apply(ServerMessage::EquipmentState {
             revision: 2,
             devices: vec![],
@@ -702,10 +705,20 @@ mod tests {
             revision: 3,
             devices: vec![tank],
         });
-        for column in [[1, 0], [0, 1], [1, 1]] {
+        let (records, geometry) = (m.equipment_revision, m.equipment_geometry_revision);
+        for column in [[1, 0], [0, 1]] {
             m.apply(ServerMessage::UnloadColumn { column });
+            assert_eq!(
+                (m.equipment_revision, m.equipment_geometry_revision),
+                (records, geometry)
+            );
         }
+        m.apply(ServerMessage::UnloadColumn { column: [1, 1] });
         assert!(m.terrain.equipment.is_empty());
+        assert_eq!(
+            (m.equipment_revision, m.equipment_geometry_revision),
+            (records + 1, geometry + 1)
+        );
         m.apply(ServerMessage::Welcome3d {
             player_id: 2,
             seed: 0,
