@@ -12,6 +12,8 @@
 | 联机与本地服 | [Session](crates/client/src/session.rs) 持有[桌面](crates/native-desktop/src/main.rs)注入的[启动函数](crates/local-server/src/lib.rs)。[Connection](crates/client/src/session/connection.rs) 从 Offline 进入 Demo、Remote 或 Starting。只有 Starting 接受 Ready 并转 Local。停服进入 Saving，工作线程持锁到保存结束，再由 Finished 通知会话 | 已关闭的传输单独等待回收。保存期间迟到的 Ready 不得再发起连接 |
 | 权威服发送 | [交付策略](crates/server/src/voxel/delivery.rs)将关键回执和[整批快照](crates/server/src/voxel/live.rs)放入实时队列。远景独立排队。[QUIC 写入方](crates/server/src/network/mod.rs)优先取实时消息，时钟、分页和对应的世界快照连续写出 | 关键消息入队失败时终止该会话，独立信号能打断阻塞中的写入。[回环测试](crates/server/src/network/commands.rs)用 1 字节接收窗口验证终止与登出 |
 | 桌面接收 | [单一 FIFO](crates/client/src/network_client/inbox.rs)按完整帧入队。普通消息 256 槽，仅 `Chunk3d.blocks` 长度和容量均为 4096 时用独立的 392 槽，另留 1 槽给断开事件。[Session::tick](crates/client/src/session.rs) 每次合计最多取 256 个事件 | 出队释放对应额度。某类满时唯一读者等在当前消息，后帧不能越过。持续拥堵仍可能触发服务端慢端保护 |
+| 收到世界快照 | [帧校验与发布](crates/client-core/src/voxel/online/adoption.rs)准备场景、驾驶预测、私人回执和地面物品，全部通过后才确认输入、更新世界并重放 | 私人视图与车辆、对话请求流一起创建、延续或清除。任一候选失败时，旧帧、输入队列和确认序号保持不变 |
+| 发送请求 | 连接持有[七组独立编号](crates/client/src/session/requests.rs)，分别用于食水与护理、制作、工艺单元、供电供水、装配检查、蒸馏和铺管。客户端只在消息成功入队后推进发送编号 | 制作和供电供水还要跟进本人快照已处理的最大编号。换代重置制作编号，同一连接再次收到 Welcome 时保留发号进度。移动与容器 Ping 独立处理 |
 | 网络断开 | [QuicSession](crates/client/src/network_client.rs) 关闭接收端唤醒等待，停止信号可取消读写。发送端只发布一次终止事件，工作线程意外消失且未发终止时由轮询补报一次 | 队列暂空继续等。断线清空世界，不自动重发。新 Welcome 更新代次、清除请求和网格，沿用同一连接的请求序号 |
 | 出生与角色切换 | [WorldPhase](crates/client-core/src/voxel.rs) 从 AwaitWelcome 到 Loading，首次邻域就绪后进入 Playing 或 AwaitSuccessor。[Host::advance](crates/native-client/src/host.rs) 比较会话代次、阶段与生命状态 | 变化时重置世界操作与插值，当帧跳过移动。已就绪的角色仍受未知空间阻挡。死亡界面仍在线 |
 | 运动、飞行、纠正 | [Locomotion](crates/simulation/src/lib.rs) 从权威飞行和接地事实选择地面、空中或飞行规则。[预测队列](crates/client-core/src/voxel.rs) 入队后才预测，快照确认后重放。[Movement](crates/client/src/movement.rs) 插值 | `seq` 只确认已执行输入。飞行优先于接地，仍做碰撞。纠正与新生命不能从旧位置插值 |
@@ -85,6 +87,8 @@
 | 蒸馏计算 | [Design](crates/client/src/session/requests.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](crates/server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
 | 蒸馏草稿与建造 | [设计面板](crates/native-client/src/host/design.rs) 以已提交规格区分草稿、当前结果和过期图表 | 工艺参数变化显示上次结果。塔径仅改变建造几何。保存草稿和建造都不表示求解成功 |
 | 塔体设计温度 | [Summary](crates/native-client/src/host/design.rs) 从 Empty → Submitted → Completed。关页时从匹配报告取顶板、底板与再沸器温度 | 仅向完整设计匹配的规划塔显示设计值。编辑、重算、取消、观察到死亡、换代或会话重置时失效。沙盒即时复活若没有发布死亡或换代信息，客户端无从识别 |
+| 沙盒物料与热量交换 | [Exchange](crates/server/src/voxel/industry/exchange.rs)区分注水、装料、加减热和排空。核验玩家和目标后在设备与账目副本上试算 | 提交时一起更新设备、账目和修订，清除旧读数。任何一步拒绝均保留原值 |
+| 管路求解 | [端口拓扑](crates/process/src/process/topology.rs)按设备编号分组，组内使用局部索引。[求解器](crates/process/src/process/solver.rs)按水路、热回路或工艺单元选择路径，完成守恒检查后返回结果 | 路径按几何缓存，每步重新读取库存和控制。成员或几何不匹配时拒绝求解。新增设备可能造成并组，由权威服重建拓扑 |
 | 输送、稳态与暂停 | [Runtime](crates/server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | 提交前同时核对组身份与原始设备。失败保留事实。[OperatingState、ControlState、ReadingQuality](crates/model/src/equipment.rs) 分别描述运行、调节和读数质量 |
 | 设备读数 | [Instruments](crates/native-client/src/host/inspection/instruments.rs)按读数质量给出可用测量值、暂停和故障状态 | 零流量是有效读数。缺失时不补零，暂停或未知状态不得沿用旧液位 |
 
