@@ -1,7 +1,7 @@
 //! Spatial lookup is derived solely from occupied column footprints. Identity,
 //! inventory and control state stay in one ordered map, including at seams.
 use crate::equipment::{connected, ports, rack_compatible, EquipmentPort, Footprint};
-use exa_model::{Equipment, CHUNK_EDGE};
+use exa_model::{Equipment, CHUNK_EDGE, WORLD_LIMIT};
 use std::{
     collections::BTreeMap,
     ops::{Deref, DerefMut},
@@ -157,10 +157,22 @@ impl EquipmentStore {
     }
 
     pub fn port_connected(&self, id: u64, port: EquipmentPort) -> bool {
-        self.candidates(port.position, port.position)
-            .filter(|device| device.id != id)
-            .flat_map(ports)
-            .any(|other| connected(port, other))
+        let matches = |device: &Equipment| {
+            device.id != id
+                && ports(device)
+                    .into_iter()
+                    .any(|other| connected(port, other))
+        };
+        // Out-of-world drafts can lose half-cell precision. Keep the closed-face
+        // search for them, including both columns at a seam.
+        if port.position.iter().any(|p| p.abs() > WORLD_LIMIT as f32) {
+            return self.candidates(port.position, port.position).any(matches);
+        }
+        // An opposing port must belong to the cell just beyond this face.
+        let cell = std::array::from_fn(|i| {
+            (port.position[i] + port.normal[i] as f32 * 0.5).floor() as i32
+        });
+        self.at_cell(cell).any(matches)
     }
 }
 
@@ -168,7 +180,7 @@ impl EquipmentStore {
 mod tests {
     use super::*;
     use crate::grid::Grid;
-    use exa_model::EquipmentKind;
+    use exa_model::{ColumnDesign, EquipmentKind, TankSize, WORLD_HEIGHT};
 
     fn pump() -> Equipment {
         Equipment {
@@ -189,6 +201,153 @@ mod tests {
             pump_reversed: false,
             thermal: None,
             reading: None,
+        }
+    }
+
+    fn check_all_ports(store: &EquipmentStore) {
+        let all: Vec<_> = store
+            .values()
+            .flat_map(|device| ports(device).into_iter().map(|port| (device.id, port)))
+            .collect();
+        for &(id, port) in &all {
+            let expected = all
+                .iter()
+                .any(|&(other, candidate)| other != id && connected(port, candidate));
+            assert_eq!(store.port_connected(id, port), expected, "{id} {port:?}");
+        }
+    }
+
+    #[test]
+    fn connections_match_full_scan_for_every_face_across_seams() {
+        use EquipmentKind::*;
+        for kind in EquipmentKind::ALL {
+            for axis in 0..kind.axis_count() {
+                if kind == PipeRack && axis == 1 {
+                    continue;
+                }
+                for (origin, diameter) in [([-17, 15, -1], 6), ([16, 32, 16], 3)] {
+                    let device = Equipment {
+                        origin,
+                        kind,
+                        axis,
+                        tank_size: matches!(kind, Tank | Vessel).then_some(TankSize {
+                            diameter,
+                            height: 12,
+                        }),
+                        column_design: kind.is_column().then(|| ColumnDesign {
+                            diameter,
+                            ..Default::default()
+                        }),
+                        utility: kind.initial_utility(),
+                        thermal: kind.has_thermal_control().then(Default::default),
+                        ..pump()
+                    };
+                    assert!(device.valid());
+                    let mut store = EquipmentStore::default();
+                    store.insert(device.id, device.clone());
+                    check_all_ports(&store);
+                    for port in ports(&device) {
+                        let axis = port.normal.iter().position(|&n| n != 0).unwrap();
+                        let mut origin = port.position.map(|v| v.floor() as i32);
+                        if port.normal[axis] < 0 {
+                            origin[axis] -= 1;
+                        }
+                        let pipe = Equipment {
+                            id: 2 + u64::from(port.id),
+                            origin,
+                            kind: Pipe,
+                            axis: axis as u8,
+                            ..pump()
+                        };
+                        if axis != 1 {
+                            let rack = Equipment {
+                                id: pipe.id + 10,
+                                kind: PipeRack,
+                                ..pipe.clone()
+                            };
+                            store.insert(rack.id, rack);
+                            assert!(!store.port_connected(device.id, port));
+                        }
+                        store.insert(pipe.id, pipe);
+                        assert!(store.port_connected(device.id, port), "{kind:?} {port:?}");
+                    }
+                    check_all_ports(&store);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn connections_follow_same_column_replacements_and_cross_column_moves() {
+        let mut store = EquipmentStore::default();
+        let left = Equipment {
+            origin: [-1, 15, 0],
+            ..pump()
+        };
+        let port = ports(&left)[1];
+        store.insert(left.id, left.clone());
+        let mut elbow = crate::equipment::routed_pipe([0, 15, 0], [0, 3], 2, 1);
+        store.insert(elbow.id, elbow.clone());
+        check_all_ports(&store);
+        assert!(store.port_connected(1, port));
+        elbow.pipe_ends = Some([1, 3]);
+        store.insert(elbow.id, elbow.clone());
+        check_all_ports(&store);
+        assert!(!store.port_connected(1, port));
+        elbow.pipe_ends = Some([0, 3]);
+        elbow.origin[0] = 16;
+        let moved = Equipment {
+            origin: [15, 15, 0],
+            ..pump()
+        };
+        let moved_port = ports(&moved)[1];
+        store.replace([(1, moved), (2, elbow)].into());
+        check_all_ports(&store);
+        assert!(!store.port_connected(1, port));
+        assert!(store.port_connected(1, moved_port));
+        store.insert(left.id, left);
+        store.get_mut(&2).unwrap().origin[0] = 0;
+        check_all_ports(&store);
+        assert!(store.port_connected(1, port));
+        store.remove(&2);
+        check_all_ports(&store);
+        assert!(!store.port_connected(1, port));
+    }
+
+    #[test]
+    fn external_ports_match_only_exact_opposing_faces_even_at_world_limits() {
+        for origin in [
+            [-WORLD_LIMIT, 1, -WORLD_LIMIT],
+            [WORLD_LIMIT - 1, WORLD_HEIGHT - 1, WORLD_LIMIT - 1],
+            [(1 << 24) + 1, 1, 0], // A draft whose origin rounds to a column edge.
+        ] {
+            for axis in 0..3 {
+                let device = Equipment {
+                    origin,
+                    axis,
+                    ..pump()
+                };
+                let mut store = EquipmentStore::default();
+                store.insert(device.id, device.clone());
+                for port in ports(&device) {
+                    let probe = EquipmentPort {
+                        id: u8::MAX,
+                        circuit: u8::MAX,
+                        normal: port.normal.map(|n| -n),
+                        ..port
+                    };
+                    assert!(store.port_connected(99, probe));
+                    assert!(!store.port_connected(device.id, probe));
+                    for normal in [[0; 3], [1, 1, 0], [i32::MIN, 0, 0]] {
+                        assert!(!store.port_connected(99, EquipmentPort { normal, ..probe }));
+                    }
+                    for y in [probe.position[1] + 0.125, f32::NAN, f32::INFINITY] {
+                        let mut offset = probe;
+                        offset.position[1] = y;
+                        assert!(!store.port_connected(99, offset));
+                    }
+                }
+            }
         }
     }
 
