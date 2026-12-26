@@ -4,7 +4,7 @@
 
 [Windows 隔离回放](../../docs/r10/wgpu-window.md)支持窗口、离屏、四遍基准和进程资源采样。
 
-另见 [C1a 真机深度与可见标识验收](../../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
+独立的 `probe` 模式输出反向深度与整数实例标识附件，对所有原批次及追加固定编辑机位做逐像素 CPU 参考对照（见 [probes.rs](src/probes.rs) 与 [reference.rs](src/reference.rs)）。
 
 默认按分面布局上传地形。离屏程序在模式后添加 `--packed-terrain` 可将单个固体或水表面合并上传。
 
@@ -27,8 +27,7 @@ cargo +stable tree --locked --workspace --features exa-render-wgpu/gpu -i wgpu
 cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features gpu
 ```
 
-- 采用本机 stable 1.100.1 可编译的稳定 wgpu 31.0.1（包声明最低 Rust 1.87）。关闭默认特性，保留 std、Vulkan 和 WGSL。pollster 0.4.0 只驱动初始化，png 0.18.1 只编码截图。矩阵复用锁内 glam 0.33.12，字节转换复用 bytemuck 1.25.2。只用 exa-render-scene 默认库，无编译器、采集器或服务端依赖。无需 winit 或另一套异步运行时。
-- 本次锁文件增加实验包和 65 个依赖包记录，含非 Windows 目标的解析记录。已有包版本未升级，两处 rustc-hash 引用补版本消歧。前三个 tree 输出中没有以 `wgpu ` 或 `wgpu-` 开头的行。最后一条反查只有 exa-render-wgpu 引用 wgpu。
+- 采用稳定 wgpu 31.0.1（关闭默认特性，保留 std、Vulkan 和 WGSL），pollster 0.4.0 驱动初始化，png 0.18.1 编码截图，矩阵与字节转换复用工作区 glam 与 bytemuck。只依赖 `exa-render-scene` 默认库，无编译器、采集器或服务端依赖，也无需 winit 或异步运行时。前三个 tree 输出均不含 `wgpu`，反查工作区时本包独立于正式桌面与独立服。
 
 ## 真机复跑
 

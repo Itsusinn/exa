@@ -1,4 +1,4 @@
-// Fixed scene exposure and white point of one. Hill fit, see docs/r10/native-quality.md.
+// Fixed scene exposure and white point of one (Hill ACES fit).
 @group(0) @binding(0) var scene: texture_2d<f32>;
 
 @vertex fn triangle(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4f {

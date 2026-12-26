@@ -1,5 +1,5 @@
-//! Independent single-thread control. See docs/r10/mesh-cpu.md for the
-//! whitespace table exported from verified compiler output and A2 boundaries.
+//! Independent single-thread control; reads the whitespace job table exported
+//! from verified compiler output and A2 sample boundaries.
 use super::*;
 use std::{env, fs, time::Instant};
 

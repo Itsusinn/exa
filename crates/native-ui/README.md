@@ -91,9 +91,7 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib inven
 cargo +stable test --offline --locked --jobs 2 --release -p exa-native-ui --lib inventory::tests::online::aid::natural_bandage_and_reopen -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-[实测驱动](src/inventory/tests/online/aid.rs)在生存新档靠近敌人，受伤后经控制器发送 `/spawn`。按 1280×800、1.25 倍检查六个部位的完整字框，用文字中心按放，验证取消、跳跃打断、键盘选择和再次包扎。两次中断不扣物品，治疗仅扣第九格一件绷带。短休后左腿损伤由 16 降至 12，HP 增加一。停服后核两把锁，重开核身份、来源、所有背包格和六处伤情，确认没有残留治疗和旧回执。
-
-Linux Release 记录见 `target/linux-r10/aid-xizGotm0/first-aid.log`，一项通过。追加七组连续两帧完整字框检查后，`target/linux-r10/aid-uZA7tbAL/first-aid.log` 精确复验一项通过。测试直接提交聊天命令，覆盖生产 egui 排版和本机 TLS/QUIC。日志编辑、实窗呈现、真实指针和显卡读回另验。
+[实测驱动](src/inventory/tests/online/aid.rs)在生存新档靠近敌人，受伤后经控制器发送 `/spawn`。按 1280×800、1.25 倍检查六个部位的完整字框，用文字中心按放，验证取消、跳跃打断、键盘选择和再次包扎。两次中断不扣物品，治疗仅扣第九格一件绷带。短休后左腿损伤由 16 降至 12，HP 增加一。停服后核两把锁，重开核身份、来源、所有背包格和六处伤情，确认没有残留治疗和旧回执。测试直接提交聊天命令，覆盖生产 egui 排版和本机 TLS/QUIC；日志编辑、实窗呈现、真实指针和显卡读回另验。
 
 ## 随身制作与职业
 
@@ -468,9 +466,7 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 ### 物品名称高度
 
-格子和拖动标记按当前字体排版单行名称。若实际行高超出名称区，按高度比例缩小再核对，至多调整两次。保持原图标、数字、耐久条和交互区，过长名称仍可省略。使用系统中文字体运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --features gpu --lib icons::tests::same_name_cells_keep_distinct_meshes_and_readable_numbers -- --exact --test-threads=1`，核对 0.8、1、1.1、1.25、1.5 和 2 倍的同名物品、读数和图标。
-
-`target/linux-r10/menu-full-1798139784947277578` 的 Noto Sans CJK 字体在 1 倍下行高 20 点，原有 17.55 点可用高度不足。修后 `menu-full-1798139858394558815` 的界面普通测试 110 项通过、20 项忽略，另核无系统字体菜单 14 项和主机回环 5 项。该轮只核字框和网格，尚需实窗复测。
+格子和拖动标记按当前字体排版单行名称。若实际行高超出名称区，按高度比例缩小再核对，至多调整两次。保持原图标、数字、耐久条和交互区，过长名称仍可省略。使用系统中文字体运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --features gpu --lib icons::tests::same_name_cells_keep_distinct_meshes_and_readable_numbers -- --exact --test-threads=1`，核对 0.8、1、1.1、1.25、1.5 和 2 倍下的同名物品字框、读数和图标。
 
 ## 物品名称和分类
 
@@ -484,9 +480,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inventory::tests::online::survival_pointer_transfer_and_publication -- --ignored --exact --nocapture --test-threads=1
 ```
 
-- `catalog-1798140264512518497` 四库分别通过 122、130、116、112 项。改名目录覆盖 31 方块、16 设备、3 工具、13 补给。核对五种车件、泵和四种公用设备、快捷栏提示淡出、部分计量、999 件容器、原名回执和翻译回执拒绝。
-- `vulkan-1798140345705699713/catalog` 使用 RADV 集显和 Noto Sans CJK，六档各画 63 个已知格和一个同名旧轮轴，交替使用 RGBA 和 BGRA sRGB。逐图 64 种不同图标，192 个文字区均有像素，未发生字形缺失或省略。0.8 倍下图标、格号、数量或耐久、名称各区最少 108、19、36、45 个前景像素。人工复看 1.25 倍图。只核格子，未验 Windows 原生字体、实窗缩放或独显专项。
-- `inventory-1798140359921377435` 生存回环用虚拟键鼠拆并绷带、饮水、存入撬棍并拖回第 13 格，保留实例和耐久。桌面普通测试及 Windows GNU 交叉检查见 `desktop-check-1798140361416009958`。完整布局矩阵和实窗操作仍待验。
+上述三项分别验证四库物品分类/旧物品回执拒绝、六档缩放下 RGBA/BGRA 图集的 64 种图标与 192 个文字区像素覆盖，以及生存回环中的绷带拆并、饮水和撬棍存取实例保留。完整布局矩阵与 Windows 实窗操作仍待验。
 
 ## 生存 HUD 和面板缩放
 
@@ -497,14 +491,10 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inventory::tests::online::scales::panel_navigation -- --ignored --exact --nocapture --test-threads=1
 ```
 
-800×500、1280×720、1280×800、2560×1600 各配自动、100%、110%、125%。使用原生 `pixels_per_point` 和系统 DPI 1，物理尺寸与旧版一致，逻辑画布按原生适配规则计算。Noto Sans CJK VF 字体集合首面，文件 SHA-256 为 `d3d8256cdec8dbcb3552284bc6b20c734dd60c2ee9df83b5758e34807c4bac32`。
+800×500、1280×720、1280×800、2560×1600 各配自动、100%、110%、125%（共 16 组）：
 
-- `hud-1798140482556546362` 在小窗复现生命值行高 22 超出约 20.3 个逻辑点。HUD 和物品名共用实际行高测量。后两轮 `hud-1798140500582742318`、`hud-1798140524480629332` 暴露测试直接比较浮点坐标和未使用 egui 画布舍入的问题。前者断言退出时另有未处理纹理变更，现由 CPU 测试在检查形状前清空。全部原记录保留。
-- `hud-1798140669498681807` 以合成状态走生产布局，核第 9 代第 21 天 23:59、飞行、低血量条、耐久 1/60、失温、庇护、短休、失温与流血优先、面板警告留白、日志和未知死因。准星用虚拟捕获和指定预览，核居中、障碍斜叉、建造十字和常态圆点。
-- `inventory-1798140701794753659` 在新生存世界实连 TLS QUIC。每组点选六种筛选，遍历背包页 36 格、身体页 6 个部位、出生箱页 60 格，检查滚动后命中区、悬停位置及背包未变，逐轮开关箱，最后正常停服。小窗允许滚动，未断言全部控件同时可见。
-- `menu-full-1798140678537182870` 严格 Clippy、普通界面测试 112 项、无系统字体菜单 14 项、host_quic 5 项通过。共用排版后 `vulkan-1798140733746844980` 复核六档物品格均通过。与改动前六图逐通道比较，1.25 倍图有两个图标像素绿色通道 51 → 55，其余像素一致。
-
-仍缺 Windows 窗口、物理 DPI 变化、真实图形交互。egui 每帧生成绘制指令。
+- `survival_overlay` 以合成状态驱动生产布局，核对低血量条、工具耐久警告、失温与流血并发优先级、面板警告留白、行动记录、死亡页与准星居中形态。
+- `panel_navigation` 在新生存世界实连 TLS QUIC，每组点选六种筛选，遍历背包 36 格、身体 6 个部位和出生箱 60 格，检查滚动后命中区、悬停位置及背包不变，最后正常停服。Windows 实窗与物理 DPI 切换另验。
 
 ### 自然急救 Vulkan 回读
 
@@ -515,6 +505,4 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --features gpu -
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::aid::stopped_ui_aid -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-在流血、取消、移动打断、包扎中、止血、短休结束和同身份重开七处，先核对连续两帧的四个中文文字框，再按 1280×800、1.25 倍回读。每组保留原图和仅移除四条文字的对照图。文字框须完整在屏内、互不重叠，且每框至少 51 个像素有一个 RGB 通道差值大于 32。普通排版回归仍强制重复布局，录制时让 egui 自行决定布局次数。
-
-Linux `target/linux-r10/aid-Us5lUQct` 使用 RADV 集显与 Noto Sans CJK SC，14 图中 28 处差异为 516–2299 像素。独立复读 11 个文件，左腿损伤 12、已包扎无流血、HP 96，两把锁已释放。蓝底离屏检查只验证文字对画面的贡献，未逐字识别，也未覆盖 Windows 实窗和世界背景。
+在流血、取消、移动打断、包扎中、止血、短休结束和同身份重开七处，先核对连续两帧的四个中文文字框，再按 1280×800、1.25 倍回读原图与仅移除四条文字的对照图（文字框须完整在屏内、互不重叠且每框至少 51 个像素存在超过 32 的通道差），停服审计独立复读 11 个存档文件、左腿包扎状态及双锁释放。蓝底离屏检查只验证文字像素贡献，未覆盖 Windows 实窗与世界背景。
