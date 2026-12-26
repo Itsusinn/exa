@@ -1,5 +1,8 @@
 //! Protocol 37 QUIC ground delivery and Session publication boundaries.
 
+#[path = "support/loopback.rs"]
+mod loopback;
+
 use exa_client::session::Session;
 use exa_protocol::{
     frontier::{
@@ -11,10 +14,7 @@ use exa_protocol::{
     },
     Actor3d, Body, ClientMessage, GameMode, GroundItem3d, ServerMessage, Snapshot3d,
 };
-use exa_server::{
-    network::{make_server_endpoint, serve_endpoint},
-    voxel::VoxelWorld,
-};
+use exa_server::{network::make_server_endpoint, voxel::VoxelWorld};
 use std::{
     fs,
     path::PathBuf,
@@ -24,7 +24,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::Mutex;
 
 const PLAYER: u32 = 71;
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -285,12 +285,7 @@ async fn normal_voxel_server_session_receives_ground_and_reconnects_same_identit
     let save = isolated_path("real-world-save").with_extension("bin");
     let world = VoxelWorld::open_or_create(&save, GameMode::Survival)?;
     let manager = Arc::new(Mutex::new(world));
-    let (endpoint, certificate) = make_server_endpoint("127.0.0.1:0".parse()?)?;
-    let address = endpoint.local_addr()?;
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-        let _ = stopped.await;
-    }));
+    let (address, certificate, server) = loopback::Server::start(manager.clone());
 
     let mut session = session_for(address, &certificate, "real-world")?;
     pump_until(&mut session, |s| {
@@ -335,8 +330,7 @@ async fn normal_voxel_server_session_receives_ground_and_reconnects_same_identit
     assert!(online.private().is_some());
     assert!(!session.model.ground_items().is_empty());
 
-    let _ = stop.send(());
-    server.await??;
+    server.shutdown().await;
     Ok(())
 }
 
@@ -634,12 +628,7 @@ async fn authoritative_sandbox_delivers_every_ground_row_and_advances() -> anyho
         None => (VoxelWorld::new(12345)?, 1),
     };
     let manager = Arc::new(Mutex::new(world));
-    let (endpoint, certificate) = make_server_endpoint("127.0.0.1:0".parse()?)?;
-    let address = endpoint.local_addr()?;
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
-        let _ = stopped.await;
-    }));
+    let (address, certificate, server) = loopback::Server::start(manager);
     let mut session = session_for(address, &certificate, "sandbox")?;
     pump_until(&mut session, |s| {
         s.model.online().is_some_and(|o| o.tick().is_some())
@@ -669,7 +658,6 @@ async fn authoritative_sandbox_delivers_every_ground_row_and_advances() -> anyho
         session.model.online().unwrap().tick().unwrap()
     );
     session.disconnect();
-    let _ = stop.send(());
-    server.await??;
+    server.shutdown().await;
     Ok(())
 }

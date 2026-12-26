@@ -104,12 +104,7 @@ async fn survival_recipe_login_and_private_profession_over_verified_quic() {
         let world = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&root.join("world.bin"), GameMode::Survival).unwrap(),
         ));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, world.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(world.clone());
 
         let mut alice = connect_session(&root, address, &cert).await;
         let alice_id = alice.model.player_id;
@@ -188,8 +183,7 @@ async fn survival_recipe_login_and_private_profession_over_verified_quic() {
             alice.tick();
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        stop.send(()).unwrap();
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("crafting QUIC timeout");

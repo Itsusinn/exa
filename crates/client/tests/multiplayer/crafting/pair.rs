@@ -170,12 +170,7 @@ impl Fixture {
         let world = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&self.root.join("world.bin"), GameMode::Survival).unwrap(),
         ));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, world.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(world.clone());
         let alice = connect_session(&self.root, address, &cert).await;
 
         let (client, bob) = connect_endpoint(address, cert).await.unwrap();
@@ -193,7 +188,6 @@ impl Fixture {
             bob,
             client,
             world,
-            stop,
             server,
         };
         pair.until("both grounded and mutually visible", |p| {
@@ -223,8 +217,7 @@ pub(super) struct Pair {
     bob: quinn::Connection,
     client: quinn::Endpoint,
     world: Arc<Mutex<VoxelWorld>>,
-    stop: oneshot::Sender<()>,
-    server: tokio::task::JoinHandle<anyhow::Result<()>>,
+    server: loopback::Server,
 }
 
 impl Pair {
@@ -336,8 +329,7 @@ impl Pair {
         }
         self.bob.closed().await;
         self.client.wait_idle().await;
-        self.stop.send(()).unwrap();
-        self.server.await.unwrap().unwrap();
+        self.server.shutdown().await;
         assert_eq!(self.world.lock().await.player_count(), 0);
         assert!(!self.alice.connected() && !self.alice.shutdown_pending());
     }

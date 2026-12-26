@@ -1,12 +1,13 @@
 //! Real QUIC lifecycle coverage for the separate bounded design worker.
+
+#[path = "support/loopback.rs"]
+mod loopback;
+
 use exa_client::network_client::{connect_endpoint, read_message, write_message};
 use exa_protocol::*;
-use exa_server::{
-    network::{make_server_endpoint, serve_endpoint},
-    voxel::VoxelWorld,
-};
+use exa_server::voxel::VoxelWorld;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::Mutex;
 
 #[derive(Default)]
 struct Observations {
@@ -116,13 +117,8 @@ impl Peer {
 #[tokio::test]
 async fn design_session_does_not_keep_authority_removed_player_stream_alive() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let world = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let authority = tokio::spawn(serve_endpoint(endpoint, world.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, authority) = loopback::Server::start(world.clone());
         let mut peer = Peer::connect(address, cert, 74).await;
         peer.design(
             1,
@@ -140,12 +136,9 @@ async fn design_session_does_not_keep_authority_removed_player_stream_alive() {
             .await
             .expect("design service held the player reply channel alive after authority removal");
         peer.close().await;
-        let _ = stop.send(());
-        tokio::time::timeout(Duration::from_secs(3), authority)
+        tokio::time::timeout(Duration::from_secs(3), authority.shutdown())
             .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+            .expect("design server did not shut down");
     })
     .await
     .unwrap();
@@ -154,13 +147,8 @@ async fn design_session_does_not_keep_authority_removed_player_stream_alive() {
 #[tokio::test]
 async fn design_requests_cancel_complete_and_do_not_block_authoritative_inputs() {
     tokio::time::timeout(Duration::from_secs(90), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let world = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let authority = tokio::spawn(serve_endpoint(endpoint, world.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, authority) = loopback::Server::start(world.clone());
         let mut alice = Peer::connect(address, cert.clone(), 71).await;
         let mut bob = Peer::connect(address, cert, 72).await;
 
@@ -261,8 +249,7 @@ async fn design_requests_cancel_complete_and_do_not_block_authoritative_inputs()
         assert_eq!(alice.report(request, true).await, result);
         alice.close().await;
         bob.close().await;
-        let _ = stop.send(());
-        authority.await.unwrap().unwrap();
+        authority.shutdown().await;
     })
     .await
     .unwrap();
@@ -271,13 +258,8 @@ async fn design_requests_cancel_complete_and_do_not_block_authoritative_inputs()
 #[tokio::test]
 async fn design_disconnect_cancels_work_and_new_session_cannot_receive_old_results() {
     tokio::time::timeout(Duration::from_secs(90), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let world = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let authority = tokio::spawn(serve_endpoint(endpoint, world.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, authority) = loopback::Server::start(world.clone());
         let mut first = Peer::connect(address, cert.clone(), 73).await;
         first
             .design(
@@ -324,8 +306,7 @@ async fn design_disconnect_cancels_work_and_new_session_cannot_receive_old_resul
             "Distillation request {request:?} did not complete"
         );
         reopened.close().await;
-        let _ = stop.send(());
-        authority.await.unwrap().unwrap();
+        authority.shutdown().await;
     })
     .await
     .unwrap();

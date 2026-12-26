@@ -4,10 +4,7 @@ use exa_client::network_client::{
     connect_endpoint, read_message, write_message, NetworkEvent, QuicSession, Transport,
 };
 use exa_protocol::*;
-use exa_server::{
-    network::{make_server_endpoint, serve_endpoint},
-    voxel::VoxelWorld,
-};
+use exa_server::{network::make_server_endpoint, voxel::VoxelWorld};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{oneshot, Mutex};
 
@@ -82,6 +79,12 @@ async fn client_frames_match_length_prefixed_quic_peer() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     })
     .await?
+}
+
+fn identity_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/network-identities")
+        .join(format!("{}.uuid", uuid::Uuid::new_v4()))
 }
 
 fn world_path(suite: &str) -> std::path::PathBuf {
@@ -1586,9 +1589,7 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
 async fn quic_transport_delivers_3d_snapshots_and_closes_remote_session() {
     let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
     let (address, cert, server) = loopback::Server::start(manager.clone());
-    let identity = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/network-identities")
-        .join(format!("{}.uuid", uuid::Uuid::new_v4()));
+    let identity = identity_path();
     let mut session =
         QuicSession::connect_identity(address, "adapter".into(), cert, identity).unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1747,23 +1748,16 @@ async fn old_protocol_cannot_join_the_3d_world() {
 
 #[tokio::test]
 async fn wrong_certificate_is_rejected_and_missing_file_surfaces_asynchronously() {
-    let (endpoint, _) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = endpoint.local_addr().unwrap();
     let (_other, wrong_cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
     let manager = Arc::new(Mutex::new(VoxelWorld::new(1).unwrap()));
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-        let _ = stopped.await;
-    }));
+    let (address, _, server) = loopback::Server::start(manager.clone());
     assert!(connect_endpoint(address, wrong_cert).await.is_err());
     assert_eq!(manager.lock().await.player_count(), 0);
     let mut transport = QuicSession::connect_file_identity(
         address,
         "missing".into(),
         format!("target/nonexistent-certificate-{}.der", std::process::id()),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/network-identities")
-            .join(format!("{}.uuid", uuid::Uuid::new_v4())),
+        identity_path(),
     )
     .unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -1778,8 +1772,7 @@ async fn wrong_certificate_is_rejected_and_missing_file_surfaces_asynchronously(
     .await
     .unwrap();
     drop(transport);
-    let _ = stop.send(());
-    server.await.unwrap().unwrap();
+    server.shutdown().await;
 }
 
 #[tokio::test]

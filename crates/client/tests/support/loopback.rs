@@ -24,7 +24,11 @@ impl Server {
         (address, cert, Self { stop, task })
     }
     pub async fn shutdown(self) {
-        let _ = self.stop.send(());
-        self.task.await.unwrap().unwrap();
+        let notified = self.stop.send(());
+        self.task
+            .await
+            .expect("loopback task panicked")
+            .expect("loopback server failed");
+        notified.expect("loopback server exited before shutdown");
     }
 }
