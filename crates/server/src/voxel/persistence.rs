@@ -162,15 +162,12 @@ impl VoxelWorld {
                 Ok::<_, anyhow::Error>((record.restore()?, record.health, record.rotation))
             })
             .transpose()?;
-        let saved_life = self.survival.lives.get(&uuid).copied();
-        let life = saved_life.unwrap_or_default();
-        let saved_needs = self.survival.bodies.get(&uuid).copied();
+        let profile = self.survival.profile(&uuid)?;
         anyhow::ensure!(
-            self.mode != GameMode::Survival
-                || (restored.is_some() == saved_needs.is_some()
-                    && restored.is_some() == saved_life.is_some()),
+            self.mode != GameMode::Survival || restored.is_some() == profile.is_some(),
             "survival profile mismatch"
         );
+        let life = profile.as_ref().map(|p| p.life).unwrap_or_default();
         anyhow::ensure!(life.generation > 0, "invalid character generation");
         let saved_position = restored.as_ref().and_then(|((body, _), health, _)| {
             (life.died_at.is_some()
@@ -196,32 +193,9 @@ impl VoxelWorld {
         } else {
             player::Character::spawn(life, PlayerInventory::default(), position)
         };
-        let mut cooldowns = needs::Cooldowns::default();
-        if let Some(saved) = saved_needs {
-            (character.needs, cooldowns) = saved.restore();
-            character.recovery = *self
-                .survival
-                .recovery
-                .get(&uuid)
-                .context("missing recovery record")?;
-            character.thermal = *self
-                .survival
-                .thermal
-                .get(&uuid)
-                .context("missing thermal record")?;
-            character.injuries = *self
-                .survival
-                .injuries
-                .get(&uuid)
-                .context("missing injury record")?;
-            character.progression = self
-                .survival
-                .progression
-                .get(&uuid)
-                .context("missing progression record")?
-                .clone();
-            character.death_cause = self.survival.deaths.get(&uuid).map(|d| d.1);
-        }
+        let cooldowns = profile
+            .map(|p| p.restore(&mut character))
+            .unwrap_or_default();
         Ok((character, cooldowns))
     }
 

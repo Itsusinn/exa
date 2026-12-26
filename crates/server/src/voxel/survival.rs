@@ -6,6 +6,7 @@ mod actions;
 pub(crate) use actions::commit_swing;
 mod driver_death;
 mod maps;
+mod profile;
 #[cfg(test)]
 mod utility_tests;
 
@@ -43,25 +44,6 @@ pub(super) struct SurvivalArchive {
 type Profiles<T> = BTreeMap<[u8; 16], T>;
 
 impl SurvivalArchive {
-    pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
-        self.lives.insert(uuid, p.character.life);
-        self.progression
-            .insert(uuid, p.character.progression.clone());
-        if let Some(cause) = p.character.death_cause {
-            self.deaths
-                .insert(uuid, (p.character.life.generation, cause));
-        } else {
-            self.deaths.remove(&uuid);
-        }
-        self.injuries.insert(uuid, p.character.injuries);
-        self.thermal.insert(uuid, p.character.thermal);
-        self.bodies.insert(
-            uuid,
-            needs::SavedNeeds::capture(p.character.needs, p.profile.cooldowns),
-        );
-        self.recovery.insert(uuid, p.character.recovery);
-    }
-
     pub(super) fn validate<'a>(
         &self,
         players: impl ExactSizeIterator<Item = &'a PlayerData>,
@@ -85,53 +67,9 @@ impl SurvivalArchive {
             "survival profile count mismatch"
         );
         for player in players {
-            let life = self
-                .lives
-                .get(&player.uuid)
-                .context("missing character life")?;
-            anyhow::ensure!(
-                self.progression
-                    .get(&player.uuid)
-                    .is_some_and(|p| p.generation() == life.generation),
-                "missing or mismatched character progression"
-            );
-            anyhow::ensure!(
-                self.bodies
-                    .get(&player.uuid)
-                    .is_some_and(|n| n.valid(*life, clock))
-                    && self
-                        .injuries
-                        .get(&player.uuid)
-                        .is_some_and(|i| i.valid(*life))
-                    && self
-                        .thermal
-                        .get(&player.uuid)
-                        .is_some_and(|t| t.valid(*life))
-                    && self
-                        .recovery
-                        .get(&player.uuid)
-                        .is_some_and(|r| r.valid(*life))
-                    && self.deaths.get(&player.uuid).map(|d| d.0)
-                        == life.died_at.map(|_| life.generation)
-                    && life.generation > 0
-                    && life.died_at.is_none_or(|at| at <= clock)
-                    && (player.health == 0.0) == life.died_at.is_some()
-                    && (life.died_at.is_none()
-                        || (player.inventory.is_empty()
-                            && valid_position(player.pos.map(|x| x as f32)))),
-                "invalid character life or dead inventory"
-            );
-            if let Some((_, cause)) = self.deaths.get(&player.uuid) {
-                let (body, _) = self.bodies[&player.uuid].restore();
-                let wounds = self.injuries[&player.uuid];
-                let consistent = match cause {
-                    DeathCause::Unknown | DeathCause::OutOfWorld => true,
-                    DeathCause::Combat | DeathCause::BloodLoss => wounds.bleeding(),
-                    DeathCause::Hypothermia => self.thermal[&player.uuid].cold() == Cold::Severe,
-                    DeathCause::Starvation | DeathCause::Dehydration => body.matches_death(*cause),
-                };
-                anyhow::ensure!(consistent, "death cause conflicts with final body state");
-            }
+            self.profile(&player.uuid)?
+                .context("missing character life")?
+                .validate(player, clock)?;
         }
         let mut ids = BTreeSet::new();
         let registry = crate::items::registry()?;
