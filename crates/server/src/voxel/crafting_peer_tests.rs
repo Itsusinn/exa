@@ -312,7 +312,7 @@ fn audit_world(
         let life = survival.lives[&uuid];
         assert_eq!(life.generation, gen);
         assert!(life.died_at.is_none());
-        let progress = &survival.progression.as_ref().unwrap()[&uuid];
+        let progress = &survival.progression[&uuid];
         assert_eq!(progress.generation(), gen);
         assert_eq!(
             progress.profession(),

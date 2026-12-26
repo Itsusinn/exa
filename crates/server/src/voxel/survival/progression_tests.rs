@@ -98,16 +98,20 @@ fn online_and_offline_progression_resets_only_on_successful_succession() {
     assert_eq!(w.players[&6].character.progression, bob);
     w.save(&path).unwrap();
     let reopened = VoxelWorld::load(&path).unwrap();
-    let records = reopened.survival.progression.unwrap();
+    let records = reopened.survival.progression;
     assert_eq!(records, Profiles::from([([1; 16], second), ([2; 16], bob)]));
 }
 
 fn rejected(path: &Path, bytes: &[u8]) -> String {
     fs::write(path, bytes).unwrap();
+    let before = crate::archive_io::snapshot_files(path.parent().unwrap());
     let err = VoxelWorld::open_or_create(path, GameMode::Sandbox)
         .err()
         .expect("bad save accepted");
-    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(
+        crate::archive_io::snapshot_files(path.parent().unwrap()),
+        before
+    );
     format!("{err:#}")
 }
 
@@ -118,18 +122,27 @@ fn empty_survival_requires_a_map_and_sandbox_rejects_survival() {
     let mut w = VoxelWorld::fixture(1);
     w.mode = GameMode::Survival;
     w.save(&path).unwrap();
-    let mut save = manifest(&path);
-    let a = save.survival.as_mut().unwrap();
-    assert_eq!(a.progression, Some(Profiles::new()));
-    assert_eq!(rmp_serde::to_vec(a).unwrap()[0], 0x9a);
+    let save = manifest(&path);
+    let a = save.survival.as_ref().unwrap();
+    assert!(a.progression.is_empty());
+    let encoded = rmp_serde::to_vec(a).unwrap();
+    assert_eq!(
+        encoded,
+        [0x9a, 0x80, 0, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80]
+    );
     let mut loaded = VoxelWorld::load(&path).unwrap();
     login(&mut loaded, 1, 1);
     assert_eq!(
         loaded.players[&1].character.progression,
         Progression::new(1).unwrap()
     );
-    save.survival.as_mut().unwrap().progression = None;
-    rejected(&path, &encode(&save));
+    let mut bytes = encode(&save);
+    let start = bytes
+        .windows(encoded.len())
+        .position(|s| s == encoded)
+        .unwrap();
+    bytes[start + encoded.len() - 1] = 0xc0;
+    rejected(&path, &bytes);
 
     let sandbox = dir.path().join("sandbox.bin");
     let mut w = VoxelWorld::fixture(1);
@@ -144,7 +157,7 @@ fn empty_survival_requires_a_map_and_sandbox_rejects_survival() {
 
 // MessagePack maps can repeat a key even though the in-memory BTreeMaps cannot.
 #[test]
-fn every_survival_map_rejects_a_repeated_key_before_loading() {
+fn every_survival_map_rejects_nil_and_repeated_keys_before_loading() {
     use serde::de::IgnoredAny;
     use std::io::Cursor;
 
@@ -164,7 +177,6 @@ fn every_survival_map_rejects_a_repeated_key_before_loading() {
         .unwrap();
     let mut cursor = Cursor::new(bytes.as_slice());
     cursor.set_position((start + 1) as u64);
-    let mut accepted = Vec::new();
     for field in [
         "lives",
         "last_id",
@@ -195,25 +207,12 @@ fn every_survival_map_rejects_a_repeated_key_before_loading() {
             &bytes[begin + 1..],
         ]
         .concat();
-        fs::write(&path, &corrupt).unwrap();
-        let before = crate::archive_io::snapshot_files(dir.path());
-        match VoxelWorld::open_or_create(&path, GameMode::Sandbox) {
-            Ok(_) => accepted.push(field),
-            Err(error) => assert!(
-                format!("{error:#}").contains("duplicate"),
-                "{field}: {error:#}"
-            ),
-        }
-        assert_eq!(
-            crate::archive_io::snapshot_files(dir.path()),
-            before,
-            "{field}"
-        );
+        let error = rejected(&path, &corrupt);
+        assert!(error.contains("duplicate"), "{field}: {error}");
+        let end = cursor.position() as usize;
+        let nil = [&bytes[..begin], &[0xc0], &bytes[end..]].concat();
+        rejected(&path, &nil);
     }
-    assert!(
-        accepted.is_empty(),
-        "accepted duplicate keys in {accepted:?}"
-    );
     fs::write(&path, &bytes).unwrap();
     VoxelWorld::load(&path).unwrap();
     assert_eq!(fs::read(path).unwrap(), bytes);
@@ -231,13 +230,13 @@ fn bad_progression_never_loads_or_replaces_committed_facts() {
     assert!(w.save(&path).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
     w.players.get_mut(&1).unwrap().character.progression = Progression::new(1).unwrap();
-    w.survival.progression.as_mut().unwrap().clear();
+    w.survival.progression.clear();
     assert!(w.save(&path).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
 
     let save = manifest(&path);
     let a = save.survival.as_ref().unwrap();
-    let records = a.progression.as_ref().unwrap();
+    let records = &a.progression;
     let map = rmp_serde::to_vec(records).unwrap();
     let mut towns = rmp_serde::to_vec(&save.towns).unwrap();
     towns.extend(rmp_serde::to_vec(&save.frontier).unwrap());

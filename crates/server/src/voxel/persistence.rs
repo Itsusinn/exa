@@ -202,34 +202,25 @@ impl VoxelWorld {
             character.recovery = *self
                 .survival
                 .recovery
-                .as_ref()
-                .and_then(|records| records.get(&uuid))
+                .get(&uuid)
                 .context("missing recovery record")?;
             character.thermal = *self
                 .survival
                 .thermal
-                .as_ref()
-                .and_then(|records| records.get(&uuid))
+                .get(&uuid)
                 .context("missing thermal record")?;
             character.injuries = *self
                 .survival
                 .injuries
-                .as_ref()
-                .and_then(|records| records.get(&uuid))
+                .get(&uuid)
                 .context("missing injury record")?;
             character.progression = self
                 .survival
                 .progression
-                .as_ref()
-                .and_then(|records| records.get(&uuid))
+                .get(&uuid)
                 .context("missing progression record")?
                 .clone();
-            character.death_cause = self
-                .survival
-                .deaths
-                .as_ref()
-                .and_then(|records| records.get(&uuid))
-                .map(|d| d.1);
+            character.death_cause = self.survival.deaths.get(&uuid).map(|d| d.1);
         }
         Ok((character, cooldowns))
     }

@@ -10,12 +10,6 @@ pub(super) fn profiles<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d.deserialize_map(Unique("duplicate profile UUID", PhantomData))
 }
 
-pub(super) fn required_profiles<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<Profiles<T>>, D::Error> {
-    profiles(d).map(Some)
-}
-
 pub(super) fn coordinates<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<BTreeMap<[i32; 2], T>, D::Error> {

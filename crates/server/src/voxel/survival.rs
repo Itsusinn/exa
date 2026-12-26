@@ -16,57 +16,50 @@ struct Bag {
     stacks: Vec<InventoryEntry>,
 }
 
+/// World v29 requires all nine maps, even before the first login.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct SurvivalArchive {
     #[serde(deserialize_with = "maps::profiles")]
-    pub(super) lives: BTreeMap<[u8; 16], CharacterLife>,
+    pub(super) lives: Profiles<CharacterLife>,
     last_id: u64,
     #[serde(deserialize_with = "maps::coordinates")]
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
     #[serde(deserialize_with = "maps::profiles")]
-    pub(super) bodies: BTreeMap<[u8; 16], needs::SavedNeeds>,
+    pub(super) bodies: Profiles<needs::SavedNeeds>,
     #[serde(deserialize_with = "maps::coordinates")]
     pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
-    #[serde(deserialize_with = "maps::required_profiles")]
-    pub(super) recovery: Option<BTreeMap<[u8; 16], recovery::Recovery>>,
-    #[serde(deserialize_with = "maps::required_profiles")]
-    pub(super) thermal: Option<BTreeMap<[u8; 16], thermal::Thermal>>,
-    #[serde(deserialize_with = "maps::required_profiles")]
-    pub(super) injuries: Option<BTreeMap<[u8; 16], injury::Injuries>>,
-    #[serde(deserialize_with = "maps::required_profiles")]
-    pub(super) deaths: Option<Deaths>,
-    #[serde(deserialize_with = "maps::required_profiles")]
-    pub(super) progression: Option<Profiles<Progression>>,
+    #[serde(deserialize_with = "maps::profiles")]
+    pub(super) recovery: Profiles<recovery::Recovery>,
+    #[serde(deserialize_with = "maps::profiles")]
+    pub(super) thermal: Profiles<thermal::Thermal>,
+    #[serde(deserialize_with = "maps::profiles")]
+    pub(super) injuries: Profiles<injury::Injuries>,
+    #[serde(deserialize_with = "maps::profiles")]
+    pub(super) deaths: Profiles<(u32, DeathCause)>,
+    #[serde(deserialize_with = "maps::profiles")]
+    pub(super) progression: Profiles<Progression>,
 }
 
 type Profiles<T> = BTreeMap<[u8; 16], T>;
-type Deaths = Profiles<(u32, DeathCause)>;
 
 impl SurvivalArchive {
     pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
         self.lives.insert(uuid, p.character.life);
         self.progression
-            .get_or_insert_default()
             .insert(uuid, p.character.progression.clone());
-        let deaths = self.deaths.get_or_insert_default();
         if let Some(cause) = p.character.death_cause {
-            deaths.insert(uuid, (p.character.life.generation, cause));
+            self.deaths
+                .insert(uuid, (p.character.life.generation, cause));
         } else {
-            deaths.remove(&uuid);
+            self.deaths.remove(&uuid);
         }
-        self.injuries
-            .get_or_insert_default()
-            .insert(uuid, p.character.injuries);
-        self.thermal
-            .get_or_insert_default()
-            .insert(uuid, p.character.thermal);
+        self.injuries.insert(uuid, p.character.injuries);
+        self.thermal.insert(uuid, p.character.thermal);
         self.bodies.insert(
             uuid,
             needs::SavedNeeds::capture(p.character.needs, p.profile.cooldowns),
         );
-        self.recovery
-            .get_or_insert_default()
-            .insert(uuid, p.character.recovery);
+        self.recovery.insert(uuid, p.character.recovery);
     }
 
     pub(super) fn validate<'a>(
@@ -75,25 +68,17 @@ impl SurvivalArchive {
         clock: WorldClock,
         instances: &mut InstanceCheck,
     ) -> Result<()> {
-        let progression = self
-            .progression
-            .as_ref()
-            .context("missing progression archive")?;
-        let deaths = self.deaths.as_ref().context("missing death archive")?;
         anyhow::ensure!(
-            deaths.len() == self.lives.values().filter(|l| l.died_at.is_some()).count(),
+            self.deaths.len() == self.lives.values().filter(|l| l.died_at.is_some()).count(),
             "death count mismatch"
         );
-        let injuries = self.injuries.as_ref().context("missing injury archive")?;
-        let thermal = self.thermal.as_ref().context("missing thermal archive")?;
-        let recovery = self.recovery.as_ref().context("missing recovery archive")?;
         anyhow::ensure!(
             players.len() == self.lives.len()
-                && progression.len() == players.len()
+                && self.progression.len() == players.len()
                 && self.bodies.len() == players.len()
-                && injuries.len() == players.len()
-                && thermal.len() == players.len()
-                && recovery.len() == players.len()
+                && self.injuries.len() == players.len()
+                && self.thermal.len() == players.len()
+                && self.recovery.len() == players.len()
                 && self.patches.iter().all(|(&[x, z], &t)| t <= clock
                     && (-4096..4096).contains(&x)
                     && (-4096..4096).contains(&z)),
@@ -105,7 +90,7 @@ impl SurvivalArchive {
                 .get(&player.uuid)
                 .context("missing character life")?;
             anyhow::ensure!(
-                progression
+                self.progression
                     .get(&player.uuid)
                     .is_some_and(|p| p.generation() == life.generation),
                 "missing or mismatched character progression"
@@ -114,10 +99,19 @@ impl SurvivalArchive {
                 self.bodies
                     .get(&player.uuid)
                     .is_some_and(|n| n.valid(*life, clock))
-                    && injuries.get(&player.uuid).is_some_and(|i| i.valid(*life))
-                    && thermal.get(&player.uuid).is_some_and(|t| t.valid(*life))
-                    && recovery.get(&player.uuid).is_some_and(|r| r.valid(*life))
-                    && deaths.get(&player.uuid).map(|d| d.0)
+                    && self
+                        .injuries
+                        .get(&player.uuid)
+                        .is_some_and(|i| i.valid(*life))
+                    && self
+                        .thermal
+                        .get(&player.uuid)
+                        .is_some_and(|t| t.valid(*life))
+                    && self
+                        .recovery
+                        .get(&player.uuid)
+                        .is_some_and(|r| r.valid(*life))
+                    && self.deaths.get(&player.uuid).map(|d| d.0)
                         == life.died_at.map(|_| life.generation)
                     && life.generation > 0
                     && life.died_at.is_none_or(|at| at <= clock)
@@ -127,13 +121,13 @@ impl SurvivalArchive {
                             && valid_position(player.pos.map(|x| x as f32)))),
                 "invalid character life or dead inventory"
             );
-            if let Some((_, cause)) = deaths.get(&player.uuid) {
+            if let Some((_, cause)) = self.deaths.get(&player.uuid) {
                 let (body, _) = self.bodies[&player.uuid].restore();
-                let wounds = injuries[&player.uuid];
+                let wounds = self.injuries[&player.uuid];
                 let consistent = match cause {
                     DeathCause::Unknown | DeathCause::OutOfWorld => true,
                     DeathCause::Combat | DeathCause::BloodLoss => wounds.bleeding(),
-                    DeathCause::Hypothermia => thermal[&player.uuid].cold() == Cold::Severe,
+                    DeathCause::Hypothermia => self.thermal[&player.uuid].cold() == Cold::Severe,
                     DeathCause::Starvation | DeathCause::Dehydration => body.matches_death(*cause),
                 };
                 anyhow::ensure!(consistent, "death cause conflicts with final body state");
@@ -182,12 +176,6 @@ impl VoxelWorld {
             return None;
         }
         let mut archive = self.survival.clone();
-        // Require all maps even before the first login.
-        archive.progression.get_or_insert_default();
-        archive.deaths.get_or_insert_default();
-        archive.injuries.get_or_insert_default();
-        archive.thermal.get_or_insert_default();
-        archive.recovery.get_or_insert_default();
         for p in self.players.values() {
             if let Some(uuid) = p.profile.uuid {
                 archive.record(uuid, p);
@@ -522,7 +510,6 @@ impl VoxelWorld {
 
 #[cfg(test)]
 mod progression_tests;
-#[cfg(test)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,20 +859,16 @@ mod tests {
         w.unregister_player(1);
         w.save(&path).unwrap();
         let original = std::fs::read(&path).unwrap();
-        for variant in 0..5 {
+        for variant in 0..4 {
             let mut save: Save = rmp_serde::from_slice(&original[8..]).unwrap();
             let records = &mut save.survival.as_mut().unwrap().deaths;
             match variant {
-                0 => *records = None,
-                1 => records.as_mut().unwrap().clear(),
-                2 => records.as_mut().unwrap().get_mut(&[1; 16]).unwrap().0 += 1,
-                3 => {
-                    records
-                        .as_mut()
-                        .unwrap()
-                        .insert([2; 16], (1, DeathCause::Combat));
+                0 => records.clear(),
+                1 => records.get_mut(&[1; 16]).unwrap().0 += 1,
+                2 => {
+                    records.insert([2; 16], (1, DeathCause::Combat));
                 }
-                4 => records.as_mut().unwrap().get_mut(&[1; 16]).unwrap().1 = DeathCause::BloodLoss,
+                3 => records.get_mut(&[1; 16]).unwrap().1 = DeathCause::BloodLoss,
                 _ => unreachable!(),
             }
             let mut bytes = original[..8].to_vec();

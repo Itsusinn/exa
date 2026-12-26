@@ -656,7 +656,7 @@ mod tests {
             w.tick();
         }
         assert_eq!(w.clock.elapsed_seconds(), 2);
-        assert_eq!(w.survival.thermal.as_ref().unwrap()[&[1; 16]], original);
+        assert_eq!(w.survival.thermal[&[1; 16]], original);
         w.unregister_player(3);
         let dir = crate::test_dir("thermal");
         let path = dir.path().join("world.bin");
@@ -716,7 +716,7 @@ mod tests {
             }),
         ] {
             let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-            let map = save.survival.as_mut().unwrap().thermal.as_mut().unwrap();
+            let map = &mut save.survival.as_mut().unwrap().thermal;
             map.remove(&[1; 16]);
             if let Some(b) = bad {
                 map.insert([1; 16], b);

@@ -583,7 +583,7 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         for variant in 0..8 {
             let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-            let map = save.survival.as_mut().unwrap().injuries.as_mut().unwrap();
+            let map = &mut save.survival.as_mut().unwrap().injuries;
             let i = map.get_mut(&[1; 16]).unwrap();
             match variant {
                 0 => i.generation += 1,

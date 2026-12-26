@@ -367,7 +367,7 @@ mod tests {
             }),
         ] {
             let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-            let records = saved.survival.as_mut().unwrap().recovery.as_mut().unwrap();
+            let records = &mut saved.survival.as_mut().unwrap().recovery;
             records.clear();
             if let Some(record) = bad {
                 records.insert([1; 16], record);
