@@ -39,6 +39,15 @@ pub struct DistillationReply {
     pub result: Option<DistillationResult>,
 }
 impl DistillationReply {
+    /// A completed calculation must echo the submitted input, even after a draft edit.
+    pub fn valid_for(&self, submitted: &DistillationSpec) -> bool {
+        self.valid()
+            && self
+                .result
+                .as_ref()
+                .is_none_or(|result| result.spec == *submitted)
+    }
+
     pub fn valid(&self) -> bool {
         self.request_id > 0
             && self.request_id <= i64::MAX as u64
@@ -136,6 +145,11 @@ mod tests {
             result: Some(result),
         };
         assert!(reply.valid());
+        let submitted = reply.result.as_ref().unwrap().spec.clone();
+        assert!(reply.valid_for(&submitted));
+        let mut other = submitted.clone();
+        other.pressure_pa = other.pressure_pa.next_up();
+        assert!(!reply.valid_for(&other));
         let message = crate::ServerMessage::Distillation(reply.clone());
         let bytes = rmp_serde::to_vec(&message).unwrap();
         assert!(bytes.len() < 16_384);
@@ -145,10 +159,12 @@ mod tests {
         );
         reply.result.as_mut().unwrap().stages.pop();
         assert!(!reply.valid());
+        assert!(!reply.valid_for(&submitted));
         reply.result = None;
         assert!(!reply.valid());
         reply.status = DistillationStatus::Cancelled;
         assert!(reply.valid());
+        assert!(reply.valid_for(&submitted));
         reply.request_id = 0;
         assert!(!reply.valid());
     }

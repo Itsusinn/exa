@@ -30,12 +30,22 @@ impl Design {
         }
     }
 
-    fn receive(&mut self, reply: DistillationReply) -> bool {
+    fn receive(&mut self, mut reply: DistillationReply) -> bool {
         let Self::Computing { id, spec, progress } = self else {
             return false;
         };
-        if reply.request_id != *id || !reply.valid() {
+        if reply.request_id != *id {
             return false;
+        }
+        // Client3d already filters malformed messages. Treat a mismatched completion as
+        // terminal so it cannot expose a different design or leave the tool waiting.
+        if !reply.valid_for(spec) {
+            reply = DistillationReply {
+                request_id: *id,
+                status: DistillationStatus::Failed,
+                message: Session::INVALID_DISTILLATION_REPLY.into(),
+                result: None,
+            };
         }
         if reply.status == DistillationStatus::Running {
             *progress = Some(reply);
@@ -50,6 +60,9 @@ impl Design {
 }
 
 impl Session {
+    pub const INVALID_DISTILLATION_REPLY: &'static str =
+        "计算回执与提交参数或任务状态不符，未发布结果。";
+
     pub fn distillation_open(&self) -> bool {
         !matches!(self.design, Design::Closed)
     }

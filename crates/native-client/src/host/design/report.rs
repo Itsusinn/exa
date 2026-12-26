@@ -82,19 +82,13 @@ impl<'a> Report<'a> {
             return report;
         };
 
-        // Session filters by request ID. Check the report against the submitted input.
-        // Do not discard it because of draft changes or display stage data from another input.
+        // Check the submitted input, independently of later draft edits.
         report.request_id = Some(reply.request_id);
-        if submitted.is_none()
-            || !reply.valid()
+        if submitted.is_none_or(|spec| !reply.valid_for(spec))
             || pending != (reply.status == Status::Running)
-            || reply
-                .result
-                .as_ref()
-                .is_some_and(|r| Some(&r.spec) != submitted)
         {
             report.phase = Phase::Failed;
-            report.message = "计算回执与提交参数或任务状态不符，未发布结果。";
+            report.message = super::Session::INVALID_DISTILLATION_REPLY;
             return report;
         }
         report.message = &reply.message;
