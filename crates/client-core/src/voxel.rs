@@ -355,10 +355,18 @@ impl Client3d {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn air_chunk(origin: [i32; 3]) -> ServerMessage {
+        ServerMessage::Chunk3d {
+            origin,
+            blocks: vec![AIR; 4096],
+        }
+    }
+
     #[test]
     fn render_only_tiles_never_make_unknown_gameplay_space_traversable() {
-        use exa_protocol::*;
-        let mut model = super::Client3d::default();
+        let mut model = Client3d::default();
         model.apply(ServerMessage::DistantView {
             epoch: 1,
             center: [-1, 0],
@@ -405,10 +413,7 @@ mod tests {
         ];
         for [x, z] in neighbors.into_iter().chain([[16, -16]]) {
             for y in (0..WORLD_HEIGHT).step_by(16) {
-                model.apply(ServerMessage::Chunk3d {
-                    origin: [x, y, z],
-                    blocks: vec![AIR; 4096],
-                });
+                model.apply(air_chunk([x, y, z]));
             }
         }
         model.dirty_chunks.clear();
@@ -452,17 +457,13 @@ mod tests {
 
     #[test]
     fn fine_tile_membership_changes_invalidate_near_ao_even_when_raw_is_cached() {
-        use exa_protocol::*;
-        let mut model = super::Client3d::default();
+        let mut model = Client3d::default();
         let tile = DistantTileKey {
             origin: [0, 0],
             stride: 1,
         };
         let near = [16, 0, 0];
-        model.apply(ServerMessage::Chunk3d {
-            origin: near,
-            blocks: vec![AIR; 4096],
-        });
+        model.apply(air_chunk(near));
         model.apply(ServerMessage::DistantView {
             epoch: 1,
             center: [0, 0],
@@ -511,34 +512,21 @@ mod tests {
         assert_eq!(model.terrain.get([16, 1, 1]), AIR);
         assert!(model.terrain.solid([15, 1, 1]));
     }
-    use super::*;
+
+    fn cross_column_tank(id: u64) -> EquipmentSnapshot {
+        EquipmentSnapshot::from(Equipment::empty(id, EquipmentKind::Tank, [15, 1, 15]))
+    }
+
+    fn equipment_state(revision: u64, devices: Vec<EquipmentSnapshot>) -> ServerMessage {
+        ServerMessage::EquipmentState { revision, devices }
+    }
+
     #[test]
     fn process_updates_keep_prediction_but_geometry_changes_replay() {
         let mut m = model();
         m.authoritative_body = m.body;
-        let mut device = EquipmentSnapshot {
-            id: 8,
-            revision: 0,
-            kind: EquipmentKind::Tank,
-            origin: [15, 1, 15],
-            axis: 0,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.0,
-            pump_reversed: false,
-            thermal: None,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            reading: None,
-        };
-        m.apply(ServerMessage::EquipmentState {
-            revision: 1,
-            devices: vec![device.clone()],
-        });
+        let mut device = cross_column_tank(8);
+        m.apply(equipment_state(1, vec![device.clone()]));
         m.body.position[0] += 0.25;
         let predicted = m.body;
         device.contents.push(MaterialAmount {
@@ -546,17 +534,11 @@ mod tests {
             moles: 100.0,
         });
         device.internal_energy_j = 1000.0;
-        m.apply(ServerMessage::EquipmentState {
-            revision: 2,
-            devices: vec![device.clone()],
-        });
+        m.apply(equipment_state(2, vec![device.clone()]));
         assert_eq!(m.body, predicted);
         assert_eq!(m.terrain.equipment[&8].contents, device.contents);
         device.origin[0] += 1;
-        m.apply(ServerMessage::EquipmentState {
-            revision: 3,
-            devices: vec![device.clone()],
-        });
+        m.apply(equipment_state(3, vec![device.clone()]));
         assert_eq!(m.body, m.authoritative_body);
         m.body.position[0] += 0.25;
         let geometry_revision = m.equipment_geometry_revision;
@@ -564,10 +546,7 @@ mod tests {
             diameter: 4,
             height: 8,
         });
-        m.apply(ServerMessage::EquipmentState {
-            revision: 4,
-            devices: vec![device],
-        });
+        m.apply(equipment_state(4, vec![device]));
         assert_eq!(m.equipment_geometry_revision, geometry_revision + 1);
         assert_eq!(m.body, m.authoritative_body);
     }
@@ -575,29 +554,8 @@ mod tests {
     fn equipment_visibility_same_revision_unload_and_invalid_state() {
         let mut m = model();
         m.authoritative_body = m.body;
-        let tank = EquipmentSnapshot {
-            id: 7,
-            revision: 0,
-            kind: EquipmentKind::Tank,
-            origin: [15, 1, 15],
-            axis: 0,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.0,
-            pump_reversed: false,
-            thermal: None,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            reading: None,
-        };
-        m.apply(ServerMessage::EquipmentState {
-            revision: 2,
-            devices: vec![tank.clone()],
-        });
+        let tank = cross_column_tank(7);
+        m.apply(equipment_state(2, vec![tank.clone()]));
         assert_eq!(m.terrain.equipment.len(), 1);
         // A spanning tank remains while one of its columns is still visible.
         let revisions = (m.equipment_revision, m.equipment_geometry_revision);
@@ -607,25 +565,13 @@ mod tests {
             (m.equipment_revision, m.equipment_geometry_revision),
             revisions
         );
-        m.apply(ServerMessage::EquipmentState {
-            revision: 2,
-            devices: vec![],
-        });
+        m.apply(equipment_state(2, vec![]));
         assert!(m.terrain.equipment.is_empty());
-        m.apply(ServerMessage::EquipmentState {
-            revision: 1,
-            devices: vec![tank.clone()],
-        });
+        m.apply(equipment_state(1, vec![tank.clone()]));
         assert!(m.terrain.equipment.is_empty());
-        m.apply(ServerMessage::EquipmentState {
-            revision: 3,
-            devices: vec![tank.clone(), tank.clone()],
-        });
+        m.apply(equipment_state(3, vec![tank.clone(), tank.clone()]));
         assert!(m.terrain.equipment.is_empty());
-        m.apply(ServerMessage::EquipmentState {
-            revision: 3,
-            devices: vec![tank],
-        });
+        m.apply(equipment_state(3, vec![tank]));
         let (records, geometry) = (m.equipment_revision, m.equipment_geometry_revision);
         for column in [[1, 0], [0, 1]] {
             m.apply(ServerMessage::UnloadColumn { column });
@@ -714,6 +660,22 @@ mod tests {
         assert_eq!(m.body, predicted);
     }
 
+    fn sandbox_snapshot(seq: u32, body: Body) -> Snapshot3d {
+        Snapshot3d {
+            survival: None,
+            seq,
+            body,
+            flying: false,
+            actors: vec![],
+            items: vec![],
+            hp: 100,
+            inventory: PlayerInventory::default(),
+            log: vec![],
+            container: None,
+            container_error: String::new(),
+        }
+    }
+
     #[test]
     fn prediction_and_replay_stop_at_shelf_front_inside_the_cell() {
         let mut m = model();
@@ -737,19 +699,7 @@ mod tests {
             (23.78..23.81).contains(&predicted.position[2]),
             "{predicted:?}"
         );
-        m.apply_legacy_snapshot(Snapshot3d {
-            survival: None,
-            seq: 0,
-            body: start,
-            flying: false,
-            actors: vec![],
-            items: vec![],
-            hp: 100,
-            inventory: PlayerInventory::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        });
+        m.apply_legacy_snapshot(sandbox_snapshot(0, start));
         assert_eq!(m.pending.len(), 10);
         assert_eq!(m.body, predicted);
         assert!(!exa_simulation::overlaps_grid(m.body.position, &m.terrain));
@@ -781,22 +731,13 @@ mod tests {
                 Ok(())
             }).unwrap();
         }
-        let mut s = Snapshot3d {
-            survival: None,
-            seq: 1,
-            body: Body {
-                position: [24.5, 5., 24.5],
-                ..Default::default()
-            },
-            flying: true,
-            actors: vec![],
-            items: vec![],
-            hp: 95,
-            inventory: PlayerInventory::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
+        let body = Body {
+            position: [24.5, 5., 24.5],
+            ..Default::default()
         };
+        let mut s = sandbox_snapshot(1, body);
+        s.flying = true;
+        s.hp = 95;
         for x in [24.5, 26.5] {
             s.body.position[0] = x;
             s.hp -= 1;
@@ -879,19 +820,7 @@ mod tests {
             assert_eq!(m.pending.len(), 16);
             assert_eq!(m.next_seq, 17);
         }
-        let ack = Snapshot3d {
-            survival: None,
-            seq: 1,
-            body: first_body,
-            flying: false,
-            actors: vec![],
-            items: vec![],
-            hp: 100,
-            inventory: PlayerInventory::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        };
+        let ack = sandbox_snapshot(1, first_body);
         m.apply_legacy_snapshot(ack.clone());
         assert_eq!(m.body, predicted);
         assert_eq!(m.pending.len(), 15);
@@ -979,22 +908,12 @@ mod tests {
             ..Default::default()
         };
         m.input(input, |_| Ok(())).unwrap();
-        let mut s = Snapshot3d {
-            survival: None,
-            seq: 0,
-            body: Body {
-                position: [24.0, 15.0, 24.0],
-                ..Default::default()
-            },
-            flying: true,
-            actors: vec![],
-            items: vec![],
-            hp: 100,
-            inventory: PlayerInventory::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
+        let body = Body {
+            position: [24.0, 15.0, 24.0],
+            ..Default::default()
         };
+        let mut s = sandbox_snapshot(0, body);
+        s.flying = true;
         let mut expected = s.body;
         exa_simulation::step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
         m.apply_legacy_snapshot(s.clone());
@@ -1013,10 +932,7 @@ mod tests {
         for z in -1..=1 {
             for x in -1..=1 {
                 for y in (0..WORLD_HEIGHT).step_by(16) {
-                    m.apply(ServerMessage::Chunk3d {
-                        origin: [(c[0] + x) * 16, y, (c[1] + z) * 16],
-                        blocks: vec![AIR; 4096],
-                    });
+                    m.apply(air_chunk([(c[0] + x) * 16, y, (c[1] + z) * 16]));
                 }
             }
         }
@@ -1046,19 +962,7 @@ mod tests {
         let authoritative = m.body;
         m.input(input, |_| Ok(())).unwrap();
         let predicted = m.body;
-        m.apply_legacy_snapshot(Snapshot3d {
-            survival: None,
-            flying: false,
-            seq: 1,
-            body: authoritative,
-            actors: vec![],
-            items: vec![],
-            hp: 100,
-            inventory: PlayerInventory::default(),
-            log: vec![],
-            container: None,
-            container_error: String::new(),
-        });
+        m.apply_legacy_snapshot(sandbox_snapshot(1, authoritative));
         assert_eq!(m.body, predicted);
         assert_eq!(m.pending.len(), 1);
     }
@@ -1066,10 +970,7 @@ mod tests {
     fn unknown_space_blocks_prediction_and_bad_chunks_do_not_unlock_it() {
         let mut m = Client3d::default();
         let revision = m.revision;
-        m.apply(ServerMessage::Chunk3d {
-            origin: [-15, 0, 0],
-            blocks: vec![AIR; 4096],
-        });
+        m.apply(air_chunk([-15, 0, 0]));
         assert_eq!(m.revision, revision);
         assert!(m.terrain.solid([10, 10, 10]));
         assert!(!m.ready);
@@ -1078,10 +979,7 @@ mod tests {
     #[test]
     fn unload_removes_collision_data_and_meshes_and_new_session_discards_cache() {
         let mut m = model();
-        m.apply(ServerMessage::Chunk3d {
-            origin: [-16, 0, 0],
-            blocks: vec![AIR; 4096],
-        });
+        m.apply(air_chunk([-16, 0, 0]));
         assert!(!m.terrain.solid([-1, 1, 1]));
         m.dirty_chunks.clear();
         m.apply(ServerMessage::UnloadColumn { column: [-1, 0] });

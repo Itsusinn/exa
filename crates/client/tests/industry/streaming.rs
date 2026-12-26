@@ -7,6 +7,14 @@ use super::{
 use exa_protocol::*;
 use std::time::Duration;
 
+fn first_tank_quantity(inventory: &PlayerInventory) -> u32 {
+    inventory
+        .iter()
+        .find(|item| item.item_id == TANK_ITEM)
+        .unwrap()
+        .quantity
+}
+
 pub(super) async fn scenario() {
     tokio::time::timeout(Duration::from_secs(45), async {
         let world = construction_pad(-10..10, 10..26, 92);
@@ -23,24 +31,10 @@ pub(super) async fn scenario() {
             facts(&second.model.lock().await.terrain.equipment[&tank.id]),
             facts(&tank)
         );
-        assert!(exa_simulation::equipment::occupied_cells(&tank)
-            .iter()
-            .any(|p| p[0] == -1));
-        assert!(exa_simulation::equipment::occupied_cells(&tank)
-            .iter()
-            .any(|p| p[0] == 0));
-        assert_eq!(
-            first
-                .model
-                .lock()
-                .await
-                .inventory
-                .iter()
-                .find(|i| i.item_id == TANK_ITEM)
-                .unwrap()
-                .quantity,
-            1
-        );
+        let cells = exa_simulation::equipment::occupied_cells(&tank);
+        assert!(cells.iter().any(|p| p[0] == -1));
+        assert!(cells.iter().any(|p| p[0] == 0));
+        assert_eq!(first_tank_quantity(&first.model.lock().await.inventory), 1);
 
         tokio::time::sleep(Duration::from_millis(250)).await;
         first.place(EquipmentKind::Pipe, 2, [-2, 80, 18]).await;
@@ -97,18 +91,7 @@ pub(super) async fn scenario() {
         second
             .wait(|m| !m.terrain.equipment.contains_key(&tank.id))
             .await;
-        assert_eq!(
-            first
-                .model
-                .lock()
-                .await
-                .inventory
-                .iter()
-                .find(|i| i.item_id == TANK_ITEM)
-                .unwrap()
-                .quantity,
-            2
-        );
+        assert_eq!(first_tank_quantity(&first.model.lock().await.inventory), 2);
         assert_eq!(manager.lock().await.terrain.equipment.len(), 1);
         drop(first);
         drop(second);

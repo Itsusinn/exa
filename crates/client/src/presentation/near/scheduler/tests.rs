@@ -4,6 +4,15 @@ use std::time::Duration;
 
 const HERE: Origin = [-16, 0, -16];
 
+fn manual_worker(capacity: usize) -> (Near, Receiver<Job<SolidFaces>>) {
+    let (tx, rx) = mpsc::sync_channel(capacity);
+    let near = Near {
+        worker: Worker::Running(tx),
+        ..Default::default()
+    };
+    (near, rx)
+}
+
 fn anchor_groups(anchors: Anchors) -> Vec<(&'static str, Vec<[f32; 3]>)> {
     anchors
         .into_groups()
@@ -38,11 +47,7 @@ fn queued_mesh_keeps_only_the_requested_fine_tiles_and_original_sections() {
         ));
     }
     model.distant.desired.remove(&stale);
-    let (tx, rx) = mpsc::sync_channel(LIMIT);
-    let mut near = Near::<SolidFaces> {
-        worker: Worker::Running(tx),
-        ..Default::default()
-    };
+    let (mut near, rx) = manual_worker(LIMIT);
     near.dirty(&model, HERE);
     near.schedule(&model, [0.; 3], std::iter::empty());
     let job = rx.try_recv().unwrap();
@@ -146,11 +151,7 @@ fn anchor_refresh_keeps_cross_column_tank_and_canopy_after_unload() {
     };
     assert!(count(&before) > 0);
     assert_eq!(count(&expected), 0);
-    let (tx, rx) = mpsc::sync_channel(LIMIT);
-    let mut near = Near::<SolidFaces> {
-        worker: Worker::Running(tx),
-        ..Default::default()
-    };
+    let (mut near, rx) = manual_worker(LIMIT);
     near.schedule(&model, [0.; 3], [HERE].into_iter());
     let job = rx.try_recv().unwrap();
     assert_eq!(job.input.devices.len(), 1);
@@ -309,11 +310,7 @@ fn repeated_requests_are_coalesced_and_nearest_results_stay_bounded() {
 
 #[test]
 fn late_reply_after_same_key_reload_cannot_replace_new_water() {
-    let (tx, rx) = mpsc::sync_channel(LIMIT);
-    let mut near = Near::<SolidFaces> {
-        worker: Worker::Running(tx),
-        ..Default::default()
-    };
+    let (mut near, rx) = manual_worker(LIMIT);
     let mut model = Model::default();
     let submit = |near: &mut Near, model: &mut Model, block| {
         change(model, HERE, block);
@@ -335,11 +332,7 @@ fn late_reply_after_same_key_reload_cannot_replace_new_water() {
 
 #[test]
 fn full_queue_retries_without_losing_dirty_keys_and_disconnect_releases_slots() {
-    let (tx, rx) = mpsc::sync_channel(1);
-    let mut near = Near::<SolidFaces> {
-        worker: Worker::Running(tx),
-        ..Default::default()
-    };
+    let (mut near, rx) = manual_worker(1);
     let mut model = Model::default();
     change(&mut model, HERE, STONE);
     change(&mut model, [0; 3], STONE);
@@ -442,7 +435,7 @@ fn fully_occluded_solid_is_empty_but_cannot_reuse_an_air_handoff() {
 
 #[test]
 fn worker_converts_solids_once_and_equipment_refresh_only_replaces_anchors() {
-    use exa_protocol::{EquipmentKind, EquipmentSnapshot, GRASS};
+    use exa_protocol::{Equipment, EquipmentKind, EquipmentSnapshot, GRASS};
 
     #[derive(Default)]
     struct Prepared(Option<std::thread::ThreadId>);
@@ -483,25 +476,10 @@ fn worker_converts_solids_once_and_equipment_refresh_only_replaces_anchors() {
     complete(&mut near, &model);
     model.apply(ServerMessage::EquipmentState {
         revision: 1,
-        devices: vec![EquipmentSnapshot {
-            id: 8,
-            revision: 0,
-            kind: EquipmentKind::Pipe,
-            origin,
+        devices: vec![EquipmentSnapshot::from(Equipment {
             axis: 1,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.0,
-            pump_reversed: false,
-            thermal: None,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            reading: None,
-        }],
+            ..Equipment::empty(8, EquipmentKind::Pipe, origin)
+        })],
     });
     assert!(near.take_dirty(&mut model, 0).is_empty());
     assert_eq!((near.discarded, near.pending()), (1, 0));
