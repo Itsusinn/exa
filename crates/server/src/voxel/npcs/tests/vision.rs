@@ -207,6 +207,26 @@ fn lethal_hit_stops_later_attackers_in_the_same_scheduled_pass() {
 }
 
 #[test]
+fn later_attacker_switches_targets_after_a_lethal_hit_in_the_same_pass() {
+    let mut world = VoxelWorld::fixture(42);
+    world.npcs.clear();
+    let mut victim = player(&mut world, 1, [31., 7., 34.]);
+    let next = [33.25, 7., 34.];
+    let mut survivor = player(&mut world, 2, next);
+    world.players.get_mut(&1).unwrap().character.hp = 4;
+    // Reverse allocation order. Both attackers prefer player 1 before the pass.
+    let second = world.spawn_test_npc(2, [32., 7., 34.]);
+    let first = world.spawn_test_npc(1, [31., 7., 33.]);
+    world.tick = 29;
+    world.tick();
+    assert_eq!(world.npcs.npc(first).attack_tick, 30);
+    assert_eq!(world.npcs.npc(second).attack_tick, 30);
+    assert_eq!(remembered(&world, second), Some((2, next, 30)));
+    assert_eq!(snapshot(&mut victim).hp, 100);
+    assert_eq!(snapshot(&mut survivor).hp, 96);
+}
+
+#[test]
 fn old_body_cannot_be_followed_after_death_reconnect_or_travel() {
     for transition in ["sandbox", "survival", "reconnect", "travel"] {
         let (mut w, h, mut rx) = arena();
