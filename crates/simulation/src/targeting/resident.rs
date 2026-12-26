@@ -1,10 +1,11 @@
 //! Geometry for one resident and a complete, current local neighborhood.
 //! No identity resolution, standing/support checks, scheduling or authority.
+pub use crate::actor_bounds;
 use crate::{
     clear_line_grid, distance,
     equipment::{self, ray_box, CollisionBox},
     grid::Grid,
-    overlaps_grid, EYE_HEIGHT, HEIGHT, RADIUS,
+    overlaps_grid, EYE_HEIGHT,
 };
 use exa_model::{player::PlayerInput, valid_position};
 
@@ -16,14 +17,6 @@ pub const LOCAL_LIMIT: usize = 128;
 /// Contact gap tolerated by the indoor patrol at the world coordinate limits.
 pub const CONTACT_EPS: f32 = 0.004;
 type Position = [f32; 3];
-
-/// Full reservation, without the small vertical inset used for terrain movement.
-pub fn actor_bounds([x, y, z]: Position) -> CollisionBox {
-    CollisionBox {
-        min: [x - RADIUS, y, z - RADIUS],
-        max: [x + RADIUS, y + HEIGHT, z + RADIUS],
-    }
-}
 
 fn eye([x, y, z]: Position) -> Position {
     [x, y + EYE_HEIGHT, z]

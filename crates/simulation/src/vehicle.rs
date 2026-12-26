@@ -2,9 +2,10 @@
 //! metres. Local +X is right, +Y up, -Z forward. The caller owns assembly,
 //! identity, control, integration and the spatial index of dynamic obstacles.
 use crate::{
+    actor_bounds,
     equipment::{self, CollisionBox},
     grid::Grid,
-    EYE_HEIGHT, HEIGHT, RADIUS,
+    EYE_HEIGHT,
 };
 use exa_model::{
     player::PlayerInput, valid_position, vehicle::VehicleSlot, BLOCK_REACH, WORLD_HEIGHT,
@@ -159,13 +160,6 @@ fn in_world(b: CollisionBox) -> Result<(), Blocked> {
         return Err(Blocked::OutsideWorld);
     }
     Ok(())
-}
-
-fn actor_bounds([x, y, z]: [f32; 3]) -> CollisionBox {
-    CollisionBox {
-        min: [x - RADIUS, y, z - RADIUS],
-        max: [x + RADIUS, y + HEIGHT, z + RADIUS],
-    }
 }
 
 /// Borrow only nearby actors (feet) and other vehicles' occupancy boxes.

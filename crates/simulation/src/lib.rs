@@ -23,17 +23,23 @@ pub const HEIGHT: f32 = 1.75;
 pub const EYE_HEIGHT: f32 = 1.58;
 pub const SPEED: f32 = 4.2;
 
+/// Full actor reservation, without the vertical inset used for terrain movement.
+pub fn actor_bounds([x, y, z]: [f32; 3]) -> equipment::CollisionBox {
+    equipment::CollisionBox {
+        min: [x - RADIUS, y, z - RADIUS],
+        max: [x + RADIUS, y + HEIGHT, z + RADIUS],
+    }
+}
+
+fn player_bounds(position: [f32; 3]) -> equipment::CollisionBox {
+    let mut body = actor_bounds(position);
+    body.min[1] += 0.001;
+    body.max[1] -= 0.001;
+    body
+}
+
 pub fn overlaps(position: [f32; 3], solid: &impl Fn([i32; 3]) -> bool) -> bool {
-    let min = [
-        position[0] - RADIUS,
-        position[1] + 0.001,
-        position[2] - RADIUS,
-    ];
-    let max = [
-        position[0] + RADIUS,
-        position[1] + HEIGHT - 0.001,
-        position[2] + RADIUS,
-    ];
+    let equipment::CollisionBox { min, max } = player_bounds(position);
     for y in min[1].floor() as i32..=max[1].floor() as i32 {
         for z in min[2].floor() as i32..=max[2].floor() as i32 {
             for x in min[0].floor() as i32..=max[0].floor() as i32 {
@@ -276,21 +282,6 @@ pub fn step_in_grid(body: &mut Body, input: PlayerInput, map: &grid::Grid, actor
     step_player_in_grid(body, input, false, map, actors);
 }
 
-fn player_bounds(position: [f32; 3]) -> equipment::CollisionBox {
-    equipment::CollisionBox {
-        min: [
-            position[0] - RADIUS,
-            position[1] + 0.001,
-            position[2] - RADIUS,
-        ],
-        max: [
-            position[0] + RADIUS,
-            position[1] + HEIGHT - 0.001,
-            position[2] + RADIUS,
-        ],
-    }
-}
-
 pub fn overlaps_block(position: [f32; 3], cell: [i32; 3], block: u8) -> bool {
     if let Some(parts) = block_parts(block) {
         let body = player_bounds(position);
@@ -410,6 +401,55 @@ pub fn targeted_container(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn actor_bounds_reserve_full_height_and_radius() {
+        let feet = [-3.5, 2.2, 6.25];
+        let actor = actor_bounds(feet);
+        assert_eq!(actor.min, [-3.5 - RADIUS, 2.2, 6.25 - RADIUS]);
+        assert_eq!(actor.max, [-3.5 + RADIUS, 2.2 + HEIGHT, 6.25 + RADIUS]);
+        assert_eq!(targeting::resident::actor_bounds(feet), actor);
+
+        let terrain = player_bounds(feet);
+        assert_eq!(terrain.min, [actor.min[0], 2.2 + 0.001, actor.min[2]]);
+        assert_eq!(
+            terrain.max,
+            [actor.max[0], 2.2 + HEIGHT - 0.001, actor.max[2]]
+        );
+    }
+
+    #[test]
+    fn actor_bounds_allow_face_contact_but_block_strict_overlap() {
+        let actor = actor_bounds([0.; 3]);
+        for (axis, span) in [2. * RADIUS, HEIGHT, 2. * RADIUS].into_iter().enumerate() {
+            let mut other = [0.; 3];
+            other[axis] = span;
+            assert!(!actor.overlaps(&actor_bounds(other)));
+            other[axis] -= 0.0005;
+            assert!(actor.overlaps(&actor_bounds(other)));
+        }
+    }
+
+    #[test]
+    fn terrain_tolerates_shallow_overlap_at_feet_and_head_only() {
+        for (depth, blocked) in [(0.0005, false), (0.0015, true)] {
+            for (y, cell_y) in [(1. - depth, 0), (3. - HEIGHT + depth, 3)] {
+                let feet = [0.5, y, 0.5];
+                let cell = [0, cell_y, 0];
+                let solid = equipment::CollisionBox {
+                    min: [0., cell_y as f32, 0.],
+                    max: [1., cell_y as f32 + 1., 1.],
+                };
+                assert!(actor_bounds(feet).overlaps(&solid));
+                assert_eq!(overlaps_block(feet, cell, block::STONE), blocked);
+            }
+        }
+        assert!(overlaps_block(
+            [1. - RADIUS + 0.0005, 1., 0.5],
+            [1, 1, 0],
+            block::STONE
+        ));
+    }
+
     #[test]
     fn road_tread_requires_contact_known_headroom_and_a_real_riser() {
         use exa_model::block::{AIR, GRAVEL, ROAD_STEP, STONE};
