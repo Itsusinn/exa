@@ -27,6 +27,7 @@
 | 观察订阅 | [近区](crates/server/src/voxel/streaming.rs)、[远景](crates/server/src/voxel/distant.rs)、[设备](crates/server/src/voxel/industry/subscription.rs)与[地面分页](crates/server/src/voxel/live.rs)分别跟踪本人已入队的状态 | 死亡和继任继续按原订阅卸载、更新和发送增量。断线丢弃全部基线，新连接从空订阅开始，旧写入方补充的额度不能转给新连接。[回归](crates/server/src/voxel/player/tests.rs) |
 | 设备订阅 | 每个连接比较已入队的列、按编号去重的可见设备和上次检查的工业修订。列集合变化时发完整列表，即使列表为空 | 只有远处设备变化时只推进检查进度。消息入队失败保留原基线，广播结束后断开该连接 |
 | 本人死因 | [hurt](crates/server/src/voxel/injury.rs) 首次归零时确定来源。坠出世界 → 食水（同时空时脱水）→ 失温 → 失血 → 战斗。只有 Fatal 进入一次结算，AwaitingSuccessor 冻结死因和身体 | [生存清单](crates/server/src/voxel/survival.rs) 只给当前死者保存匹配世代的记录。断线和重开保留，继任清除。运动包包含世代，旧包只校验接收序号，不执行移动、攻击或拾取，不改变 World3d.seq |
+| 固定步与玩家动作 | [调度](crates/server/src/voxel/tick.rs)先检查暂停和日历，流送与广播后再确定本步玩家。按 ID 逐人移动，再以移动后的场景处理动作。同一输入先[拾取](crates/server/src/voxel/survival/actions/pickup.rs)再[近战](crates/server/src/voxel/survival/actions/melee.rs) | 丧尸行动后逐人结算死亡，必要回执失败时剔除已断线者。居民步进后，仍按玩家表原顺序维护计时动作与库存。[步进回归](crates/server/src/voxel/tick/tests.rs) |
 | 暂停和死亡 | [Activity](crates/server/src/voxel/mod.rs) 与 [LifePhase](crates/server/src/voxel/player.rs) 由在线人数、死亡记录和生命值推导 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](crates/server/src/voxel/survival.rs)，按世代确认下一角色。编号耗尽时非空遗物不得提交，角色仍为 Fatal。发送失败可以关闭传输，[不会改写其离线记录](crates/server/src/voxel/survival/death_tests.rs) |
 | 区域道路 | [RoadJob](crates/server/src/voxel/road_network/job.rs) 发现候选、选择出口、找出竞争线路、逐条比较，再处理下一条候选。预算耗尽或地表暂不可用时保留待处理项 | 只有全部候选处理完才能缓存整个区域。没有可行路线的区域仍可完成。绘制前先检查目标列是否属于该区域 |
 | 区块生成 | [GeneratedColumn](crates/server/src/voxel/terrain/column.rs) 共用地形、建筑和道路绘制。预览只返回方块。实时探索等后台准备好路网后再生成库存 | 校验八段地形、容器位置和工具身份后才提交。重复位置、与归档工具冲突或居民生成出错都不得留下部分探索记录 |
@@ -46,7 +47,7 @@
 | 上下车与驾驶 | [控制器](crates/native-client/src/frontier.rs)按当前对象和操作票据提交。[座位切换](crates/client-core/src/voxel/transfer.rs)等待服务端发布角色和车辆状态 | 换座等待期间暂停移动并重置插值，失焦或角色切换撤销旧操作 |
 | 车辆与居民面板 | [会话](crates/client/src/session/online.rs)分别处理车辆操作、居民交互和委托翻页。[权威服](crates/server/src/voxel/frontier.rs)校验并结算 | 同类操作等待本人回执。死亡、继任、断线清除私人面板，不能用旧票据操作新目标 |
 | 地面物品查询与移除 | [GroundStore](crates/server/src/voxel/ground/store.rs)保存权威顺序。超过 1,024 件时按[4 米立方格](crates/server/src/voxel/ground/store/cells.rs)缩小候选范围，拾取仍取当前列表中首个可达物品。方块、设备和管段放置复用相同索引，按整数占地复核 | [所有权转移](crates/server/src/voxel/ownership.rs)成功后才修正后续下标和登记本步移除的 ID。降至 1,024 件时释放索引。读档使用恢复后的顺序，索引不入档 |
-| 地面物品同步与显示 | [客户端](crates/client-core/src/ground.rs)暂存登录时的大集合分页，在对应 World3d 通过校验后一起发布。[渲染器](crates/native-renderer/src/ground.rs)在超过 1024 件时按模型合批 | 数量回到 1024 件及以下恢复逐件显示。合批保留区域内独立 ID 和位置，拾取由服务端结算 |
+| 地面物品同步与显示 | [客户端](crates/client-core/src/ground.rs)同步暂存分页、ID 集合与格内件数，在对应 World3d 通过校验后一起发布。[建造与反馈查询](crates/client-core/src/ground/view.rs)只读已发布数据 | 采纳移除时扣减格内件数，最后一件移除后才腾空。回到 1,024 件及以下时释放索引并恢复[逐件显示](crates/native-renderer/src/ground.rs)。离线和小集合直接遍历 |
 
 ## 生存制作、拆解与修理
 
@@ -76,7 +77,8 @@
 | [连续制作](crates/native-ui/src/crafting/batch.rs) | 普通制作一次确认 1–10 次。只有当前请求成功完工、没有其他待确认或活动请求时，才用最新目录重新准备并提交下一次 | 材料不足、拒绝、中断、切换配方、停止后续、失焦或离页均停止续做。当前提交仍由服务端结算。[浏览状态](crates/native-ui/src/crafting/browser.rs)只在同一会话和角色内恢复，不恢复操作或确认 |
 | 食用、饮用、领取与采果 | [会话](crates/client/src/session.rs)成功入队才推进独立请求号。同一世代只允许一项食水请求等待回执，期间仍可休息或包扎。本人快照的回执号达到或超过该请求号时解除等待，换代或重置世界时等待失效。[权威处理](crates/server/src/voxel/needs.rs)核对连接 ID、存活世代、请求号、库存版本和物品或射线目标，先在副本试算，再整体提交。快照携带本人最近一次处理结果 | 相同或更早的请求号不重复处理。失败也占用请求号，断线不重发。换代清理回复，背包、箱子、编辑与设备命令也检查世代。运动确认序号不参与物品操作 |
 | 物品显示 | 联网时[背包槽位](crates/native-client/src/host/inventory/slots.rs)用本次登录定义计算分类、数量上限、耐久与重量。离线演示从[共享物品表](crates/catalog/src/lib.rs)初始化 | 已知 ID 保留[中文名称](crates/client/src/presentation.rs)，陌生 ID 归入“其他”。断线清除登录定义，重连重新接收 |
-| 选取、分堆、拖放 | [背包槽位](crates/native-client/src/host/inventory/slots.rs) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[服务端](crates/server/src/voxel/containers.rs) 重验位置、版本、可达性和容量 |
+| 选取、分堆、拖放 | [背包槽位](crates/native-client/src/host/inventory/slots.rs) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[背包命令](crates/server/src/voxel/inventory.rs)在版本检查后原地移动，失败时保留槽位与版本。[容器转移](crates/server/src/voxel/containers.rs)另验位置、可达性和容量 |
+| 方块编辑 | [服务端](crates/server/src/voxel/editing.rs)按权威射线检查遮挡和目标，预检冷却、背包与箱子版本。采掘试放全部掉落物，放置检查占位和选中物品 | 拒绝时保留原地形、库存和查看者。成功拆空箱才关闭对应查看界面。提交后发声并标记地形变化。[编辑回归](crates/server/src/voxel/editing/tests.rs) |
 | 采掘、放置、拾取反馈 | [Observer](crates/native-client/src/controller/feedback.rs)比对原目标、背包版本和权威变化，连续操作使归因不明确时等待 850 ms | 换人、掉线、拒绝、地形丢失或版本跳变会撤销观察。[手部动作](crates/native-renderer/src/actors/hand.rs)只表示意图 |
 | 天气、音效和光照 | [天气驱动](crates/native-client/src/weather.rs)按同步日历和已知地表采样。[桌面音频](crates/native-desktop/src/sound.rs)将环境与脚步交给混音器，[天空](crates/native-renderer/src/gpu/sky.wgsl)按场景参数绘制 | 失焦、静音或断线时停声。死亡清除脚步，换生命或会话重建基线。世界音量独立于系统音量 |
 | 丧尸脚步 | [空间混音](crates/native-client/src/audio/spatial.rs)从显示位置估算位移，0.94 米重踏、0.71 米拖步交替。15 米内最多 16 条跟踪、3 个声部 | 检查停步、出界和镜头跳变。不接收 AI 意图，不计算墙体声阻。关闭音频不影响服务端听觉 |

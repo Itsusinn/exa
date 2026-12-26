@@ -167,7 +167,11 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 **P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore](crates/server/src/voxel/ground/store.rs)只在拾取成功后记录移除。[IndustryState](crates/server/src/voxel/industry/state.rs)管理设备编号、修订和账目。放置成功时分配下一个编号，拆除只推进修订。控制请求和后台结果共用设备身份与安装规格校验。运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::ground::store:: voxel::industry::state::` 复核两类事务。
 
-**地面物品查询**　[权威列表](crates/server/src/voxel/ground/store.rs)是拾取、分页、保存共同使用的顺序。在线唯一移除路径在拾取成功后维护[空间索引](crates/server/src/voxel/ground/store/cells.rs)。大集合在恢复物品实例后建索引，查询用[整数占地](crates/simulation/src/equipment/footprint.rs)枚举相交的 4 米立方格。拾取继续检查精确距离、地形与实体遮挡。索引保留列表下标，跨格取最小合格下标，单次成功移除仍需线性修正。小集合直接扫描。[复核记录](docs/r10/test-matrix.md#地面物品局部查询复核)列出查询收益及维护成本。
+**地面物品查询**　[权威列表](crates/server/src/voxel/ground/store.rs)是拾取、分页、保存共同使用的顺序。在线唯一移除路径在拾取成功后维护[空间索引](crates/server/src/voxel/ground/store/cells.rs)。大集合在恢复物品实例后建索引，查询用[整数占地](crates/simulation/src/equipment/footprint.rs)枚举相交的 4 米立方格。拾取继续检查精确距离、地形与实体遮挡。索引保留列表下标，跨格取最小合格下标，单次成功移除仍需线性修正。小集合直接扫描。
+
+[客户端只读视图](crates/client-core/src/ground/view.rs)与服务端分工不同。预览只需知道某格是否被占用，分页时按物品所在方块计数，拾取反馈复用物品 ID 集合。两者和首帧一起发布，降至 1,024 件时释放索引。[复核记录](docs/r10/test-matrix.md#地面物品局部查询复核)列出查询收益、分页和移除成本。
+
+**同一步内的操作顺序**　[固定步](crates/server/src/voxel/tick.rs)在地形与设备广播后按玩家 ID 移动全员，再依次处理[拾取和近战](crates/server/src/voxel/survival/actions.rs)。同一输入共用遮挡判断，先结算拾取，再按当前手持工具结算攻击。丧尸行动后仍按玩家 ID 处理死亡，剔除中途断线者。[方块编辑](crates/server/src/voxel/editing.rs)在改写地形前确定箱子与背包变化。采掘预先试放掉落物，放置只扣选中槽位。[背包移动](crates/server/src/voxel/inventory.rs)复用共享模拟的失败原子性，成功才推进版本。
 
 **P2-2 补给规则**　[gameplay.toml](crates/server/assets/gameplay.toml) 在编译时嵌入，修改后须重新构建并重启服务端，单人模式须重建桌面程序。新建和读档共用[一次性解析与校验](crates/server/src/voxel/gameplay.rs)，物品引用沿用[物品表](crates/catalog/items/README.md)的稳定 ID。初代和继任物资分别指定背包槽位与数量，槽位 0 留给唯一工具。出生区落地物、领取半径与补给、采集产出与个人和区域冷却、沙盒工业套件均由权威服执行。旧角色保留原背包，世界 v29 保存历史领取和采集时刻，剩余时间按当前规则计算，协议 37 不变。
 
@@ -282,7 +286,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 ### R4-A 丧尸局部模拟与按玩家同步（2026-12-20）
 
-[空间索引](crates/server/src/voxel/npcs.rs)在 X/Z 按 4 米向下取整分格，格内仅存 hecs 句柄。生成、读档、移动与移除同步维护。玩家移动后先处理动作，再按在线存活玩家的三维距离取并集。16 米内每步执行，至 32 米按协议 ID 对 6 取余轮转，更远休眠。每次只走共享模拟的 1/30 秒，不补算，沿用 13 米追击、视线和原攻击冷却。出生、传送、近战、移动和建造查询不依赖活跃名单。每人按 X/Z 各 ±48 米重新选取丧尸，按协议 ID 排序，玩家与地面物品沿用原有同步。协议 32、世界 26、实体 v2、工业 v7 不变。[实体归档](crates/server/src/entity_data.rs)保留所有已探索列和全部存活实体，按列二分归入，仍按 Z、X、协议 ID 排序。
+[空间索引](crates/server/src/voxel/npcs/spatial.rs)在 X/Z 按 4 米向下取整分格，格内仅存 hecs 句柄。生成、读档、移动与移除同步维护。玩家移动后先处理动作，再按在线存活玩家的三维距离取并集。16 米内每步执行，至 32 米按协议 ID 对 6 取余轮转，更远休眠。每次只走共享模拟的 1/30 秒，不补算，沿用 13 米追击、视线和原攻击冷却。出生、传送、近战、移动和建造查询不依赖活跃名单。每人按 X/Z 各 ±48 米重新选取丧尸，按协议 ID 排序，玩家与地面物品沿用原有同步。协议 32、世界 26、实体 v2、工业 v7 不变。[实体归档](crates/server/src/entity_data.rs)保留所有已探索列和全部存活实体，按列二分归入，仍按 Z、X、协议 ID 排序。
 
 **Windows Debug 专项**　运行 `cargo test -p exa-server --lib --jobs 2 -- npc signed_columns --nocapture --test-threads=1`。[局部性测试](crates/server/src/voxel/npcs/tests.rs)每组一个玩家，120 步。访问次数统计索引桶内候选句柄读取，包含调度、碰撞和快照的重复访问。计时覆盖 `VoxelWorld::tick` 到快照入队，单独编码 MessagePack 正文测大小。
 
