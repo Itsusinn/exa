@@ -79,3 +79,23 @@ fn cylinder(sides: u8) -> Unit {
     }
     u
 }
+
+#[test]
+fn cylinder_sides_and_caps_have_separate_normals() {
+    for sides in SIDES {
+        let unit = cylinder(sides);
+        let (wall, caps) = unit.vertices.split_at(2 * (usize::from(sides) + 1));
+        assert_eq!(caps.len(), 2 * (usize::from(sides) + 1));
+        assert_eq!(unit.indices.len(), 12 * usize::from(sides));
+        for vertex in wall {
+            let p = Vec3::from_array(vertex.position);
+            assert_eq!(Vec3::from_array(vertex.normal), v(p.x, 0., p.z));
+        }
+        for vertex in caps {
+            assert_eq!(
+                Vec3::from_array(vertex.normal),
+                Y * vertex.position[1].signum()
+            );
+        }
+    }
+}

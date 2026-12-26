@@ -38,6 +38,7 @@ fn markers_are_bounded_separately_from_instruments() {
     assert_eq!(first.basis, label("").basis);
     assert_eq!(first.center, [0., 0., -1.]);
     assert_eq!(labels.count(), 31);
+    assert_eq!(remains::captions(CLIP, [[0., -0.62, -7.]]).count(), 1);
     let invalid = [[f32::NAN, 0., 0.], [0., 0., -7.], [0., -0.62, -7.0001]];
     assert_eq!(remains::captions(CLIP, invalid).count(), 0);
 }

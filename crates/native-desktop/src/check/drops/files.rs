@@ -1,7 +1,7 @@
 //! Limit each participant to the two pre-created accounts and the isolated server.
-use super::fixture::{plain, read, uuid};
 use super::*;
 use crate::check::{
+    fixture::{open_plain, plain, read, single, uuid},
     menu,
     world::guard::{allowed, DIRS, FILES},
 };
@@ -158,8 +158,8 @@ impl Files {
             return Ok(false);
         }
         // Another process may still own the creation handle.
-        let file = super::fixture::open_plain(&marker, false, true)?;
-        super::fixture::single(&file)?;
+        let file = open_plain(&marker, false, true)?;
+        single(&file)?;
         ensure!(file.metadata()?.len() == 0);
         Ok(true)
     }

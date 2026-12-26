@@ -172,7 +172,7 @@ Linux Vulkan 专项按[设备守卫](../../docs/r10/gpu-guard.md)检查设备，
 - 对 `Ground::singles()` 的外观名或 `batches()` 的 `kind` 调用 `miniatures::item(id)`。按返回的 `Model.key` 缓存设备网格，保留原批次名以处理补丁。手持与地面物品共用不可变 CPU 网格。目录按需构建，另有未知物品与遗物包两份独立资源。空手无模型，`unknown`、`legacy:*`（包括 `legacy:exa:pipe`）和其他未登记的非空 ID 共用深色黄铜绑带箱，不按旧名称猜测物品。
 - `vertices` 为 48 字节的 C 布局。依次为位置、法线、sRGB 三个 `[f32; 3]`，再接 `[f32; 2]` UV 和 `u32` 图案号。`indices` 为逆时针三角形的 `u16` 索引，右手系，Y 向上。上传时可用 `Vertex::linear_rgb()` 解码一次，已有线性数据不要再转换。设备、撬棍、废金属、轮轴和动力机的金属度与粗糙度为 0.46 和 0.36，其余普通模型为 0 和 0.84。
 - 单件用 `Model::world(position, seconds)`，时间从该实例出现起算，相同快照不重置。批绘每批共用 `ground_local(seconds)`，先应用局部矩阵再加实例位置。该矩阵已减去 `center`，缩放到 0.38 米，按每秒 0.65 弧度旋转，中心在 0.28 米上下浮动 0.028 米。法线只取旋转并归一化，剔除需包含运动范围。手持改用 `wrist()` 相对手腕装配，`grip` 标记工具握点。
-- 用 `miniatures::remains()` 取得公共遗物包，传入 `Ground::remains()` 的显示位置。包体无自转和浮动，`REMAINS_LABEL` 给出面向相机的文字、相对锚点和样式，7 米限制仅用于标签。
+- 用 `miniatures::remains()` 取得公共遗物包，传入 `Ground::remains()` 的显示位置。包体无自转和浮动，[原生 UI](../native-ui/src/world_text/remains.rs) 负责面向相机的文字、相对锚点和样式，7 米限制仅用于标签。
 
 [CPU 专项](src/miniatures/tests.rs)核对正式注册表、网格、材质、握持、变换、未知物品及单件与十万件批次切换。未绘制标签、手臂、动作和二维图标，未验证 GPU 颜色、明暗截图、手套穿插、动作中不同视场的近面与准星避让。原图形专项仍需保留。
 

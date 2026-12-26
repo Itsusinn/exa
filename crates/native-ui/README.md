@@ -440,6 +440,8 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 专项只接受指定的 Vulkan 独显。每次在仓库 `target/m5b-<时间戳>/` 新建六张 PNG，日志输出适配器、混合值、字形变化和菜单文字区域的像素统计。蓝色底图用于核对保留区域。检查两种颜色格式、局部更新、最后一次使用与释放、空帧，以及 1280×800 的 100% 和 1920×1200 的 150% 菜单。离屏检查不覆盖实窗呈现、真实 DPI 切换和输入。
 
+菜单与世界文字专项共用 [Vulkan 回读](src/painter/hardware/capture.rs)。Linux 使用 `EXA_R10_ADAPTER='AMD Radeon RX 7900 XTX (RADV NAVI31)'`，中文字体由 `fc-match sans:lang=zh-cn` 选择。菜单专项按深色像素数检查笔画，Linux 复跑可用更纱黑体 UI SC 常规字重。记录字体和驱动版本，避免把不同字重的像素统计直接比较。
+
 ## 工业仪表文字（CPU 排版）
 
 近看仪表正面时，中文读数、负号和单位按单行居中，过长时整行等比缩小。桌面使用 `Mesh::rebuild_panels`，整块仪表先经过[距离筛选](../native-renderer/README.md#仪表距离与显隐)，文字层为最远 15 米的表盘留出局部偏移空间，仍做朝向和视锥裁剪。单独调用 `rebuild`、`rebuild_with_remains` 或 `rebuild_sampled` 时沿用逐行 14 米距离上限。没有可用的正文字体时不显示读数，沿用启动器的中文字体诊断。本模块只生成网格，画面可读性、裁剪与设备遮挡还需绘制端实测。

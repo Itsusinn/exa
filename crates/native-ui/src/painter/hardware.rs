@@ -33,9 +33,9 @@ fn input([w, h]: [u32; 2], scale: f32) -> RawInput {
 #[test]
 #[ignore = "requires RX 7900 XTX Vulkan with driver and event checks"]
 fn vulkan_overlay() -> Result<()> {
-    let mut probe = pollster::block_on(Probe::open())?;
+    let mut probe = pollster::block_on(Probe::open("m5b"))?;
     let ctx = Context::default();
-    theme::fonts::install_windows(&ctx)?;
+    theme::fonts::install_for_test(&ctx)?;
     swatches(&mut probe, &ctx)?;
     menu(&mut probe, &ctx)
 }

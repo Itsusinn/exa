@@ -1,7 +1,7 @@
 mod probe;
 
 use super::{w, Mesh, DEPTH, FONT};
-use crate::{painter::Painter, theme, world_text::Label};
+use crate::{painter::Probe, theme, world_text::Label};
 use anyhow::{ensure, Result};
 use egui::{pos2, vec2, Color32, Context, LayerId, RawInput, Rect};
 
@@ -12,7 +12,7 @@ const BLUE: [u8; 4] = [0, 0, 255, 255];
 #[test]
 #[ignore = "requires RX 7900 XTX Vulkan with driver and event checks"]
 fn vulkan_world_text() -> Result<()> {
-    let mut probe = pollster::block_on(probe::Probe::open())?;
+    let mut probe = pollster::block_on(Probe::open("m8g7b"))?;
     let mut mesh = Mesh::default();
     let mut reference = Vec::new();
     for format in [
@@ -20,7 +20,7 @@ fn vulkan_world_text() -> Result<()> {
         w::TextureFormat::Bgra8UnormSrgb,
     ] {
         let ctx = Context::default();
-        theme::fonts::install_windows(&ctx)?;
+        theme::fonts::install_for_test(&ctx)?;
         let mut capture = |name: &str, wall: f32, scale: f32, text: &str| {
             let mut input = RawInput {
                 screen_rect: Some(Rect::from_min_size(
@@ -74,7 +74,7 @@ fn vulkan_world_text() -> Result<()> {
             if name == "release" {
                 frame.textures_delta.free.insert(FONT);
             }
-            probe.capture(
+            probe.capture_world(
                 &ctx,
                 &mut frame,
                 &mesh,

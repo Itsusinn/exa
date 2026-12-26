@@ -185,27 +185,6 @@ pub fn item(id: &str) -> Option<&'static Model> {
     Some(catalog::find(id).unwrap_or_else(|| LazyLock::force(&UNKNOWN)))
 }
 
-pub struct Label {
-    pub text: &'static str,
-    pub anchor: Vec3,
-    pub visibility_end: f32,
-    pub font_size: u32,
-    pub outline: u32,
-    pub pixel_size: f32,
-    pub srgb: [u8; 3],
-}
-
-/// Face the camera. Visibility range limits text alone and leaves the bag and pickup unchanged.
-pub const REMAINS_LABEL: Label = Label {
-    text: "公共遗物包",
-    anchor: vec3(0., 0.62, 0.),
-    visibility_end: 7.,
-    font_size: 28,
-    outline: 5,
-    pixel_size: 0.003,
-    srgb: [0xe6, 0xe4, 0xdb],
-};
-
 pub fn remains() -> &'static Model {
     static BAG: LazyLock<Model> = LazyLock::new(|| {
         let mut mesh = Mesh::default();

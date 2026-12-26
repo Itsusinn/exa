@@ -1,5 +1,6 @@
 //! Build only under window-check. Route virtual events through Controls without touching system input queues.
 pub(crate) mod drops;
+pub(crate) mod fixture;
 pub(crate) mod horizon;
 pub(crate) mod industry;
 pub(crate) mod menu;

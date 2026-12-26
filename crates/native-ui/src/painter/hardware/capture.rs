@@ -16,9 +16,12 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
-    pub async fn open() -> Result<Self> {
-        const NAME: &str = "AMD Radeon RX 7900 XTX";
-        ensure!(std::env::var("EXA_R10_ADAPTER").as_deref() == Ok(NAME));
+    pub(in crate::painter) async fn open(prefix: &str) -> Result<Self> {
+        let name = std::env::var("EXA_R10_ADAPTER")?;
+        ensure!(
+            name == "AMD Radeon RX 7900 XTX"
+                || (cfg!(target_os = "linux") && name == "AMD Radeon RX 7900 XTX (RADV NAVI31)")
+        );
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
         let out = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -26,8 +29,8 @@ impl Probe {
             .parent()
             .unwrap()
             .join("target")
-            .join(format!("m5b-{}", stamp.as_nanos()));
-        Self::hardware(out, NAME, true).await
+            .join(format!("{prefix}-{}", stamp.as_nanos()));
+        Self::hardware(out, &name, true).await
     }
 
     pub async fn isolated(child: &str) -> Result<Self> {
@@ -85,7 +88,7 @@ impl Probe {
         Ok(probe)
     }
 
-    fn check(&self) -> Result<()> {
+    pub(in crate::painter) fn check(&self) -> Result<()> {
         if let Ok(error) = self.errors.try_recv() {
             anyhow::bail!("{error}");
         }
@@ -139,25 +142,53 @@ impl Probe {
         ensure!(frame.platform_output.commands.len() == commands);
         ensure!(frame.viewport_output.len() == viewports);
         ensure!(frame.shapes.is_empty() && frame.textures_delta.is_empty());
+        let rgba = self.readback(encoder, name, &target, None)?;
+        eprintln!(
+            "{name} {format:?} {width}×{height} scale={} draws={} textures={}",
+            frame.pixels_per_point,
+            self.painter.geometry.draws.len(),
+            self.painter.textures.len()
+        );
+        self.check()?;
+        Ok(rgba)
+    }
+
+    pub(in crate::painter) fn readback(
+        &self,
+        mut encoder: w::CommandEncoder,
+        name: &str,
+        color: &w::Texture,
+        depth: Option<(&w::Texture, f32)>,
+    ) -> Result<Vec<u8>> {
+        let device = &self.painter.device;
+        let size = color.size();
+        let (width, height) = (size.width, size.height);
         let stride = (width * 4).next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let bytes = u64::from(stride) * u64::from(height);
         let buffer = device.create_buffer(&w::BufferDescriptor {
             label: Some(name),
-            size: u64::from(stride) * u64::from(height),
+            size: if depth.is_some() { bytes * 2 } else { bytes },
             usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
-            w::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: w::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(stride),
-                    rows_per_image: None,
+        let mut copy = |texture: &w::Texture, offset| {
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                w::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: w::TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(stride),
+                        rows_per_image: None,
+                    },
                 },
-            },
-            size,
-        );
+                size,
+            );
+        };
+        copy(color, 0);
+        if let Some((texture, _)) = depth {
+            copy(texture, bytes);
+        }
         let submission = self.painter.queue.submit([encoder.finish()]);
         self.check()?;
         ensure!(submission.is_some(), "GPU rejected submission");
@@ -172,14 +203,29 @@ impl Probe {
         self.check()?;
         status?;
         rx.try_recv()??;
-        let mut rgba = Vec::new();
         let mapped = buffer.slice(..).get_mapped_range()?;
-        for row in mapped.chunks_exact(stride as usize) {
-            rgba.extend_from_slice(&row[..width as usize * 4]);
+        // Strip row padding independently from both four-byte planes.
+        let unpack = |plane: &[u8]| -> Vec<u8> {
+            plane
+                .chunks_exact(stride as usize)
+                .flat_map(|row| &row[..width as usize * 4])
+                .copied()
+                .collect()
+        };
+        let (pixels, depths) = mapped.split_at(bytes as usize);
+        let mut rgba = unpack(pixels);
+        if let Some((_, wall)) = depth {
+            let depths = unpack(depths);
+            fs::write(self.out.join(format!("{name}.depth32")), &depths)?;
+            ensure!(depths
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|z| *z == wall.to_le_bytes()));
         }
         drop(mapped);
         buffer.unmap();
-        if format == w::TextureFormat::Bgra8UnormSrgb {
+        if color.format() == w::TextureFormat::Bgra8UnormSrgb {
             for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
@@ -192,12 +238,6 @@ impl Probe {
         let mut writer = png.write_header()?;
         writer.write_image_data(&rgba)?;
         writer.finish()?;
-        eprintln!(
-            "{name} {format:?} {width}×{height} scale={} draws={} textures={}",
-            frame.pixels_per_point,
-            self.painter.geometry.draws.len(),
-            self.painter.textures.len()
-        );
         self.check()?;
         Ok(rgba)
     }

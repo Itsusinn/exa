@@ -26,7 +26,6 @@ pub const WIDTH: f32 = 1.4;
 pub const LENGTH: f32 = 2.2;
 pub const BODY_HEIGHT: f32 = 1.25;
 pub const WHEEL_RADIUS: f32 = 0.25;
-pub const WHEEL_TRACK: f32 = 1.16;
 pub const DRIVER_FLOOR: f32 = 0.30;
 /// Upper bounds per geometric trial, independent of speed and tick rate.
 pub const MAX_STEP_DISTANCE: f32 = 0.25;

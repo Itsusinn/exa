@@ -5,6 +5,8 @@
 //! dependency so the desktop and future browser hosts can share it.
 
 pub mod distant;
+#[cfg(test)]
+mod fixtures;
 pub mod frontier;
 pub mod ground;
 pub mod voxel;

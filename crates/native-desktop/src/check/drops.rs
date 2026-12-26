@@ -70,7 +70,6 @@ fn inventory(f: &Frame<'_>, owner: bool, taken: usize, rejoined: bool) -> Result
     Ok(tool.uuid)
 }
 
-mod fixture;
 impl Driver {
     pub fn open(out: &Path) -> Result<Self> {
         Ok(Self {

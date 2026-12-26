@@ -110,36 +110,11 @@ impl VoxelWorld {
         if matches!(command, EquipmentCommand::SetUnitEnabled { .. }) {
             return self.apply_unit_request(player, command);
         }
-        if let EquipmentCommand::ConfigureThermal {
-            id,
-            revision,
-            yaw,
-            pitch,
-            ref settings,
-        } = command
-        {
-            return self.configure_thermal(player, id, revision, yaw, pitch, settings.clone());
-        }
-        if let EquipmentCommand::Configure {
-            id,
-            revision,
-            yaw,
-            pitch,
-            enabled,
-            opening,
-            pump_reversed,
-        } = command
-        {
-            return self.configure_equipment(
-                player,
-                id,
-                revision,
-                yaw,
-                pitch,
-                enabled,
-                opening,
-                pump_reversed,
-            );
+        if matches!(
+            command,
+            EquipmentCommand::Configure { .. } | EquipmentCommand::ConfigureThermal { .. }
+        ) {
+            return self.apply_control(player, &command);
         }
         self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
@@ -321,18 +296,7 @@ impl VoxelWorld {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn configure_equipment(
-        &mut self,
-        player: u32,
-        id: u64,
-        expected: u64,
-        yaw: f32,
-        pitch: f32,
-        enabled: bool,
-        opening: f64,
-        pump_reversed: bool,
-    ) -> Result<()> {
+    fn apply_control(&mut self, player: u32, command: &EquipmentCommand) -> Result<()> {
         self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(
@@ -341,25 +305,75 @@ impl VoxelWorld {
                 && self.tick >= p.actions.edit_after,
             "当前无法操作设备。"
         );
-        anyhow::ensure!(
-            self.equipment_target(player, p, yaw, pitch)
-                .is_some_and(|hit| hit.equipment == Some(id)),
-            "设备太远或被遮挡。"
-        );
-        let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
-        anyhow::ensure!(old.revision == expected, "设备已变化，请重试。");
-        anyhow::ensure!(
-            matches!(old.kind, EquipmentKind::Pump | EquipmentKind::Valve),
-            "此设备没有可调控制。"
-        );
-        let mut changed = old.clone();
-        changed.enabled = enabled;
-        changed.opening = opening;
-        changed.pump_reversed = pump_reversed;
-        changed.reading = None;
-        anyhow::ensure!(changed.valid(), "无效设备设置。");
+        let control_target = |id, expected: u64, yaw, pitch| -> Result<Equipment> {
+            anyhow::ensure!(
+                self.equipment_target(player, p, yaw, pitch)
+                    .is_some_and(|hit| hit.equipment == Some(id)),
+                "设备太远或被遮挡。"
+            );
+            let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
+            anyhow::ensure!(old.revision == expected, "设备已变化，请重试。");
+            let mut changed = old.clone();
+            changed.reading = None;
+            Ok(changed)
+        };
+        let mut changed = match *command {
+            EquipmentCommand::Configure {
+                id,
+                revision,
+                yaw,
+                pitch,
+                enabled,
+                opening,
+                pump_reversed,
+            } => {
+                let mut changed = control_target(id, revision, yaw, pitch)?;
+                anyhow::ensure!(
+                    matches!(changed.kind, EquipmentKind::Pump | EquipmentKind::Valve),
+                    "此设备没有可调控制。"
+                );
+                changed.enabled = enabled;
+                changed.opening = opening;
+                changed.pump_reversed = pump_reversed;
+                anyhow::ensure!(changed.valid(), "无效设备设置。");
+                changed
+            }
+            EquipmentCommand::ConfigureThermal {
+                id,
+                revision,
+                yaw,
+                pitch,
+                ref settings,
+            } => {
+                let mut changed = control_target(id, revision, yaw, pitch)?;
+                anyhow::ensure!(
+                    changed.kind.has_thermal_control() && settings.valid(),
+                    "无效换热设置。"
+                );
+                changed.thermal = Some(settings.clone());
+                changed
+            }
+            EquipmentCommand::SetUnitEnabled {
+                id,
+                revision,
+                yaw,
+                pitch,
+                enabled,
+                ..
+            } => {
+                anyhow::ensure!(yaw.is_finite() && pitch.is_finite(), "无效视线参数。");
+                let mut changed = control_target(id, revision, yaw, pitch)?;
+                anyhow::ensure!(changed.kind.is_process_unit(), "此设备没有单元运行控制。");
+                changed.unit_enabled = enabled;
+                changed
+            }
+            _ => unreachable!("only control requests reach apply_control"),
+        };
         let revision = inventory::next_revision(self.industry.revision())?;
         changed.revision = revision;
+        if matches!(command, EquipmentCommand::SetUnitEnabled { .. }) {
+            anyhow::ensure!(changed.valid(), "无效设备事实。");
+        }
         self.industry
             .commit_device_ledger(&mut self.terrain.equipment, changed, revision, None)?;
         self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
@@ -367,15 +381,7 @@ impl VoxelWorld {
     }
 
     fn apply_unit_request(&mut self, player: u32, command: EquipmentCommand) -> Result<()> {
-        let EquipmentCommand::SetUnitEnabled {
-            request_id,
-            id,
-            revision,
-            yaw,
-            pitch,
-            enabled,
-        } = command
-        else {
+        let EquipmentCommand::SetUnitEnabled { request_id, .. } = command else {
             anyhow::bail!("无效单元控制请求。");
         };
         anyhow::ensure!(
@@ -400,35 +406,7 @@ impl VoxelWorld {
             }
             anyhow::ensure!(request_id > *old_request, "单元控制请求已过期。");
         }
-        let result = (|| {
-            self.require_external_access(player)?;
-            let p = self.players.get(&player).context("玩家尚未连接。")?;
-            anyhow::ensure!(
-                p.character.hp > 0
-                    && p.actions.open_container.is_none()
-                    && self.tick >= p.actions.edit_after,
-                "当前无法操作设备。"
-            );
-            anyhow::ensure!(yaw.is_finite() && pitch.is_finite(), "无效视线参数。");
-            anyhow::ensure!(
-                self.equipment_target(player, p, yaw, pitch)
-                    .is_some_and(|hit| hit.equipment == Some(id)),
-                "设备太远或被遮挡。"
-            );
-            let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
-            anyhow::ensure!(old.revision == revision, "设备已变化，请重试。");
-            anyhow::ensure!(old.kind.is_process_unit(), "此设备没有单元运行控制。");
-            let next = inventory::next_revision(self.industry.revision())?;
-            let mut changed = old.clone();
-            changed.unit_enabled = enabled;
-            changed.revision = next;
-            changed.reading = None;
-            anyhow::ensure!(changed.valid(), "无效设备事实。");
-            self.industry
-                .commit_device_ledger(&mut self.terrain.equipment, changed, next, None)?;
-            self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
-            Ok(())
-        })();
+        let result = self.apply_control(player, &command);
         let error = result.as_ref().err().map(ToString::to_string);
         self.players
             .get_mut(&player)
@@ -440,46 +418,6 @@ impl VoxelWorld {
 
     pub fn industry_ledger(&self) -> &crate::industry_data::ExchangeLedger {
         self.industry.ledger_ref()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn configure_thermal(
-        &mut self,
-        player: u32,
-        id: u64,
-        expected: u64,
-        yaw: f32,
-        pitch: f32,
-        settings: exa_protocol::ThermalSettings,
-    ) -> Result<()> {
-        self.require_external_access(player)?;
-        let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(
-            p.character.hp > 0
-                && p.actions.open_container.is_none()
-                && self.tick >= p.actions.edit_after,
-            "当前无法操作设备。"
-        );
-        anyhow::ensure!(
-            self.equipment_target(player, p, yaw, pitch)
-                .is_some_and(|hit| hit.equipment == Some(id)),
-            "设备太远或被遮挡。"
-        );
-        let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
-        anyhow::ensure!(old.revision == expected, "设备已变化，请重试。");
-        anyhow::ensure!(
-            old.kind.has_thermal_control() && settings.valid(),
-            "无效换热设置。"
-        );
-        let revision = inventory::next_revision(self.industry.revision())?;
-        let mut changed = old.clone();
-        changed.thermal = Some(settings);
-        changed.reading = None;
-        changed.revision = revision;
-        self.industry
-            .commit_device_ledger(&mut self.terrain.equipment, changed, revision, None)?;
-        self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
-        Ok(())
     }
 
     pub(super) fn exchange_thermal(
@@ -1411,13 +1349,24 @@ mod tests {
         let (yaw, pitch) = aim(&w, [-0.5, 81.5, 15.5]);
         w.tick = 6;
         let old = w.terrain.equipment[&1].revision;
-        w.configure_equipment(1, 1, old, yaw, pitch, true, 1.0, false)
-            .unwrap();
+        let configure = |enabled| EquipmentCommand::Configure {
+            id: 1,
+            revision: old,
+            yaw,
+            pitch,
+            enabled,
+            opening: 1.0,
+            pump_reversed: false,
+        };
+        w.apply_equipment_command(1, configure(true)).unwrap();
         assert_eq!(w.players[&1].pending_sounds(), 1);
         w.tick = 12;
-        assert!(w
-            .configure_equipment(1, 1, old, yaw, pitch, false, 1.0, false)
-            .is_err());
+        assert_eq!(
+            w.apply_equipment_command(1, configure(false))
+                .unwrap_err()
+                .to_string(),
+            "设备已变化，请重试。"
+        );
         let expected = w.terrain.equipment[&1].clone();
         let (revision, input) = w.industry_input().unwrap();
         let step = crate::process::solve(&input, 0.2).unwrap();

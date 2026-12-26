@@ -44,9 +44,6 @@ pub struct QuicSession {
     finished: Arc<AtomicBool>,
 }
 impl QuicSession {
-    pub fn connect(address: SocketAddr, name: String, certificate: Vec<u8>) -> Result<Self> {
-        Self::connect_identity(address, name, certificate, crate::identity::default_path())
-    }
     pub fn connect_identity(
         address: SocketAddr,
         name: String,
@@ -54,9 +51,6 @@ impl QuicSession {
         identity: std::path::PathBuf,
     ) -> Result<Self> {
         Self::connect_with(address, name, identity, move || Ok(certificate))
-    }
-    pub fn connect_file(address: SocketAddr, name: String, path: String) -> Result<Self> {
-        Self::connect_file_identity(address, name, path, crate::identity::default_path())
     }
     pub fn connect_file_identity(
         address: SocketAddr,

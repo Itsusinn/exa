@@ -82,6 +82,80 @@ fn board(w: &mut VoxelWorld, id: VehicleId, driver: u32) {
     w.players.get_mut(&driver).unwrap().character.body.position = pose.driver_feet();
 }
 
+fn board_next_to_resident(w: &mut VoxelWorld) -> survivors::Candidate {
+    use survivors::{roster::External, FirstExploration};
+
+    let column = [-3, -10];
+    let [x, z] = column.map(|v| v * CHUNK_EDGE);
+    let mut staged = Grid::unknown();
+    for y in (0..WORLD_HEIGHT).step_by(16) {
+        assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
+    }
+    for i in x..x + 16 {
+        for j in z..z + 16 {
+            staged.set([i, 31, j], PLANK);
+            staged.set([i, 36, j], BASALT);
+        }
+    }
+    let position = [x + 8, 32, z + 8];
+    staged.set(
+        position,
+        FurnitureKind::MedicalCabinet.block(FurnitureFacing::PosZ),
+    );
+    let anchor = ContainerSnapshot {
+        position,
+        revision: 0,
+        items: vec![],
+    };
+    let plan = FirstExploration {
+        mode: w.mode,
+        seed: w.world_seed,
+        column,
+        known: &w.terrain,
+        staged: &staged,
+        generated: std::slice::from_ref(&anchor),
+        spawn: w.spawn_sites.first().copied(),
+        zombie: None,
+    };
+    let site = plan.candidates()[0];
+    w.frontier
+        .roster
+        .as_mut()
+        .unwrap()
+        .create(
+            &plan,
+            site.identity(),
+            w.clock,
+            External {
+                other_entities: 0,
+                taken: &|_, _| false,
+                occupied: &|_| false,
+            },
+        )
+        .unwrap();
+    w.terrain.blocks.extend(staged.blocks);
+    w.containers.insert(position, anchor);
+    w.towns = terrain::towns::Towns::new(w.world_seed, w.terrain.columns()).unwrap();
+
+    let [px, py, pz] = site.position();
+    // Keep the car on the side away from the furniture.
+    let (dx, yaw) = if px < position[0] as f32 + 0.5 {
+        (-1.05, 0.)
+    } else {
+        (1.05, std::f32::consts::PI)
+    };
+    let id = car(w, [px + dx, py, pz], yaw);
+    board(w, id, 1);
+    let pose = w.frontier.fleet.get(id).unwrap().state.pose;
+    let empty = exa_simulation::vehicle::Neighborhood {
+        map: &w.terrain,
+        actors: &[],
+        vehicles: &[],
+    };
+    assert!(distance(empty.exit(pose).unwrap(), site.position()) < 0.001);
+    site
+}
+
 fn seated() -> VoxelWorld {
     let mut w = world();
     drop(login(&mut w, 1, A));

@@ -82,6 +82,10 @@ fn check(lib: &Library, d: &Equipment) -> Shape {
             .unwrap();
         assert!((ring.offset.y + 0.035 - shape.ports()[0].position().y).abs() < 1e-5);
     }
+    // Check in model space to avoid losing precision at distant world coordinates.
+    let mut local = d.clone();
+    local.origin = [0; 3];
+    let boxes = exa_client::presentation::equipment_collision_boxes(&local);
     let mut tris = 0;
     let mut accents = Vec::new();
     for i in &model.instances {
@@ -106,6 +110,13 @@ fn check(lib: &Library, d: &Equipment) -> Shape {
         for vert in verts {
             let w = i.transform(vert);
             let p = Vec3::from_array(w.position);
+            assert!(
+                boxes.iter().any(|b| (0..3)
+                    .all(|axis| p[axis] >= b.min[axis] - 1e-5 && p[axis] <= b.max[axis] + 1e-5)),
+                "{:?} {:?} vertex {p:?} outside collision geometry",
+                d.kind,
+                i.mesh
+            );
             assert!(p.is_finite() && p.cmpge(bounds.min).all() && p.cmple(bounds.max).all());
             assert!(Vec3::from_array(w.normal).is_normalized());
             let recovered = i.basis.transpose() * Vec3::from_array(w.normal);

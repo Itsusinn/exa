@@ -19,7 +19,7 @@ pub struct Grid {
     pub equipment: EquipmentStore,
 }
 impl Grid {
-    /// A known empty legacy spawn area, also useful for isolated simulations.
+    /// A known empty demo area, also useful for isolated simulations.
     pub fn empty() -> Self {
         Self {
             blocks: Self::origins()
@@ -33,13 +33,6 @@ impl Grid {
             blocks: BTreeMap::new(),
             equipment: EquipmentStore::default(),
         }
-    }
-    /// Index into the legacy dense save layout, not the streaming world bounds.
-    pub fn index(p: [i32; 3]) -> Option<usize> {
-        if p.iter().zip(WORLD_SIZE).any(|(&v, n)| v < 0 || v >= n) {
-            return None;
-        }
-        Some((p[0] + WORLD_SIZE[0] * (p[2] + WORLD_SIZE[2] * p[1])) as usize)
     }
     pub fn origin(p: [i32; 3]) -> [i32; 3] {
         /* Use the checked section origin.
@@ -120,26 +113,7 @@ impl Grid {
             })
         })
     }
-    pub fn legacy_blocks(&self) -> Vec<u8> {
-        (0..WORLD_SIZE[1])
-            .flat_map(|y| {
-                (0..WORLD_SIZE[2])
-                    .flat_map(move |z| (0..WORLD_SIZE[0]).map(move |x| self.get([x, y, z])))
-            })
-            .collect()
-    }
-    pub fn from_legacy(blocks: &[u8]) -> Self {
-        let mut grid = Self::empty();
-        for y in 0..WORLD_SIZE[1] {
-            for z in 0..WORLD_SIZE[2] {
-                for x in 0..WORLD_SIZE[0] {
-                    grid.set([x, y, z], blocks[Self::index([x, y, z]).unwrap()]);
-                }
-            }
-        }
-        grid
-    }
-    /// Original spawn area's sections (offline demo and old save migration).
+    /// Sections covering the offline demo area.
     pub fn origins() -> impl Iterator<Item = [i32; 3]> {
         (0..WORLD_HEIGHT)
             .step_by(CHUNK_EDGE as usize)
@@ -198,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_sections_unload_and_legacy_layout() {
+    fn signed_sections_unload_and_reject_invalid_origins() {
         let mut g = Grid::unknown();
         assert!(g.solid([-1, 1, -17]));
         assert!(g.apply_chunk([-16, 0, -32], &vec![AIR; 4096]));
@@ -208,8 +182,5 @@ mod tests {
         g.unload_column([-1, -2]);
         assert!(g.blocks.is_empty());
         assert!(!g.apply_chunk([i32::MAX, 0, 0], &vec![AIR; 4096]));
-        let mut g = Grid::empty();
-        g.set([17, 25, 49], exa_model::block::CHEST);
-        assert_eq!(Grid::from_legacy(&g.legacy_blocks()), g);
     }
 }

@@ -51,11 +51,6 @@ impl Mesh {
             });
         }
     }
-    pub fn cuboid(&mut self, min: [f32; 3], size: [f32; 3], color: [f32; 3], pattern: u32) {
-        for face in 0..6 {
-            self.block_face(min, size, face, color, pattern);
-        }
-    }
     pub fn block_face(
         &mut self,
         min: [f32; 3],
