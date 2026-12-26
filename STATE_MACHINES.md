@@ -23,7 +23,8 @@
 | 生存外伤 | [Injuries](crates/server/src/voxel/injury.rs) 在 NPC 命中时轮换部位，新增损伤并进入流血，包扎后止血，短休恢复到零后解除包扎，同部位再受击可重新流血。腿伤在[共享运动](crates/simulation/src/lib.rs)中生效，权威快照先更新伤势再[重放](crates/client-core/src/voxel.rs) | 饥渴、低温、失血和敌人命中依次走 hurt，零 HP 后不再扣血。失血余量、部位序号和伤势按世代保存，离线及死亡冻结。沙盒和漫游没有外伤 |
 | 自救 | [Dressing](crates/server/src/voxel/injury.rs) 与短休互斥，开始请求号标识动作。仅本人流血部位可开始，90 步内持续检查背包版本、槽位和绷带 ID。主动取消须匹配动作号，移动、攻击、方块操作、传送、受伤或背包变化中断 | 单纯失血仍可包扎。敌人和死亡先结算，存活到最后一步才原子止血、扣一件并更新版本。断线不续，继任无伤。仅向本人发进度和反馈 |
 | 权威服玩家 | [注册和登出](crates/server/src/voxel/player.rs)为每次连接新建输入队列、发送通道、操作与订阅。[角色恢复](crates/server/src/voxel/persistence.rs)从存档读取身体、本代成长和 UUID 冷却。驾驶员登出先[停车并校验离线记录](crates/server/src/voxel/regions/dismount/disconnect.rs) | 死亡清除待执行输入、飞行、传送意图、发声与视线标识、私人面板和待办动作。已有铺管起点在结算后取消。沙盒保留操作限速，生存继任重建本代操作。已执行输入序号和按连接去重的工业请求跨生命保留 |
-| 观察订阅 | [近区](crates/server/src/voxel/streaming.rs)、[远景](crates/server/src/voxel/distant.rs)、设备与[地面分页](crates/server/src/voxel/live.rs)分别跟踪本人已入队的状态 | 死亡和继任继续按原订阅卸载、更新和发送增量。断线丢弃全部基线，新连接从空订阅开始，旧写入方补充的额度不能转给新连接。[回归](crates/server/src/voxel/player/tests.rs) |
+| 观察订阅 | [近区](crates/server/src/voxel/streaming.rs)、[远景](crates/server/src/voxel/distant.rs)、[设备](crates/server/src/voxel/industry/subscription.rs)与[地面分页](crates/server/src/voxel/live.rs)分别跟踪本人已入队的状态 | 死亡和继任继续按原订阅卸载、更新和发送增量。断线丢弃全部基线，新连接从空订阅开始，旧写入方补充的额度不能转给新连接。[回归](crates/server/src/voxel/player/tests.rs) |
+| 设备订阅 | 每个连接比较已入队的列、按编号去重的可见设备和上次检查的工业修订。列集合变化时发完整列表，即使列表为空 | 只有远处设备变化时只推进检查进度。消息入队失败保留原基线，广播结束后断开该连接 |
 | 本人死因 | [hurt](crates/server/src/voxel/injury.rs) 首次归零时确定来源。坠出世界 → 食水（同时空时脱水）→ 失温 → 失血 → 战斗。只有 Fatal 进入一次结算，AwaitingSuccessor 冻结死因和身体 | [生存清单](crates/server/src/voxel/survival.rs) 只给当前死者保存匹配世代的记录。断线和重开保留，继任清除。运动包包含世代，旧包只校验接收序号，不执行移动、攻击或拾取，不改变 World3d.seq |
 | 暂停和死亡 | [Activity、Pursuit](crates/server/src/voxel/mod.rs) 与 [LifePhase](crates/server/src/voxel/player.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](crates/server/src/voxel/survival.rs)，按世代确认下一角色 |
 | 聚落丧尸 | [首次提交列](crates/server/src/voxel/terrain.rs)在道路绘制及完整性、容器与工具校验后，以本列新生成的储物点和暂存地形[选择至多一只](crates/server/src/voxel/population.rs)。出生选址未完成时跳过。校验失败则整列拒绝，位置不安全、身份冲突或满员只跳过丧尸 | 已探索列即为一次性记录。迁出或击杀后保留空列，预览、重访与加载不再抽取。网络 ID 和 UUID 索引随 hecs 插入、移除、清空和恢复同步更新。[权威路径测试](crates/server/src/voxel/population/authority.rs) |
@@ -129,8 +130,9 @@
 | 权威近区 | [StreamStep](crates/server/src/voxel/streaming.rs) 每步由位置、已发送列和剩余容量选择卸载、整列加载、暂缓或已同步 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
 | 近区网格 | [Near](crates/client/src/presentation/near/scheduler.rs)在后台构建 CPU 网格，[Terrain](crates/native-client/src/terrain.rs)用票据交接主线程上传 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
 | 村庄储藏箱 | [权威列生成](crates/server/src/voxel/terrain.rs)只在整列未知时创建方块和[库存](crates/server/src/voxel/loot.rs)。打开和转移共用[箱子事务](crates/server/src/voxel/containers.rs)，检查世代、可达性及箱子和背包两个版本 | 搜空仍保存箱子，拆除后列仍已探索。同次服务端运行中保留已拆箱子的末次版本，原地重建从下一版开始。断线后旧会话请求失效 |
-| 远景生成 | [服务端调度](crates/server/src/network/distant.rs) 持有批次和列占用记录。[DistantCache](crates/client-core/src/distant.rs) 区分目标、缓存与待重建块 | 失败或部分返回都释放批次占用。临时预览不进入探索、碰撞和存档 |
-| 远景网格 | [MeshSlot](crates/client/src/distant/slot.rs) 从 Idle → Building → Ready → Idle。失效转 Cancelling，故障转 Failed | 取消后等工作端回执。代次、目标或修订失效不得发布。普通移动可复用仍有效的块 |
+| 远景生成 | [服务端调度](crates/server/src/network/distant.rs)持有批次和列占用记录。[源列与瓦片缓存](crates/server/src/voxel/distant/cache.rs)各自按最近使用顺序、条数和字节预算淘汰 | 失败或部分返回都释放批次占用。地形编辑使源列和对应各级瓦片失效。临时预览不进入探索、碰撞和存档 |
+| 远景视图 | [DistantCache](crates/client-core/src/distant.rs)只接受更新的有效视图，细瓦片进出目标集合时通知[近区遮蔽更新](crates/client-core/src/voxel.rs) | 离开目标集合就停止取样。重新进入时即使原始数据仍在缓存，也须重新排队建网格 |
+| 远景网格 | [调度器](crates/client/src/distant.rs)通过单个 [MeshSlot](crates/client/src/distant/slot.rs) 执行 Idle → Building → Ready → Idle。[后台线程](crates/client/src/distant/worker.rs)只读任务数据并返回网格或取消回执 | 构建中失效先转 Cancelling 并等待回执。就绪后失效直接丢弃。会话代次、目标、数据修订和网格修订均有效时可跨视图复用。交付才清除待重建标记，空网格也可交付 |
 | 显示覆盖 | [覆盖选择](crates/render-replay/src/coverage/)与[显示缓存](crates/native-renderer/src/terrain.rs)区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。无完整覆盖时单独报告比例 |
 
 ## 调用方迁移

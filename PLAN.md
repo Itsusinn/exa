@@ -111,6 +111,12 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [设备几何](crates/model/src/geometry.rs)按类型列出端口。管路拓扑和交互取世界坐标，[原生模型](crates/native-renderer/src/machinery.rs)取相对占地原点的局部坐标，无需复制物料或读数。卸载区块列时按[相交区块段](crates/simulation/src/equipment_store.rs)保留设备。跨负坐标接缝且越过高度分段的 6 × 12 米储罐覆盖 432 格，最多检查 8 段。验收入口见[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
 
+### 地形与设备订阅
+
+服务端按连接已排队的近区列确定[可见设备](crates/server/src/voxel/industry/subscription.rs)。列集合变化会替换整份清单。仅工业修订变化时，比较设备全部内容，包含原地变化的控制量和派生读数。远处工厂运行不会让本地重复接收同一份清单。
+
+[远景预览](crates/server/src/voxel/distant.rs)分别给源列摘要和组装瓦片分配 32 MiB 载荷预算，条数上限分别为 131072 和 2048。两者复用[缓存实现](crates/server/src/voxel/distant/cache.rs)，独立记录使用顺序。客户端按[目标集合变化](crates/client-core/src/distant.rs)更新细瓦片采样和近区遮蔽。[调度器](crates/client/src/distant.rs)复核后台结果的归属和修订，[网格生成](crates/client/src/distant/geometry.rs)只处理单块体积数据。各阶段的失效条件见[状态机索引](STATE_MACHINES.md)。
+
 ### 运行与存档
 
 - **小文件持久化**　在本机 Linux 的 NTFS 卷上，用 228、304、328 字节的归档分别做 50 轮写入对照。旧方式扩展文件、写入映射、刷新并同步后，普通读取正常，直接读取的 150 份均为全零。[新写法](crates/server/src/archive_io.rs)用 `write_all` 顺序写入原有文件头和载荷，完成 `sync_all` 后才允许发布清单，两种读取结果均与写入的 150 份一致。[回归测试](crates/server/src/archive_io/tests.rs)覆盖小文件重开和全零文件拒载，在支持直接 I/O 的 Linux x86-64 文件系统上额外核对直接读取的字节。隔离副本连续三次启动和保存成功，另通过原生单人回环及 Vulkan 回读。尚未验证跨系统重启的持久性。

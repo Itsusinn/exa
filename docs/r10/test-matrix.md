@@ -15,6 +15,7 @@
 | 地形流送、编辑保护、工具实例、制作原子性、死亡与继任 | server/src/voxel、server/tests | native-client 验回执与状态清理，native-ui 验交互和中文投影 |
 | 物料与能量守恒、铺管事务 | process、server/src/voxel/industry | client/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
 | 首击捕获、失焦清键、UI 互斥、过期事件 | native-client/src、native-desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
+| 远景缓存、视图变更、网格取消与交付 | server/src/voxel/distant、client-core/src/distant、client/src/distant | [双端 QUIC](../../crates/client/tests/distant/stream.rs)让观察者保留待上传网格，另一人挖掘后检查旧结果丢弃、新结果交付、折返和重连。完整覆盖与重建另跑[原生专项](native-horizon.md#远景缓存重建与停服复读) |
 | 近远交接、负坐标接缝、几何与碰撞 | native-renderer、render-scene | render-capture 与 render-replay 验当前采集和重放，render-wgpu 专项验 Vulkan 像素 |
 | 脚本、打包与依赖层级 | scripts/ 下 Cargo script | 独立包和双窗口在目标桌面专项复核 |
 
