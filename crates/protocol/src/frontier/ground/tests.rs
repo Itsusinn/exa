@@ -8,63 +8,6 @@ mod budget;
 const PLAYER: u32 = i32::MAX as u32;
 const LARGE: usize = INLINE_LIMIT + 1;
 
-// Exercise the real registry checks with a stackable supply and a 60-use
-// crowbar. The remaining definitions satisfy mandatory catalog coverage.
-fn catalog() -> ItemRegistry {
-    use crate::{
-        inventory_block, EquipmentKind, ItemDefinition, ItemKind, UseEffect, AIR, BANDAGE, BERRIES,
-        BLOCK_IDS, DRINK, ITEM_STACK_LIMIT, RATION, WATER,
-    };
-    use exa_model::vehicle::VehiclePart;
-
-    let item = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        kind,
-        legacy_name: None,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut definitions = vec![
-        item(FIELD_SUPPLIES, ItemKind::Supply),
-        item(BANDAGE, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..item(CROWBAR, ItemKind::Tool)
-        },
-    ];
-    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = index as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            definitions.push(item(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        definitions.push(item(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in VehiclePart::ALL {
-        definitions.push(item(part.item_id(), ItemKind::Supply));
-    }
-    for (id, effect) in [
-        (RATION, UseEffect::Food(4500)),
-        (BERRIES, UseEffect::Food(1500)),
-        (DRINK, UseEffect::Water(5000)),
-    ] {
-        definitions.push(ItemDefinition {
-            effect: Some(effect),
-            ..item(id, ItemKind::Supply)
-        });
-    }
-    ItemRegistry::try_from(definitions).unwrap()
-}
-
 fn state(tick: u64, total: usize) -> GroundState {
     GroundState {
         player_id: PLAYER,
@@ -122,7 +65,7 @@ fn reject_page(page: &GroundPage, error: Error) {
 
 #[test]
 fn page_boundaries_and_connection_context() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let source = rows(PAGE_SIZE + 1);
     let expected = state(LAST_TICK, source.len());
     let exact = GroundPage::from_slice(1, 1, &source[..PAGE_SIZE], 0).unwrap();
@@ -133,7 +76,7 @@ fn page_boundaries_and_connection_context() {
     );
     for offset in [0, PAGE_SIZE] {
         let page = GroundPage::from_slice(PLAYER, LAST_TICK, &source, offset).unwrap();
-        page.validate_for(expected, offset, &catalog).unwrap();
+        page.validate_for(expected, offset, catalog).unwrap();
         assert_eq!(
             page.rows(),
             &source[offset..(offset + PAGE_SIZE).min(source.len())]
@@ -153,10 +96,10 @@ fn page_boundaries_and_connection_context() {
             (state(1, source.len()), Error::Tick),
             (state(LAST_TICK, MAX_ITEMS), Error::Total),
         ] {
-            assert_eq!(page.validate_for(wrong, offset, &catalog), Err(error));
+            assert_eq!(page.validate_for(wrong, offset, catalog), Err(error));
         }
         assert_eq!(
-            page.validate_for(expected, PAGE_SIZE - offset, &catalog),
+            page.validate_for(expected, PAGE_SIZE - offset, catalog),
             Err(Error::Offset)
         );
     }
@@ -213,7 +156,7 @@ fn page_boundaries_and_connection_context() {
 
 #[test]
 fn checked_pages_match_construction_then_validation_and_wire_bytes() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let mut source = rows(PAGE_SIZE + 3);
     source[PAGE_SIZE - 1] = tool(1);
     source[PAGE_SIZE] = tool(2);
@@ -222,10 +165,10 @@ fn checked_pages_match_construction_then_validation_and_wire_bytes() {
     let compare = |expected: GroundState, source: &[GroundItem3d], offset| {
         let reference = GroundPage::from_slice(expected.player_id, expected.tick, source, offset)
             .and_then(|page| {
-                page.validate_for(expected, offset, &catalog)?;
+                page.validate_for(expected, offset, catalog)?;
                 Ok(page)
             });
-        let checked = GroundPage::from_slice_for(expected, source, offset, &catalog);
+        let checked = GroundPage::from_slice_for(expected, source, offset, catalog);
         assert_eq!(checked, reference);
         if let Ok(page) = &checked {
             let bytes = to_vec(page).unwrap();
@@ -287,17 +230,17 @@ fn checked_pages_match_construction_then_validation_and_wire_bytes() {
 
 #[test]
 fn received_pages_and_inline_validation_keep_row_order_for_mixed_errors() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let mut page = GroundPage::from_slice(PLAYER, 1, &rows(LARGE), 0).unwrap();
     page.rows[0].item_id = CROWBAR.into();
     page.rows[1].position[1] = -1.;
     reject_page(&page, Error::Position);
     assert_eq!(
-        page.validate_for(page.state, 0, &catalog),
+        page.validate_for(page.state, 0, catalog),
         Err(Error::Instance)
     );
     assert_eq!(
-        check_inline(&page.rows[..2], Some(&catalog)),
+        check_inline(&page.rows[..2], Some(catalog)),
         Err(Error::Instance)
     );
 }
@@ -364,7 +307,7 @@ fn rows_reject_invalid_keys_positions_instances_and_local_duplicates_both_ways()
 
 #[test]
 fn catalog_checks_durable_items_without_requiring_known_inert_keys() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let mut source = rows(LARGE);
     let mut one = tool(0);
     one.instance.as_mut().unwrap().durability = 1;
@@ -378,14 +321,14 @@ fn catalog_checks_durable_items_without_requiring_known_inert_keys() {
     let validate = |source: &[GroundItem3d], result| {
         let page = GroundPage::from_slice(PLAYER, 1, source, 0).unwrap();
         let received = from_slice::<GroundPage>(&to_vec(&page).unwrap()).unwrap();
-        assert_eq!(received.validate_for(state(1, LARGE), 0, &catalog), result);
+        assert_eq!(received.validate_for(state(1, LARGE), 0, catalog), result);
         assert_eq!(received.into_rows(), source);
         let inline = InlineRows(source[..7].to_vec());
         let decoded = from_slice::<InlineRows>(&to_vec(&inline).unwrap()).unwrap();
         assert_eq!(decoded, inline);
         assert_eq!(
             GroundUpdate::Inline
-                .validate_for(PLAYER, 1, &decoded.0, None, None, &catalog)
+                .validate_for(PLAYER, 1, &decoded.0, None, None, catalog)
                 .map(|_| ()),
             result
         );
@@ -427,7 +370,7 @@ fn delta(base_tick: u64, before: usize, removed: Vec<u32>) -> GroundUpdate {
 
 #[test]
 fn paged_then_explicit_carry_then_pickups_then_inline() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let mut source = rows(LARGE + MAX_REMOVED);
     source[1] = item(0);
     let baseline = state(10, source.len());
@@ -435,18 +378,18 @@ fn paged_then_explicit_carry_then_pickups_then_inline() {
         total: source.len(),
     };
     let first = paged
-        .validate_for(PLAYER, 10, &[], Some(baseline), None, &catalog)
+        .validate_for(PLAYER, 10, &[], Some(baseline), None, catalog)
         .unwrap();
     assert_eq!(first, baseline);
     let carry = delta(10, first.total, vec![]);
     let second = carry
-        .validate_for(PLAYER, 11, &[], None, Some(first), &catalog)
+        .validate_for(PLAYER, 11, &[], None, Some(first), catalog)
         .unwrap();
     assert_eq!(second, state(11, source.len()));
     let removed = source[..MAX_REMOVED].iter().map(|row| row.id).collect();
     let pickup = delta(11, second.total, removed);
     let third = pickup
-        .validate_for(PLAYER, 12, &[], None, Some(second), &catalog)
+        .validate_for(PLAYER, 12, &[], None, Some(second), catalog)
         .unwrap();
     assert_eq!(third, state(12, LARGE));
     for update in [paged, carry, pickup, GroundUpdate::Inline] {
@@ -456,7 +399,7 @@ fn paged_then_explicit_carry_then_pickups_then_inline() {
         );
     }
     let inline = |rows: &[GroundItem3d]| {
-        GroundUpdate::Inline.validate_for(PLAYER, 13, rows, None, Some(third), &catalog)
+        GroundUpdate::Inline.validate_for(PLAYER, 13, rows, None, Some(third), catalog)
     };
     assert_eq!(inline(&source[MAX_REMOVED..]), Err(Error::InlineItems));
     assert_eq!(
@@ -471,7 +414,7 @@ fn paged_then_explicit_carry_then_pickups_then_inline() {
     assert_eq!(inline(&[]), Err(Error::Removals));
     assert_eq!(
         GroundUpdate::Inline
-            .validate_for(1, 1, &[], None, None, &catalog)
+            .validate_for(1, 1, &[], None, None, catalog)
             .unwrap()
             .total,
         0
@@ -480,7 +423,7 @@ fn paged_then_explicit_carry_then_pickups_then_inline() {
 
 #[test]
 fn reject_mixed_frames_wrong_recipient_clock_and_missing_or_stale_state() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let baseline = state(1, LARGE);
     let staged = Some(baseline);
     let page = GroundUpdate::Paged { total: LARGE };
@@ -494,26 +437,26 @@ fn reject_mixed_frames_wrong_recipient_clock_and_missing_or_stale_state() {
         }),
     ] {
         assert_eq!(
-            page.validate_for(PLAYER, 1, &[], wrong, None, &catalog),
+            page.validate_for(PLAYER, 1, &[], wrong, None, catalog),
             Err(Error::Staging)
         );
     }
     assert_eq!(
-        page.validate_for(PLAYER, 2, &[], Some(state(2, LARGE)), staged, &catalog),
+        page.validate_for(PLAYER, 2, &[], Some(state(2, LARGE)), staged, catalog),
         Err(Error::Previous)
     );
     assert_eq!(
-        page.validate_for(PLAYER, 1, &[item(0)], staged, None, &catalog),
+        page.validate_for(PLAYER, 1, &[item(0)], staged, None, catalog),
         Err(Error::InlineItems)
     );
     let carry = delta(1, LARGE, vec![]);
     assert_eq!(
-        carry.validate_for(PLAYER, 2, &[item(0)], None, staged, &catalog),
+        carry.validate_for(PLAYER, 2, &[item(0)], None, staged, catalog),
         Err(Error::InlineItems)
     );
     for update in [carry.clone(), GroundUpdate::Inline] {
         assert_eq!(
-            update.validate_for(PLAYER, 2, &[], staged, staged, &catalog),
+            update.validate_for(PLAYER, 2, &[], staged, staged, catalog),
             Err(Error::Staging)
         );
     }
@@ -527,7 +470,7 @@ fn reject_mixed_frames_wrong_recipient_clock_and_missing_or_stale_state() {
         (PLAYER, 3, Some(state(2, LARGE))),
     ] {
         assert_eq!(
-            carry.validate_for(id, tick, &[], None, previous, &catalog),
+            carry.validate_for(id, tick, &[], None, previous, catalog),
             Err(Error::Previous)
         );
     }
@@ -538,7 +481,7 @@ fn reject_mixed_frames_wrong_recipient_clock_and_missing_or_stale_state() {
         (1, LAST_TICK + 1, Error::Tick),
     ] {
         assert_eq!(
-            GroundUpdate::Inline.validate_for(id, tick, &[], None, None, &catalog),
+            GroundUpdate::Inline.validate_for(id, tick, &[], None, None, catalog),
             Err(error)
         );
     }

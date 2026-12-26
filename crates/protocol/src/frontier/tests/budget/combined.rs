@@ -7,7 +7,6 @@ use exa_codec::frame;
 use fixture::{recipient, View};
 use rmp_serde::{from_slice, to_vec};
 
-mod catalog;
 mod fixture;
 mod world;
 

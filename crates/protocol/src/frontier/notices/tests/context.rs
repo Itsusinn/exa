@@ -1,62 +1,4 @@
 use super::*;
-use crate::ItemRegistry;
-
-// Exercise the independent private envelope check with a valid login table.
-// No inventory, cargo or server assets participate in the notice projection.
-pub(super) fn catalog() -> ItemRegistry {
-    use crate::{
-        inventory_block, EquipmentKind, ItemDefinition, ItemKind, UseEffect, AIR, BANDAGE, BERRIES,
-        BLOCK_IDS, CROWBAR, DRINK, FIELD_SUPPLIES, ITEM_STACK_LIMIT, RATION, WATER,
-    };
-    use exa_model::vehicle::VehiclePart;
-
-    let item = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        kind,
-        legacy_name: None,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut items = vec![
-        item(FIELD_SUPPLIES, ItemKind::Supply),
-        item(BANDAGE, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..item(CROWBAR, ItemKind::Tool)
-        },
-    ];
-    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = index as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            items.push(item(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        items.push(item(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in VehiclePart::ALL {
-        items.push(item(part.item_id(), ItemKind::Supply));
-    }
-    for id in [RATION, BERRIES, DRINK] {
-        items.push(ItemDefinition {
-            effect: Some(if id == DRINK {
-                UseEffect::Water(1)
-            } else {
-                UseEffect::Food(1)
-            }),
-            ..item(id, ItemKind::Supply)
-        });
-    }
-    ItemRegistry::try_from(items).unwrap()
-}
 
 #[test]
 fn same_public_bytes_for_two_recipients_with_different_panels_and_pages() {
@@ -68,14 +10,14 @@ fn same_public_bytes_for_two_recipients_with_different_panels_and_pages() {
     let second = claim(b, bob);
     let scene = scene(&[a, b]);
     let now = clock(NOW).elapsed_ticks();
-    let items = catalog();
+    let items = exa_catalog::registry().unwrap();
     let encode = |id, me: Standing, tracked| {
         let mut view = snapshot(id, me, now, vec![tracked]);
         view.selection = Some(panel(a, first, me));
         let bytes = to_vec(&view).unwrap();
         let decoded: PrivateSnapshot = from_slice(&bytes).unwrap();
         decoded
-            .validate_for(id, me.owner.generation(), now, &scene, &items)
+            .validate_for(id, me.owner.generation(), now, &scene, items)
             .unwrap();
         let notices = project(&[(a, first), (b, second)]);
         notices
@@ -91,7 +33,7 @@ fn same_public_bytes_for_two_recipients_with_different_panels_and_pages() {
     let swapped = project(&[(a, claim(a, bob)), (b, claim(b, alice))]);
     assert_eq!(to_vec(&swapped).unwrap(), left);
     let spectator = snapshot(19, viewer(9, 1), now, vec![]);
-    spectator.validate_for(19, 1, now, &scene, &items).unwrap();
+    spectator.validate_for(19, 1, now, &scene, items).unwrap();
     swapped
         .validate_for(&scene, CENTER, now, Some(&spectator))
         .unwrap();
@@ -114,8 +56,8 @@ fn local_claim_without_panel_is_checked_between_distant_rows() {
     let mut view = snapshot(4, me, NOW, rows);
     let public = scene(&[near, other]);
     let notices = project(&[(near, local), (other, posted(other, NOW))]);
-    let items = catalog();
-    view.validate_for(4, 2, NOW, &public, &items).unwrap();
+    let items = exa_catalog::registry().unwrap();
+    view.validate_for(4, 2, NOW, &public, items).unwrap();
     notices
         .validate_for(&public, CENTER, NOW, Some(&view))
         .unwrap();
@@ -144,7 +86,7 @@ fn local_claim_without_panel_is_checked_between_distant_rows() {
         },
     ] {
         view.tracking.rows[1] = wrong;
-        view.validate_for(4, 2, NOW, &public, &items).unwrap();
+        view.validate_for(4, 2, NOW, &public, items).unwrap();
         assert_eq!(
             notices.validate_for(&public, CENTER, NOW, Some(&view)),
             Err(Error::Notice(community::Error::Ledger))
@@ -184,15 +126,15 @@ fn off_page_panel_must_match_its_notice_and_respect_page_coverage() {
     view.tracking.after = Some(first.id);
     view.tracking.total += 2;
     view.tracking.next_after = Some(view.tracking.rows.last().unwrap().id);
-    let items = catalog();
+    let items = exa_catalog::registry().unwrap();
     for npc in [first, last] {
         view.selection = Some(panel(npc, claim(npc, me), me));
-        view.validate_for(1, 5, NOW, &public, &items).unwrap();
+        view.validate_for(1, 5, NOW, &public, items).unwrap();
         notices
             .validate_for(&public, CENTER, NOW, Some(&view))
             .unwrap();
         view.selection = Some(panel(npc, posted(npc, NOW), me));
-        view.validate_for(1, 5, NOW, &public, &items).unwrap();
+        view.validate_for(1, 5, NOW, &public, items).unwrap();
         assert_eq!(
             notices.validate_for(&public, CENTER, NOW, Some(&view)),
             Err(Error::Notice(community::Error::Ledger))
@@ -210,7 +152,7 @@ fn off_page_panel_must_match_its_notice_and_respect_page_coverage() {
     tail.tracking.request_id = 2;
     tail.tracking.after = Some(last.id);
     tail.tracking.total = 2;
-    tail.validate_for(1, 5, NOW, &public, &items).unwrap();
+    tail.validate_for(1, 5, NOW, &public, items).unwrap();
     notices
         .validate_for(&public, CENTER, NOW, Some(&tail))
         .unwrap();
@@ -279,7 +221,8 @@ fn check_coverage(
         .map(|&npc| hint(npc, claim(npc, me), me))
         .collect();
     let view = snapshot(4, me, now, rows);
-    view.validate_for(4, 2, now, &public, &catalog()).unwrap();
+    view.validate_for(4, 2, now, &public, exa_catalog::registry().unwrap())
+        .unwrap();
     let entries: Vec<_> = visible.iter().map(|&npc| (npc, claim(npc, me))).collect();
     let notices = project(&entries);
     assert_eq!(

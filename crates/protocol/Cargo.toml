@@ -10,6 +10,7 @@ exa-model = { path = "../model" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+exa-catalog = { path = "../catalog" }
 rmp-serde = "1"
 
 [lints.rust]

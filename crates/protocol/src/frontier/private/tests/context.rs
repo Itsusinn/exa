@@ -1,69 +1,13 @@
 use super::*;
 use crate::{
-    inventory_block,
     vehicle::{Driver, VehicleSnapshot, VehicleTarget},
-    EquipmentKind, InventoryEntry, ItemDefinition, ItemInstance, ItemKind, UseEffect, AIR, BANDAGE,
-    BERRIES, BLOCK_IDS, CROWBAR, DRINK, FIELD_SUPPLIES, LEGACY_PREFIX, MAX_ITEM_KEY, RATION, WATER,
+    InventoryEntry, ItemInstance, BANDAGE, CROWBAR, LEGACY_PREFIX, MAX_ITEM_KEY,
 };
-use exa_model::vehicle::VehiclePart;
 
 const TARGET: VehicleTarget = VehicleTarget {
     id: MAX,
     revision: MAX - 1,
 };
-
-// Build a real login registry with tighter stack/durability limits. No server assets.
-fn catalog() -> ItemRegistry {
-    let item = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        kind,
-        legacy_name: None,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut items = vec![
-        item(FIELD_SUPPLIES, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 2,
-            ..item(BANDAGE, ItemKind::Supply)
-        },
-        ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..item(CROWBAR, ItemKind::Tool)
-        },
-    ];
-    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = index as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            items.push(item(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        items.push(item(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in VehiclePart::ALL {
-        items.push(item(part.item_id(), ItemKind::Supply));
-    }
-    for id in [RATION, BERRIES, DRINK] {
-        items.push(ItemDefinition {
-            effect: Some(if id == DRINK {
-                UseEffect::Water(1)
-            } else {
-                UseEffect::Food(1)
-            }),
-            ..item(id, ItemKind::Supply)
-        });
-    }
-    ItemRegistry::try_from(items).unwrap()
-}
 
 fn car(driver: Option<u32>) -> VehicleSnapshot {
     VehicleSnapshot {
@@ -135,7 +79,7 @@ fn replies(s: &mut PrivateSnapshot) {
 
 #[test]
 fn independent_receiver_generation_and_calendar_are_required_even_on_empty_pages() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let empty = PublicScene::default();
     let s = snapshot(BASE, 0);
     check(&s, &empty, &items).unwrap();
@@ -155,7 +99,7 @@ fn independent_receiver_generation_and_calendar_are_required_even_on_empty_pages
 
 #[test]
 fn distant_tracking_is_allowed_but_public_positions_and_visible_panels_must_match() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let empty = PublicScene::default();
     let near = PublicScene::new(vec![], vec![person(BASE)]).unwrap();
     near.validate_for(person(BASE).position, &[]).unwrap();
@@ -173,7 +117,7 @@ fn distant_tracking_is_allowed_but_public_positions_and_visible_panels_must_matc
 
 #[test]
 fn both_late_replies_survive_revocation_missing_targets_revision_changes_and_driving() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let mut s = selected(cargo());
     replies(&mut s);
     let parked = PublicScene::new(vec![car(None)], vec![]).unwrap();
@@ -198,7 +142,7 @@ fn both_late_replies_survive_revocation_missing_targets_revision_changes_and_dri
 
 #[test]
 fn vehicle_selection_needs_the_exact_parked_unoccupied_row_and_preserves_broken_boxes() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let view = |car| PublicScene::new(vec![car], vec![]).unwrap();
     let s = selected(cargo());
     check(&s, &view(car(None)), &items).unwrap();
@@ -229,7 +173,7 @@ fn vehicle_selection_needs_the_exact_parked_unoccupied_row_and_preserves_broken_
 
 #[test]
 fn item_specific_limits_are_checked_against_the_login_catalog() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let parked = PublicScene::new(vec![car(None)], vec![]).unwrap();
     let tool = ItemInstance {
         uuid: [42; 16],
@@ -337,7 +281,7 @@ fn malformed_cargo_cannot_be_hidden_in_a_private_selection() {
 
 #[test]
 fn compact_messagepack_sizes_for_two_private_samples_only() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let mut s = snapshot(BASE, 16);
     s.tracking.request_id = MAX;
     s.tracking.after = Some(BASE - 1);

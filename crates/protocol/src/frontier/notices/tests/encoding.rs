@@ -139,7 +139,7 @@ fn full_neighborhood_and_temporary_tuples_with_and_without_a_private_page() {
         .unwrap();
     private.selection = Some(panel(npc, ledger, me));
 
-    let items = context::catalog();
+    let items = exa_catalog::registry().unwrap();
     let size = to_vec(&notices).unwrap().len();
     let scene_size = to_vec(&public).unwrap().len();
     assert!(size <= 3 + MAX_RESIDENTS * 80);
@@ -155,7 +155,7 @@ fn full_neighborhood_and_temporary_tuples_with_and_without_a_private_page() {
         scene.validate_for(CENTER, &[]).unwrap();
         if let Some(snapshot) = &decoded {
             snapshot
-                .validate_for(17, u32::MAX, tick, &scene, &items)
+                .validate_for(17, u32::MAX, tick, &scene, items)
                 .unwrap();
         }
         rows.validate_for(&scene, CENTER, tick, decoded.as_ref())

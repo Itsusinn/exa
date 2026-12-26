@@ -3,8 +3,8 @@
 //! for every inventory, variable-length string or reachable world.
 
 use super::{
-    catalog, frame, from_slice, ground, recipient, to_vec, GameMode, GroundItem3d, ItemRegistry,
-    View, MAX_BODY, MAX_ITEM_KEY,
+    frame, from_slice, ground, recipient, to_vec, GameMode, GroundItem3d, ItemRegistry, View,
+    MAX_BODY, MAX_ITEM_KEY,
 };
 use crate::frontier::{
     ground::{
@@ -137,7 +137,7 @@ fn measure_world(
 
 #[test]
 fn full_inline_supplies_and_longest_saved_keys_fit_both_views() {
-    let items = catalog::catalog();
+    let items = exa_catalog::registry().unwrap();
     assert_eq!(INLINE_LIMIT, 1024);
     for view in [View::Driving, View::Cargo] {
         for rows in [
@@ -156,7 +156,7 @@ fn full_inline_supplies_and_longest_saved_keys_fit_both_views() {
             );
             assert_eq!(to_vec(&rows).unwrap().len(), 3 + INLINE_LIMIT * row);
             w.snapshot.items = rows;
-            measure_world(view, id, &items, w, None, None, INLINE_LIMIT);
+            measure_world(view, id, items, w, None, None, INLINE_LIMIT);
         }
     }
 }
@@ -213,7 +213,7 @@ fn pages(source: &[GroundItem3d], expected: GroundState, items: &ItemRegistry) -
 
 #[test]
 fn complete_first_baselines_and_same_tick_control_fit_both_views() {
-    let items = catalog::catalog();
+    let items = exa_catalog::registry().unwrap();
     assert_eq!((PAGE_SIZE, MAX_ITEMS, MAX_PAGES), (4096, 100_000, 25));
     assert_eq!(MAX_ITEMS % PAGE_SIZE, 1696);
     let all = legacy_rows(MAX_ITEMS);
@@ -225,9 +225,9 @@ fn complete_first_baselines_and_same_tick_control_fit_both_views() {
                 tick: w.frontier.tick,
                 total,
             };
-            let bytes = pages(&all[..total], staged, &items);
+            let bytes = pages(&all[..total], staged, items);
             w.ground = GroundUpdate::Paged { total };
-            let control = measure_world(view, id, &items, w, Some(staged), None, total);
+            let control = measure_world(view, id, items, w, Some(staged), None, total);
             println!(
                 "{view:?} total={total} pages_plus_control={} including_headers={}",
                 bytes + control,
@@ -239,7 +239,7 @@ fn complete_first_baselines_and_same_tick_control_fit_both_views() {
 
 #[test]
 fn zero_and_sixteen_actual_removals_fit_both_views() {
-    let items = catalog::catalog();
+    let items = exa_catalog::registry().unwrap();
     assert_eq!(MAX_REMOVED, 16);
     let all = legacy_rows(MAX_ITEMS);
     for view in [View::Driving, View::Cargo] {
@@ -259,7 +259,7 @@ fn zero_and_sixteen_actual_removals_fit_both_views() {
                 to_vec(&w.ground).unwrap().len(),
                 if n == 0 { 23 } else { 105 }
             );
-            measure_world(view, id, &items, w, None, Some(previous), all.len() - n);
+            measure_world(view, id, items, w, None, Some(previous), all.len() - n);
         }
     }
 }

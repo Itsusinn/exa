@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     community::{Notice, Receipt, Resident, Tracking},
     frontier::private::TrackingPage,
+    limited_catalog as catalog,
     vehicle::{Driver, VehicleCargo, VehicleResult, VehicleSnapshot, VehicleTarget},
     Actor3d, Body, CharacterLife, CraftView, DeathCause,
     GameMode::{Sandbox, Survival},
@@ -297,62 +298,4 @@ fn only_authoritative_feet_decide_whether_missing_tracking_is_nearby() {
     w.body.position[0] = 64.;
     w.actors[0].position = w.body.position;
     decoded.validate_for(Survival, ALICE, &w, &items).unwrap();
-}
-
-// Same registry as the private stream tests, including a two-bandage limit.
-fn catalog() -> ItemRegistry {
-    use crate::{
-        inventory_block, EquipmentKind, ItemDefinition, ItemKind, UseEffect, AIR, BERRIES,
-        BLOCK_IDS, CROWBAR, DRINK, FIELD_SUPPLIES, ITEM_STACK_LIMIT, RATION, WATER,
-    };
-    use exa_model::vehicle::VehiclePart;
-    let item = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        kind,
-        legacy_name: None,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut items = vec![
-        item(FIELD_SUPPLIES, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 2,
-            ..item(BANDAGE, ItemKind::Supply)
-        },
-        ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..item(CROWBAR, ItemKind::Tool)
-        },
-    ];
-    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = index as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            items.push(item(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        items.push(item(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in VehiclePart::ALL {
-        items.push(item(part.item_id(), ItemKind::Supply));
-    }
-    for id in [RATION, BERRIES, DRINK] {
-        items.push(ItemDefinition {
-            effect: Some(if id == DRINK {
-                UseEffect::Water(1)
-            } else {
-                UseEffect::Food(1)
-            }),
-            ..item(id, ItemKind::Supply)
-        });
-    }
-    ItemRegistry::try_from(items).unwrap()
 }

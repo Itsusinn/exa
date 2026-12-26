@@ -1,72 +1,24 @@
 use super::*;
-use exa_model::{
-    block::{AIR, BLOCK_IDS, WATER},
-    furniture::inventory_block,
-    item::{
-        ItemDefinition, ItemKind, UseEffect, BANDAGE, BERRIES, CROWBAR, DRINK, FIELD_SUPPLIES,
-        RATION,
-    },
-    EquipmentKind,
-};
+use exa_model::item::{BANDAGE, CROWBAR};
 use std::sync::LazyLock;
 
 const STONE: &str = "exa:stone";
 const WOOD: &str = "exa:wood";
 const OTHER_TOOL: &str = "exa:other_tool";
 
-// Exercise the production registry and its indexes with a deliberately small
-// bandage stack and a second durable tool. No server or JSON loader dependency.
+// Exercise a small stack limit and a distinct tool with the crowbar's durability.
 pub(super) static REGISTRY: LazyLock<ItemRegistry> = LazyLock::new(|| {
-    let row = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        legacy_name: None,
-        kind,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut rows = vec![
-        row(FIELD_SUPPLIES, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 4,
-            ..row(BANDAGE, ItemKind::Supply)
-        },
-    ];
-    for (i, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = i as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            rows.push(row(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        rows.push(row(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in exa_model::vehicle::VehiclePart::ALL {
-        rows.push(row(part.item_id(), ItemKind::Supply));
-    }
-    for id in [RATION, BERRIES, DRINK] {
-        rows.push(ItemDefinition {
-            effect: Some(if id == DRINK {
-                UseEffect::Water(1)
-            } else {
-                UseEffect::Food(1)
-            }),
-            ..row(id, ItemKind::Supply)
-        });
-    }
-    for id in [CROWBAR, OTHER_TOOL] {
-        rows.push(ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..row(id, ItemKind::Tool)
-        });
-    }
+    let items = crate::test_items();
+    let mut rows: Vec<_> = items.iter().cloned().collect();
+    rows.iter_mut()
+        .find(|d| d.id == BANDAGE)
+        .unwrap()
+        .stack_limit = 4;
+    let mut other = items.get(CROWBAR).unwrap().clone();
+    other.id = OTHER_TOOL.into();
+    other.name = OTHER_TOOL.into();
+    other.legacy_name = None;
+    rows.push(other);
     ItemRegistry::try_from(rows).unwrap()
 });
 

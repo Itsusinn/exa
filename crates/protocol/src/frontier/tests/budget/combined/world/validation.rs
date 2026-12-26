@@ -30,7 +30,7 @@ fn structural_roundtrip(w: WorldFrame) -> WorldFrame {
 
 #[test]
 fn structure_does_not_authorize_owner_cargo_or_ground_tools() {
-    let items = catalog::catalog();
+    let items = exa_catalog::registry().unwrap();
     let (id, mut w) = world(View::Cargo);
     w.snapshot.items.push(GroundItem3d {
         item_id: CROWBAR.into(),
@@ -43,11 +43,11 @@ fn structure_does_not_authorize_owner_cargo_or_ground_tools() {
     let mut w = structural_roundtrip(w);
     let check = |w: &WorldFrame, player| {
         w.frontier
-            .validate_for(GameMode::Survival, player, &w.snapshot, &items)
+            .validate_for(GameMode::Survival, player, &w.snapshot, items)
     };
     let inline = |w: &WorldFrame| {
         w.ground
-            .validate_for(id, w.frontier.tick, &w.snapshot.items, None, None, &items)
+            .validate_for(id, w.frontier.tick, &w.snapshot.items, None, None, items)
     };
     check(&w, id).unwrap();
     assert_eq!(inline(&w).unwrap().total, 1);
@@ -74,7 +74,7 @@ fn structure_does_not_authorize_owner_cargo_or_ground_tools() {
 
 #[test]
 fn valid_control_still_requires_complete_matching_stage_or_previous_state() {
-    let items = catalog::catalog();
+    let items = exa_catalog::registry().unwrap();
     let (id, mut w) = world(View::Driving);
     let total = INLINE_LIMIT + 1;
     let tick = w.frontier.tick;
@@ -94,7 +94,7 @@ fn valid_control_still_requires_complete_matching_stage_or_previous_state() {
             &w.snapshot.items,
             staged,
             previous,
-            &items,
+            items,
         )
     };
     w.ground = GroundUpdate::Paged { total };
@@ -116,7 +116,7 @@ fn valid_control_still_requires_complete_matching_stage_or_previous_state() {
 
 #[test]
 fn tagged_pages_require_the_right_recipient_tick_and_offset() {
-    let items = catalog::catalog();
+    let items = exa_catalog::registry().unwrap();
     let source = legacy_rows(PAGE_SIZE + 1);
     let last = GroundPage::from_slice(8, 72, &source, PAGE_SIZE).unwrap();
     let expected = last.state;
@@ -125,7 +125,7 @@ fn tagged_pages_require_the_right_recipient_tick_and_offset() {
     let ServerMessage::GroundPage(page) = from_slice(&bytes).unwrap() else {
         panic!("expected page")
     };
-    let check = |state, offset| page.validate_for(state, offset, &items);
+    let check = |state, offset| page.validate_for(state, offset, items);
     assert_eq!(check(expected, PAGE_SIZE), Ok(()));
     assert_eq!(check(expected, 0), Err(Error::Offset));
     assert_eq!(
@@ -177,7 +177,12 @@ fn world_preserves_independent_input_and_private_request_sequences() {
     w.snapshot.seq = 0;
     let w = structural_roundtrip(w);
     w.frontier
-        .validate_for(GameMode::Survival, id, &w.snapshot, &catalog::catalog())
+        .validate_for(
+            GameMode::Survival,
+            id,
+            &w.snapshot,
+            exa_catalog::registry().unwrap(),
+        )
         .unwrap();
     assert_eq!((w.snapshot.seq, w.frontier.tick), (0, tick));
     let view = w.frontier.private.as_ref().unwrap();

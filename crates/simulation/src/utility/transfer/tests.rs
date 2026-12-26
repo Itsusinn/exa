@@ -1,69 +1,12 @@
 use super::*;
+use crate::test_items;
 use exa_model::{
-    block::{AIR, BLOCK_IDS, WATER},
-    furniture::inventory_block,
-    item::{
-        ItemDefinition, ItemInstance, ItemKind, UseEffect, BANDAGE, BERRIES, CROWBAR, DRINK,
-        FIELD_SUPPLIES, ITEM_STACK_LIMIT, RATION,
-    },
+    item::{ItemInstance, CROWBAR, DRINK},
     utility::GENERATOR_CAPACITY_MILLIJOULES,
-    EquipmentKind,
     UtilityInventory::{DrinkingWater, Fuel},
 };
-use std::sync::LazyLock;
 use TransferError::*;
 use TransferRequest::*;
-
-// As in the R5 crafting tests, exercise the real registry validator and
-// indexes without linking the server's asset loader into shared simulation.
-static ITEMS: LazyLock<ItemRegistry> = LazyLock::new(|| {
-    let row = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        legacy_name: None,
-        kind,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut rows = vec![
-        row(FIELD_SUPPLIES, ItemKind::Supply),
-        row(BANDAGE, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..row(CROWBAR, ItemKind::Tool)
-        },
-    ];
-    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = index as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            rows.push(row(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        rows.push(row(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in exa_model::vehicle::VehiclePart::ALL {
-        rows.push(row(part.item_id(), ItemKind::Supply));
-    }
-    for id in [RATION, BERRIES, DRINK] {
-        rows.push(ItemDefinition {
-            effect: Some(if id == DRINK {
-                UseEffect::Water(5000)
-            } else {
-                UseEffect::Food(1)
-            }),
-            ..row(id, ItemKind::Supply)
-        });
-    }
-    ItemRegistry::try_from(rows).unwrap()
-});
 
 fn stack(id: &str, quantity: u32) -> Option<InventoryEntry> {
     Some(InventoryEntry {
@@ -98,7 +41,7 @@ fn run(
     utility: UtilityInventory,
 ) -> Result<TransferCandidate, TransferError> {
     let before = inventory.clone();
-    let result = request.apply(&ITEMS, inventory, inventory.revision, Some(utility));
+    let result = request.apply(test_items(), inventory, inventory.revision, Some(utility));
     assert_eq!(*inventory, before);
     result
 }
@@ -182,7 +125,7 @@ fn full_batch_merges_existing_drinks_then_splits_and_preserves_tools() {
 
 #[test]
 fn collection_uses_the_registry_stack_limit() {
-    let mut rows: Vec<_> = ITEMS.iter().cloned().collect();
+    let mut rows: Vec<_> = test_items().iter().cloned().collect();
     rows.iter_mut().find(|d| d.id == DRINK).unwrap().stack_limit = 3;
     let items = ItemRegistry::try_from(rows).unwrap();
     let initial = bag();
@@ -249,7 +192,7 @@ fn rejects_missing_wrong_or_corrupt_device_inventory() {
     ] {
         for utility in [None, Some(wrong), Some(corrupt)] {
             assert_eq!(
-                request.apply(&ITEMS, &initial, 17, utility),
+                request.apply(test_items(), &initial, 17, utility),
                 Err(InvalidUtilityInventory)
             );
         }
@@ -269,7 +212,7 @@ fn replay_after_emptying_slot_or_stock_and_revision_overflow_are_rejected() {
         assert_eq!(next.inventory.revision, i64::MAX as u64);
         assert_eq!(
             request.apply(
-                &ITEMS,
+                test_items(),
                 &next.inventory,
                 initial.revision,
                 Some(next.change.utility())

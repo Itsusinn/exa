@@ -8,5 +8,8 @@ license.workspace = true
 exa-model = { path = "../model" }
 rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }
 
+[dev-dependencies]
+exa-catalog = { path = "../catalog" }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

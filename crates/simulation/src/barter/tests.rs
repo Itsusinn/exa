@@ -6,8 +6,7 @@ use exa_model::{
     HOTBAR_SLOTS, INVENTORY_SLOTS,
 };
 
-mod catalog;
-use catalog::ITEMS;
+use crate::test_items;
 
 const NOW: u64 = 73;
 const BASIC: Choice = Choice::Trade(Offer::Basic);
@@ -69,7 +68,12 @@ impl Visit {
     }
 
     fn run(&self, choice: Choice) -> Result<Candidate, Error> {
-        self.check(choice, self.npc.fields().tick, self.bag.revision, &ITEMS)
+        self.check(
+            choice,
+            self.npc.fields().tick,
+            self.bag.revision,
+            test_items(),
+        )
     }
 
     fn check(
@@ -188,7 +192,7 @@ fn full_bag_reuses_freed_slot_and_old_revision_cannot_trade_again() {
     let old = visit.bag.revision;
     visit.commit(result);
     assert_eq!(
-        visit.check(BASIC, NOW, old, &ITEMS),
+        visit.check(BASIC, NOW, old, test_items()),
         Err(Error::Inventory(CraftError::RevisionMismatch))
     );
     assert!(visit.run(BASIC).is_ok());
@@ -296,7 +300,7 @@ fn aid_exchanges_both_factions_supplies_once_and_only_raises_the_local_score() {
             assert_eq!(stock.count(faction.specialty()), 6);
             visit.commit(result);
             assert_eq!(
-                visit.check(delivery, NOW, old, &ITEMS),
+                visit.check(delivery, NOW, old, test_items()),
                 Err(Error::Inventory(CraftError::RevisionMismatch))
             );
             assert_eq!(
@@ -355,7 +359,7 @@ fn caller_advances_clock_and_settles_default_before_actions_at_deadline() {
     let end = visit.npc.deadline().unwrap();
     for choice in [BASIC, delivery] {
         assert_eq!(
-            visit.check(choice, end, visit.bag.revision, &ITEMS),
+            visit.check(choice, end, visit.bag.revision, test_items()),
             Err(Error::Relief(ReliefError::InvalidTime))
         );
     }
@@ -455,13 +459,13 @@ fn a_valid_saved_key_does_not_substitute_for_a_registered_ordinary_reward() {
     let delivery = visit.claim();
     let scrap = Good::Scrap.item_id();
     assert!(ItemRegistry::valid_saved_id(scrap));
-    let mut rows: Vec<_> = ITEMS
+    let mut rows: Vec<_> = test_items()
         .iter()
         .filter(|row| row.id != scrap)
         .cloned()
         .collect();
     let missing = ItemRegistry::try_from(rows.clone()).unwrap();
-    let mut wrong_kind = ITEMS.get(scrap).unwrap().clone();
+    let mut wrong_kind = test_items().get(scrap).unwrap().clone();
     wrong_kind.kind = ItemKind::Tool;
     rows.push(wrong_kind);
     let wrong = ItemRegistry::try_from(rows).unwrap();

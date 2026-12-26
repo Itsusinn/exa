@@ -42,7 +42,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
         frame::MAX_BODY - PAGE_BOUND
     );
 
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let expected = state(LAST_TICK, MAX_ITEMS);
     let key = format!("legacy:{}", "x".repeat(128));
     assert_eq!(key.len(), MAX_ITEM_KEY);
@@ -54,7 +54,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
     for row in &mut page.rows {
         row.item_id.clone_from(&key);
     }
-    page.validate_for(expected, page.offset, &catalog).unwrap();
+    page.validate_for(expected, page.offset, catalog).unwrap();
     let legacy = measure("legacy_row", &page.rows[0]);
     assert_eq!(legacy, 160);
     assert_eq!(
@@ -64,7 +64,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
 
     let inline = InlineRows(page.rows[..INLINE_LIMIT].to_vec());
     GroundUpdate::Inline
-        .validate_for(PLAYER, LAST_TICK, &inline.0, None, None, &catalog)
+        .validate_for(PLAYER, LAST_TICK, &inline.0, None, None, catalog)
         .unwrap();
     assert_eq!(to_vec(&inline).unwrap(), to_vec(&inline.0).unwrap());
     assert_eq!(measure("legacy_inline", &inline), 3 + INLINE_LIMIT * legacy);
@@ -74,7 +74,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
         let i = i as u32;
         *row = tool(0xffff_8080 | ((i / 128) << 8) | (i % 128));
     }
-    page.validate_for(expected, page.offset, &catalog).unwrap();
+    page.validate_for(expected, page.offset, catalog).unwrap();
     let durable = measure("tool_row", &page.rows[0]);
     assert_eq!(durable, 71);
     assert_eq!(
@@ -90,7 +90,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
     let update = delta(LAST_TICK - 1, MAX_ITEMS, removed);
     let previous = Some(state(LAST_TICK - 1, MAX_ITEMS));
     let next = update
-        .validate_for(PLAYER, LAST_TICK, &[], None, previous, &catalog)
+        .validate_for(PLAYER, LAST_TICK, &[], None, previous, catalog)
         .unwrap();
     assert_eq!(next, state(LAST_TICK, MAX_ITEMS - MAX_REMOVED));
     assert_eq!(measure("delta_16", &update), 1 + 6 + 1 + 9 + 5 + 3 + 16 * 5);
@@ -100,7 +100,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
 
 #[test]
 fn saved_limit_roundtrips_in_original_order_one_page_at_a_time() {
-    let catalog = catalog();
+    let catalog = exa_catalog::registry().unwrap();
     let mut source = rows(MAX_ITEMS);
     source[PAGE_SIZE - 1] = tool(0);
     source[PAGE_SIZE] = tool(1);
@@ -113,10 +113,10 @@ fn saved_limit_roundtrips_in_original_order_one_page_at_a_time() {
     let mut uuids = HashSet::new();
     for offset in (0..source.len()).step_by(PAGE_SIZE) {
         let sent = GroundPage::from_slice(PLAYER, 1, &source, offset).unwrap();
-        sent.validate_for(expected, offset, &catalog).unwrap();
+        sent.validate_for(expected, offset, catalog).unwrap();
         let (page, size) = roundtrip(&sent);
         assert!(size <= PAGE_BOUND);
-        page.validate_for(expected, received, &catalog).unwrap();
+        page.validate_for(expected, received, catalog).unwrap();
         let rows = page.into_rows();
         assert_eq!(rows.len(), if count == 24 { 1696 } else { PAGE_SIZE });
         for row in rows {
@@ -138,7 +138,7 @@ fn saved_limit_roundtrips_in_original_order_one_page_at_a_time() {
     let marker = GroundUpdate::Paged { total: received };
     let (decoded, _) = roundtrip(&marker);
     assert_eq!(
-        decoded.validate_for(PLAYER, 1, &[], Some(expected), None, &catalog),
+        decoded.validate_for(PLAYER, 1, &[], Some(expected), None, catalog),
         Ok(expected)
     );
     println!("ground_items={received} pages={count} total_page_bytes={bytes}");

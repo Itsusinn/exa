@@ -856,6 +856,7 @@ dependencies = [
 name = "exa-protocol"
 version = "0.1.0"
 dependencies = [
+ "exa-catalog",
  "exa-codec",
  "exa-model",
  "rmp-serde",
@@ -955,6 +956,7 @@ dependencies = [
 name = "exa-simulation"
 version = "0.1.0"
 dependencies = [
+ "exa-catalog",
  "exa-model",
  "rapier3d",
 ]

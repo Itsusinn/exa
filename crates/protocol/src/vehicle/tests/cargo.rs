@@ -1,63 +1,5 @@
 use super::*;
-use crate::{
-    inventory_block, EquipmentKind, ItemDefinition, ItemInstance, ItemKind, UseEffect, AIR,
-    BANDAGE, BERRIES, BLOCK_IDS, CROWBAR, DRINK, FIELD_SUPPLIES, LEGACY_PREFIX, MAX_ITEM_KEY,
-    RATION, WATER,
-};
-use exa_model::vehicle::VehiclePart;
-
-// Exercise the real catalog validator without a dependency on the server.
-fn catalog() -> ItemRegistry {
-    let row = |id: &str, kind| ItemDefinition {
-        id: id.into(),
-        name: id.into(),
-        kind,
-        legacy_name: None,
-        stack_limit: ITEM_STACK_LIMIT,
-        mass_g: None,
-        volume_ml: None,
-        durability_max: None,
-        effect: None,
-    };
-    let mut rows = vec![
-        row(FIELD_SUPPLIES, ItemKind::Supply),
-        ItemDefinition {
-            stack_limit: 2,
-            ..row(BANDAGE, ItemKind::Supply)
-        },
-        ItemDefinition {
-            stack_limit: 1,
-            durability_max: Some(60),
-            ..row(CROWBAR, ItemKind::Tool)
-        },
-    ];
-    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
-        let block = index as u8;
-        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
-            rows.push(row(
-                &key.replace("game:", "exa:"),
-                ItemKind::Block(key.into()),
-            ));
-        }
-    }
-    for kind in EquipmentKind::ALL {
-        rows.push(row(kind.item_id(), ItemKind::Equipment(kind)));
-    }
-    for part in VehiclePart::ALL {
-        rows.push(row(part.item_id(), ItemKind::Supply));
-    }
-    for id in [RATION, BERRIES, DRINK] {
-        rows.push(ItemDefinition {
-            effect: Some(if id == DRINK {
-                UseEffect::Water(1)
-            } else {
-                UseEffect::Food(1)
-            }),
-            ..row(id, ItemKind::Supply)
-        });
-    }
-    ItemRegistry::try_from(rows).unwrap()
-}
+use crate::{ItemInstance, BANDAGE, CROWBAR, LEGACY_PREFIX, MAX_ITEM_KEY};
 
 fn cargo() -> VehicleCargo {
     let mut slots = std::array::from_fn(|_| None);
@@ -90,7 +32,7 @@ fn parked() -> VehicleSnapshot {
 
 #[test]
 fn private_box_requires_same_row_and_installed_mount_even_when_empty() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let mut row = parked();
     let mut data = cargo();
     assert_eq!(row.durability[4], Some(0));
@@ -129,7 +71,7 @@ fn private_box_requires_same_row_and_installed_mount_even_when_empty() {
 
 #[test]
 fn private_item_checks_follow_catalog_and_reject_duplicate_tool_identity() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let row = parked();
     let mut data = cargo();
     let tool = data.slots.as_ref().unwrap()[8]
@@ -187,7 +129,7 @@ fn private_item_checks_follow_catalog_and_reject_duplicate_tool_identity() {
 
 #[test]
 fn private_payload_bounds_legacy_keys_and_exact_slot_count() {
-    let items = catalog();
+    let items = crate::limited_catalog();
     let row = parked();
     let key = format!(
         "{LEGACY_PREFIX}{}",
