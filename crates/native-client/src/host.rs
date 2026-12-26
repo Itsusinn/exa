@@ -299,6 +299,7 @@ impl Host {
         self.crafting = crafting::State::default();
         self.inventory = inventory::State::default();
         self.release_controls();
+        self.design.clear_summary();
         self.events = FrontierEvents::default();
         self.rotation = self.session.model.spawn_rotation;
         self.movement = Movement::default();

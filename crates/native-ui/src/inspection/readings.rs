@@ -49,7 +49,7 @@ pub(super) fn liquid((n, capacity): (f64, f64)) -> String {
     format!("{percent}　{} / {}", litres(n), litres(capacity))
 }
 
-pub(super) fn setting(s: &ThermalSettings) -> String {
+pub(crate) fn setting(s: &ThermalSettings) -> String {
     match s.mode {
         Mode::Off => "关闭".into(),
         Mode::Manual => format!("手动 {}%", s.duty_fraction * 100.),
@@ -194,7 +194,7 @@ fn metrics(ui: &mut Ui, v: &View<'_>) {
     }
 }
 
-pub(super) fn channels(kind: Kind) -> [(&'static str, Color32); 2] {
+pub(crate) fn channels(kind: Kind) -> [(&'static str, Color32); 2] {
     match kind {
         Kind::HeatExchanger => [("A 侧", HOT), ("B 侧", COLD)],
         Kind::Reboiler => [("持液", theme::GOOD), ("热水", HOT)],

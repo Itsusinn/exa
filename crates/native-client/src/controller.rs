@@ -104,6 +104,10 @@ impl Controller {
         self.host.design()
     }
 
+    pub fn column_temperatures(&self) -> Option<&design::Temperatures> {
+        self.host.column_temperatures()
+    }
+
     pub fn apply_design(&mut self, action: design::Action) -> Result<(), CommandError> {
         if !self.context.focused || self.context.panel != Panel::Design {
             return Err(CommandError::Unavailable);

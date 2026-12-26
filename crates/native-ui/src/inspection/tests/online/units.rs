@@ -235,12 +235,18 @@ fn isolate(d: &mut Driver) {
 #[test]
 #[ignore = "Requires a new EXA_UNITS_RUN from industry units::prepare and exclusive loopback"]
 fn process_units() {
+    exercise(|_, _| {});
+}
+
+fn exercise(mut inspect_target: impl FnMut(&mut Driver, u64)) {
     let mut saved = None;
     run("EXA_UNITS_RUN", "units", |d, restart, _| {
         if !restart {
             reboiler(d);
             condenser(d);
+            inspect_target(d, 2);
             pool(d);
+            inspect_target(d, 1);
             split(d);
             isolate(d);
         }
@@ -261,5 +267,44 @@ fn process_units() {
         let _ = d.page.set_ui(&mut d.game, out.ui.unwrap());
         assert!(d.game.inspection().is_none());
         [1, 2, 21].map(|id| device_at(&d.game, id).revision)
+    });
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "Requires fresh units::prepare, Vulkan, CJK fonts and exclusive loopback"]
+fn unit_target_pixels() {
+    let mut shot = target::shots("units");
+    exercise(|d, id| {
+        // Applying a control clears the previous sample until the next process update.
+        wait(&mut d.game, |g| {
+            reading(g, id).is_some_and(|t| t.quality == ReadingQuality::Available)
+        });
+        capture(&mut d.game);
+        let (name, point, fields) = if id == 1 {
+            (
+                "reboiler",
+                [1.5, 82., 16.5],
+                ["持液温度", "净流入", "热水 +", "液量"],
+            )
+        } else {
+            (
+                "condenser",
+                [8., 83., 16.5],
+                ["工艺侧 +", "冷却水 +", "工艺出口气相摩尔分率", "手动 75%"],
+            )
+        };
+        aim(&mut d.game, point);
+        let t = reading(&d.game, id).unwrap();
+        let heat = readings::value(Some(t.heat_w / 1000.), "kW", true);
+        let output = readings::kelvin(t.outlet_temperature_k[0]);
+        shot(d, name, [1280, 800], 1., &[&heat, "许可开", "Shift 详情"]);
+        let _ = d.game.event(target::shift(Edge::Press), false);
+        let mut labels = fields.to_vec();
+        labels.extend([heat.as_str(), &output]);
+        shot(d, &format!("{name}-large"), [1280, 800], 1.875, &labels);
+        shot(d, &format!("{name}-narrow"), [430, 370], 1.25, &labels);
+        let _ = d.game.event(target::shift(Edge::Release), false);
+        let _ = d.game.release();
     });
 }

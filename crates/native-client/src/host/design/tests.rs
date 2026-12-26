@@ -220,6 +220,49 @@ fn completed() -> DistillationReply {
 }
 
 #[test]
+fn summary_requires_a_verified_report_and_the_full_design() {
+    let mut reply = completed();
+    let design = ColumnDesign::default();
+    let spec = &design.spec;
+    let observe = |reply: &DistillationReply| {
+        let report = Report::observe(spec, Some(spec), false, false, Some(reply), "");
+        Temperatures::from_report(&design, &report)
+    };
+    for s in &mut reply.result.as_mut().unwrap().stages {
+        s.temperature_k = 330. + f64::from(s.number);
+    }
+    let t = observe(&reply).unwrap();
+    assert_eq!(
+        [t.top_tray_k, t.bottom_tray_k, t.reboiler_k],
+        [331., 336., 337.]
+    );
+    assert!(t.matches(&design));
+    let mut other = design.clone();
+    other.diameter += 1;
+    assert!(!t.matches(&other));
+    other = design.clone();
+    other.spec.reflux_ratio += 0.000001;
+    assert!(!t.matches(&other));
+    other = design.clone();
+    other.thermo_revision.push_str("-old");
+    assert!(!t.matches(&other));
+    reply.result.as_mut().unwrap().stages[1].number = 1;
+    assert!(observe(&reply).is_none());
+    let mut host = Host::default();
+    host.session.model.hp = 100;
+    host.design.summary = Summary::Completed(t);
+    host.release_controls();
+    assert!(matches!(host.design.summary, Summary::Completed(_)));
+    host.session.model.hp = 0;
+    host.close_design();
+    assert!(matches!(host.design.summary, Summary::Empty));
+    host.session.model.hp = 100;
+    host.design.summary = Summary::Completed(observe(&completed()).unwrap());
+    host.reset_world();
+    assert!(matches!(host.design.summary, Summary::Empty));
+}
+
+#[test]
 fn chart_tracks_submitted_spec_and_rejects_mismatched_or_broken_reports() {
     let spec = DistillationSpec::default();
     let mut draft = spec.clone();
@@ -228,6 +271,7 @@ fn chart_tracks_submitted_spec_and_rejects_mismatched_or_broken_reports() {
     let observe = |submitted| Report::observe(&draft, submitted, false, false, Some(&reply), "");
     let old = observe(Some(&spec));
     assert!(old.outdated);
+    assert!(Temperatures::from_report(&ColumnDesign::default(), &old).is_none());
     assert_eq!(old.result, reply.result.as_ref());
     assert_eq!(old.request_id, Some(7));
     for submitted in [None, Some(&draft)] {

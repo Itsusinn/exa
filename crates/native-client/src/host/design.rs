@@ -25,6 +25,45 @@ pub(super) struct State {
     draft: ColumnDesign,
     revision: Scope,
     send_failed: bool,
+    summary: Summary,
+}
+
+/// The solver sees only the process specification. Keep the full build design
+/// from submission and discard it on *any* edit, even a subsequent undo.
+#[derive(Default)]
+enum Summary {
+    #[default]
+    Empty,
+    Submitted(ColumnDesign),
+    Completed(Temperatures),
+}
+
+pub struct Temperatures {
+    design: ColumnDesign,
+    pub top_tray_k: f64,
+    pub bottom_tray_k: f64,
+    pub reboiler_k: f64,
+}
+
+impl Temperatures {
+    pub fn matches(&self, design: &ColumnDesign) -> bool {
+        self.design == *design
+    }
+
+    fn from_report(design: &ColumnDesign, report: &Report<'_>) -> Option<Self> {
+        if report.phase != Phase::Completed || report.outdated || !design.valid() {
+            return None;
+        }
+        // Report::observe has verified the receipt, including stage count and numbering.
+        let result = report.result.filter(|r| r.spec == design.spec)?;
+        let trays = usize::from(design.spec.trays);
+        Some(Self {
+            design: design.clone(),
+            top_tray_k: result.stages[0].temperature_k,
+            bottom_tray_k: result.stages[trays - 1].temperature_k,
+            reboiler_k: result.stages[trays].temperature_k,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,34 +164,49 @@ impl Design<'_> {
 }
 
 impl State {
-    fn view<'a>(&'a self, scope: Scope, session: &'a Session) -> Option<Design<'a>> {
+    pub(super) fn clear_summary(&mut self) {
+        self.summary = Summary::Empty;
+    }
+
+    fn report<'a>(&'a self, session: &'a Session) -> Option<Report<'a>> {
         if self.generation != session.generation || !session.distillation_open() {
             return None;
         }
-        let submitted = session.distillation_spec();
+        Some(Report::observe(
+            &self.draft.spec,
+            session.distillation_spec(),
+            session.distillation_pending(),
+            session.distillation_cancel_pending(),
+            session.distillation_reply(),
+            if self.send_failed {
+                &session.distillation_message
+            } else {
+                ""
+            },
+        ))
+    }
+
+    fn view<'a>(&'a self, scope: Scope, session: &'a Session) -> Option<Design<'a>> {
         Some(Design {
             stamp: Stamp {
                 scope,
                 revision: self.revision,
             },
             draft: &self.draft,
-            submitted,
-            report: Report::observe(
-                &self.draft.spec,
-                submitted,
-                session.distillation_pending(),
-                session.distillation_cancel_pending(),
-                session.distillation_reply(),
-                if self.send_failed {
-                    &session.distillation_message
-                } else {
-                    ""
-                },
-            ),
+            submitted: session.distillation_spec(),
+            report: self.report(session)?,
         })
     }
 
     fn close(&mut self, session: &mut Session) {
+        if session.model.hp <= 0 || session.model.dead() {
+            self.clear_summary();
+        } else if let Summary::Submitted(design) = &self.summary {
+            self.summary = self
+                .report(session)
+                .and_then(|report| Temperatures::from_report(design, &report))
+                .map_or(Summary::Empty, Summary::Completed);
+        }
         if session.distillation_open() {
             session.close_distillation();
             self.send_failed = false;
@@ -168,6 +222,13 @@ impl State {
 }
 
 impl Host {
+    pub(crate) fn column_temperatures(&self) -> Option<&Temperatures> {
+        let Summary::Completed(t) = &self.design.summary else {
+            return None;
+        };
+        (self.design_available() && self.design.generation == self.session.generation).then_some(t)
+    }
+
     fn design_available(&self) -> bool {
         self.flow == Flow::World
             && self.session.connected()
@@ -222,16 +283,22 @@ impl Host {
             return Err(CommandError::Stale);
         }
         match action.operation {
-            Operation::Edit(next) => self.design.draft = next,
+            Operation::Edit(next) => {
+                self.design.clear_summary();
+                self.design.draft = next;
+            }
             Operation::Calculate if current.calculate().is_some() => {
+                self.design.clear_summary();
                 self.design.send_failed = !self
                     .session
                     .calculate_distillation(self.design.draft.spec.clone());
                 if self.design.send_failed {
                     return Err(CommandError::Unavailable);
                 }
+                self.design.summary = Summary::Submitted(self.design.draft.clone());
             }
             Operation::Cancel if self.session.distillation_pending() => {
+                self.design.clear_summary();
                 self.session.cancel_distillation();
             }
             Operation::Apply(build) => self.apply_build(view, *build)?,

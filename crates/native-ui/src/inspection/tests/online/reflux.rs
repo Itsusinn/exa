@@ -184,9 +184,21 @@ fn construct(d: &mut Driver, paths: &Paths) {
 #[test]
 #[ignore = "Requires a fresh EXA_REFLUX_RUN from industry reflux::prepare and exclusive loopback"]
 fn planning_loop() {
+    exercise(|_, _| {});
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "Requires fresh reflux::prepare, Vulkan, CJK fonts and exclusive loopback"]
+fn reflux_target_pixels() {
+    exercise(target::tower);
+}
+
+fn exercise(mut observe: impl FnMut(&mut Driver, bool)) {
     let mut saved = None;
     run("EXA_REFLUX_RUN", "reflux", |d, restart, paths| {
         report(d, restart);
+        observe(d, restart);
         if !restart {
             construct(d, paths);
         }

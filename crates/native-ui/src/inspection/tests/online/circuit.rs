@@ -114,6 +114,17 @@ pub(super) fn submit(d: &mut Driver, label: &str, change: model::Change) {
 }
 
 pub(super) fn expand(d: &mut Driver) {
+    if d.page
+        .controls
+        .hits
+        .iter()
+        .any(|(button, rect)| *button == Button::Details && rect.height() < 18.)
+    {
+        let _ = d.key(Key::PageDown, false, egui::Key::PageDown);
+        for _ in 0..32 {
+            d.idle();
+        }
+    }
     let _ = d.click(&Button::Details);
     assert!(d.page.details);
     for _ in 0..4 {

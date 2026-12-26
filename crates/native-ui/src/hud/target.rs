@@ -98,7 +98,7 @@ impl<'a> Card<'a> {
             let icon = d.kind.item_id();
             return Some(Self {
                 name: &m.item_registry.as_ref()?.get(icon)?.name,
-                content: Content::Device(device::Readout::new(frame, d, view.details)),
+                content: Content::Device(device::Readout::new(frame, d, view)),
                 storage: None,
                 detail: None,
             });

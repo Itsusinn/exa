@@ -77,9 +77,21 @@ fn kit(g: &mut Controller) {
 #[test]
 #[ignore = "Requires a new EXA_COLUMN_RUN from industry column::prepare and exclusive loopback"]
 fn three_vessels() {
+    exercise(|_, _| {});
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "Requires fresh column::prepare, Vulkan, CJK fonts and exclusive loopback"]
+fn column_target_pixels() {
+    exercise(target::tower);
+}
+
+fn exercise(mut observe: impl FnMut(&mut Driver, bool)) {
     let mut first = None;
     run("EXA_COLUMN_RUN", "column", |d, restart, paths| {
         let [master, feed] = connections(d, restart);
+        observe(d, restart);
         let expected = ColumnDesign {
             diameter: 3,
             ..Default::default()

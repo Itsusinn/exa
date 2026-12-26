@@ -82,6 +82,7 @@
 | 结构检查 | [Assembly](crates/client/src/session/requests.rs) 从 Idle → Checking → Report。[服务端](crates/server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。诊断可失效，不改变设备运行许可 |
 | 蒸馏计算 | [Design](crates/client/src/session/requests.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](crates/server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
 | 蒸馏草稿与建造 | [设计面板](crates/native-client/src/host/design.rs) 以已提交规格区分草稿、当前结果和过期图表 | 工艺参数变化显示上次结果。塔径仅改变建造几何。保存草稿和建造都不表示求解成功 |
+| 塔体设计温度 | [Summary](crates/native-client/src/host/design.rs) 从 Empty → Submitted → Completed。关页时从匹配报告取顶板、底板与再沸器温度 | 仅向完整设计匹配的规划塔显示设计值。编辑、重算、取消、观察到死亡、换代或会话重置时失效。沙盒即时复活若没有发布死亡或换代信息，客户端无从识别 |
 | 输送、稳态与暂停 | [Runtime](crates/server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | 提交前同时核对组身份与原始设备。失败保留事实。[OperatingState、ControlState、ReadingQuality](crates/model/src/equipment.rs) 分别描述运行、调节和读数质量 |
 | 设备读数 | [Instruments](crates/native-client/src/host/inspection/instruments.rs)按读数质量给出可用测量值、暂停和故障状态 | 零流量是有效读数。缺失时不补零，暂停或未知状态不得沿用旧液位 |
 

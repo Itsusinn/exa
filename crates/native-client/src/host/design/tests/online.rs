@@ -114,6 +114,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
     g.apply_design(cancel.clone()).unwrap();
     assert_ne!(g.design().unwrap().revision(), running);
     assert_eq!(g.design().unwrap().report.phase, Phase::Cancelled);
+    assert!(g.column_temperatures().is_none());
     edit(&mut g, ColumnDesign::default());
     let mut changed = ColumnDesign::default();
     changed.spec.reflux_ratio = 3.;
@@ -153,6 +154,9 @@ fn sandbox_design_cancel_recalculate_and_build() {
     };
     edit(&mut g, tower.clone());
     assert!(!g.design().unwrap().report.outdated);
+    let _ = g.set_ui(Ui::default());
+    assert!(g.column_temperatures().is_none());
+    open(&mut g);
     let stale = g
         .design()
         .unwrap()
@@ -187,6 +191,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
     let old = g.design().unwrap().cancel().unwrap();
     let _ = g.set_ui(Ui::default());
     assert!(g.design().is_none());
+    assert!(g.column_temperatures().is_none());
     open(&mut g);
     assert_eq!(g.design().unwrap().draft(), &tower);
     assert!(g.apply_design(old).is_err());

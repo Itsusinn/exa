@@ -1,7 +1,8 @@
 use super::*;
 use crate::inspection::tests::device;
 use exa_protocol::{
-    Equipment, EquipmentKind as Kind, EquipmentReading, MaterialAmount, UtilityInventory,
+    ControlState, Equipment, EquipmentKind as Kind, EquipmentReading, MaterialAmount,
+    ReadingQuality, ThermalReading, UtilityInventory,
 };
 
 fn aimed() -> Driver {
@@ -246,6 +247,147 @@ fn structural_contact_and_utility_stocks_are_independent_of_meter_availability()
     assert!(!d.labels.contains("L/s"));
 }
 
+fn thermal(kind: Kind) -> Equipment {
+    let mut e = measured(kind, 0.);
+    e.unit_enabled = kind.is_process_unit();
+    e.reading.as_mut().unwrap().thermal = Some(ThermalReading {
+        quality: ReadingQuality::Available,
+        control_state: ControlState::Limited,
+        heat_w: 1200.,
+        flow_m3_s: [-0.0000001, 0.003],
+        inlet_temperature_k: [Some(300.), Some(370.)],
+        outlet_temperature_k: [Some(310.), Some(360.)],
+        vapor_fraction: Some(0.125),
+        ..Default::default()
+    });
+    e
+}
+
+fn sample(e: &mut Equipment) -> &mut ThermalReading {
+    e.reading.as_mut().unwrap().thermal.as_mut().unwrap()
+}
+
+#[test]
+fn signed_heat_is_independent_of_flow_and_missing_channels_stay_missing() {
+    let mut d = aimed();
+    let mut e = thermal(Kind::HeatExchanger);
+    check(
+        &mut d,
+        &e,
+        &[
+            "热控受限",
+            "传入A 侧 +1.200 kW",
+            "B 侧 → A 侧",
+            "Shift 详情",
+        ],
+    );
+    assert!(!d.labels.contains("310.000 K"));
+    shift(&mut d, Edge::Press);
+    check(
+        &mut d,
+        &e,
+        &[
+            "A 侧 反向 −<0.0005 L/s",
+            "进 300.000 K → 出 310.000 K",
+            "B 侧 +3.000 L/s",
+            "进 370.000 K → 出 360.000 K",
+        ],
+    );
+    assert!(!d.labels.contains("冷却水") && !d.labels.contains("热水"));
+    sample(&mut e).heat_w = -0.01;
+    sample(&mut e).inlet_temperature_k[1] = None;
+    check(
+        &mut d,
+        &e,
+        &["−<0.0005 kW", "A 侧 → B 侧", "进 未测 → 出 360.000 K"],
+    );
+    let t = sample(&mut e);
+    t.quality = ReadingQuality::NoFlow;
+    t.heat_w = -0.;
+    t.flow_m3_s[0] = -0.;
+    check(
+        &mut d,
+        &e,
+        &[
+            "换热流量不足",
+            "0.000 kW · 无换热",
+            "A 侧 无流 0.000 L/s",
+            "B 侧 +3.000 L/s",
+        ],
+    );
+    sample(&mut e).quality = ReadingQuality::Unavailable;
+    check(&mut d, &e, &["热过程未测", "传入A 侧 未测", "B 侧 未测"]);
+    assert!(!d.labels.contains("无流") && !d.labels.contains("kW"));
+    sample(&mut e).heat_w = f64::NAN;
+    check(&mut d, &e, &["读数异常", "传入A 侧 未测"]);
+    e.reading = thermal(e.kind).reading;
+    e.reading.as_mut().unwrap().status = "暂停：物性故障".into();
+    check(&mut d, &e, &["物性故障", "传入A 侧 未测"]);
+    assert!(!d.labels.contains("310.000 K") && !d.labels.contains("无换热"));
+    e.reading = None;
+    check(&mut d, &e, &["暂无运行读数", "传入A 侧 未测"]);
+}
+
+#[test]
+fn switching_units_keeps_pool_net_flow_separate_from_process_outlet_and_plans() {
+    let mut d = aimed();
+    shift(&mut d, Edge::Press);
+    let mut e = thermal(Kind::Reboiler);
+    let r = e.reading.as_mut().unwrap();
+    r.capacity_m3 = 2.;
+    r.volume_m3 = 0.3;
+    check(
+        &mut d,
+        &e,
+        &[
+            "热水 → 持液",
+            "持液温度 310.000 K",
+            "净流入 −<0.0005 L/s",
+            "液量 300.000 L",
+            "许可开",
+        ],
+    );
+    assert!(!d.labels.contains("300.000 K") && !d.labels.contains("反向"));
+    let mut c = thermal(Kind::Condenser);
+    sample(&mut c).heat_w = -1300.;
+    check(
+        &mut d,
+        &c,
+        &[
+            "工艺侧 → 冷却水",
+            "工艺出口气相摩尔分率 12.500 %",
+            "−1.300 kW",
+        ],
+    );
+    assert!(!d.labels.contains("持液") && !d.labels.contains("液量"));
+    c.unit_enabled = false;
+    c.reading = None;
+    check(&mut d, &c, &["许可关", "工艺出口气相摩尔分率 未测"]);
+    for kind in [Kind::Column, Kind::RefluxColumn] {
+        let mut tower = thermal(kind);
+        check(
+            &mut d,
+            &tower,
+            &[
+                "规划塔 · 未投运",
+                "设计压力 400.000 kPa",
+                "6 板 · 第 3 板进料",
+                "无在线测点",
+                "无匹配设计温度",
+            ],
+        );
+        assert!(!d.labels.contains("kW") && !d.labels.contains("310.000 K"));
+        tower
+            .column_design
+            .as_mut()
+            .unwrap()
+            .thermo_revision
+            .clear();
+        check(&mut d, &tower, &["设计参数未知"]);
+        assert!(!d.labels.contains("400.000 kPa"));
+    }
+}
+
 #[cfg(feature = "gpu")]
 #[test]
 #[ignore = "requires Vulkan, CJK fonts and a fresh EXA_HOST_TEST_DIR"]
@@ -263,32 +405,41 @@ fn warnings_and_paused_pump() -> anyhow::Result<()> {
     n.wounds[0].damage = 20;
     let mut pump = measured(Kind::Pump, 0.);
     pump.reading.as_mut().unwrap().status = "暂停：供电不足。".into();
-    install(&mut d, &pump);
+    let mut exchanger = thermal(Kind::HeatExchanger);
+    exchanger.reading.as_mut().unwrap().status = "暂停：热过程故障".into();
     shift(&mut d, Edge::Press);
     d.dpi = 1.25;
     d.pixels = [430, 370];
-    let mut full = FullOutput::default();
-    let _ = d.layout(vec![], None, |out| {
-        for name in [
-            "供电不足",
-            "液压功率 未测",
-            "生命垂危",
-            "饱食 0%",
-            "失温 · 5 秒后扣血",
-            "脱水且饥饿",
-            "流血 ·",
-        ] {
-            assert!(visible(out, name).bottom() < 370. / (2. * out.pixels_per_point) - 12.);
-        }
-        visible(out, "E 查看设备");
-        full = out.clone();
-    });
-    probe.capture(
-        &d.ctx,
-        &mut full,
-        "narrow",
-        d.pixels,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-    )?;
+    for (device, shot, readings) in [
+        (pump, "narrow", &["供电不足", "液压功率 未测"][..]),
+        (
+            exchanger,
+            "heat",
+            &["热过程故障", "传入A 侧 未测", "热控设定"][..],
+        ),
+    ] {
+        install(&mut d, &device);
+        let mut full = FullOutput::default();
+        let _ = d.layout(vec![], None, |out| {
+            for name in readings.iter().copied().chain([
+                "生命垂危",
+                "饱食 0%",
+                "失温 · 5 秒后扣血",
+                "脱水且饥饿",
+                "流血 ·",
+            ]) {
+                assert!(visible(out, name).bottom() < 370. / (2. * out.pixels_per_point) - 12.);
+            }
+            visible(out, "E 查看设备");
+            full = out.clone();
+        });
+        probe.capture(
+            &d.ctx,
+            &mut full,
+            shot,
+            d.pixels,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )?;
+    }
     Ok(())
 }

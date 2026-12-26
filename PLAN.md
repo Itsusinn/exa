@@ -52,6 +52,8 @@ Linux 隔离实窗使用虚拟输入，覆盖首击控制、采放、开箱、�
 
 [设备卡](crates/native-ui/src/hud/target/device.rs)核对设备编号与修订后读取 [E 页仪表](crates/native-client/src/host/inspection/instruments.rs)。储罐显示物料、液位和净流入，管道和阀门按端口朝向与流量正负显示流向，三通只显示总流量。泵按同步流量和[模型压升](crates/process/src/process/pump_power.rs)推算液压功率。建造和铺管提示优先。[单人回环与 Vulkan 回读](crates/native-ui/src/inspection/tests/online/flow/target.rs)核对泵、管道与储罐的同帧流量，另用[桌面回环](crates/native-desktop/src/ui/world/inspection/tests/utility/screen.rs)检查电缆与空手切换。反流、弯管、缺电和并发警告由[可控场景](crates/native-ui/src/hud/tests/scales/equipment.rs)覆盖。
 
+[热过程与塔体](crates/native-ui/src/inspection/tests/online/target.rs)复用分侧仪表，分别显示热量方向、流量与温度。规划塔没有在线测点。[设计器](crates/native-client/src/host/design.rs)只在关闭时从已校验的本人报告保留一份温度摘要，按完整设计匹配顶板、底板和再沸器设计值。四组工业回环覆盖换热器、冷凝器、再沸器、三口塔和五口塔，核对停服重开与摘要失效。Linux Xvfb 隔离实窗通过虚拟输入在 1280×800 和 430×370 查看停泵的换热器及三维场景。运行中读数使用独立 Vulkan 界面回读。
+
 Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/target.rs)检查瞄准、移开、失焦及两名玩家各自的按键。Vulkan 纯色背景回读覆盖 1280×800 原比例及 1.875 倍、430×370 的 1.25 倍，另以模拟伤势检查并发预警。未验证 Windows 或实体键鼠。
 
 ## 待验收

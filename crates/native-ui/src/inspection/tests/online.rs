@@ -15,6 +15,8 @@ mod flow;
 mod paired;
 mod pipe;
 mod reflux;
+#[cfg(feature = "gpu")]
+mod target;
 mod thermal;
 mod units;
 mod valve;

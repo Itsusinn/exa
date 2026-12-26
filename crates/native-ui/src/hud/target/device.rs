@@ -1,14 +1,15 @@
 //! Short, read-only instrument rows for the currently published device.
-use super::{reading, Color32, Frame, Rect, Ui, ACCENT, DANGER, GOOD, MUTED, PAPER};
+use super::{reading, Color32, Frame, Rect, Ui, View, ACCENT, DANGER, GOOD, MUTED, PAPER};
 use crate::inspection::readings::{
-    direction, flow, kelvin, litres, material, pressure, status, switch, utility_summary, value,
+    channels, direction, flow, kelvin, litres, material, pressure, setting, status, switch,
+    utility_summary, value,
 };
 use exa_native_client::{
     industry::equipment_ports,
     inspection::{pump_hydraulic_power_w, supporting_pipe, Instruments, PUMP_PRESSURE_PA},
     utility::Meters,
 };
-use exa_protocol::{Equipment, EquipmentKind as Kind};
+use exa_protocol::{ControlState, Equipment, EquipmentKind as Kind, ReadingQuality};
 
 pub(super) struct Readout<'a> {
     pub icon: &'static str,
@@ -102,13 +103,116 @@ fn inline(d: &Equipment, m: &Instruments<'_>, details: &mut Vec<String>, expande
     }
 }
 
+fn column(d: &Equipment, view: &View<'_>, details: &mut Vec<String>) -> String {
+    let Some(c) = d.column_design.as_ref().filter(|c| c.valid()) else {
+        return "设计参数未知 · 无在线测点".into();
+    };
+    if view.details {
+        if let Some(t) = view.temperatures.filter(|t| t.matches(c)) {
+            details.push(format!(
+                "设计值 · 顶板 {} · 底板 {}",
+                kelvin(Some(t.top_tray_k)),
+                kelvin(Some(t.bottom_tray_k))
+            ));
+            details.push(format!(
+                "再沸器设计值 {} · 无在线测点",
+                kelvin(Some(t.reboiler_k))
+            ));
+        } else {
+            details.push(format!(
+                "塔径 {} m · 无在线测点 · 无匹配设计温度",
+                c.diameter
+            ));
+        }
+    }
+    let s = &c.spec;
+    format!(
+        "设计压力 {} · {} 板 · 第 {} 板进料",
+        pressure(Some(s.pressure_pa)),
+        s.trays,
+        s.feed_tray
+    )
+}
+
+fn thermal(
+    d: &Equipment,
+    m: &Instruments<'_>,
+    details: &mut Vec<String>,
+    expanded: bool,
+) -> String {
+    let [(first, _), (second, _)] = channels(d.kind);
+    let heat = value(m.thermal.map(|t| t.heat_w / 1000.), "kW", true);
+    if expanded {
+        for (i, name) in [first, second].into_iter().enumerate() {
+            let rate = m.thermal.map(|t| t.flow_m3_s[i]);
+            let output = kelvin(m.thermal.and_then(|t| t.outlet_temperature_k[i]));
+            if d.kind == Kind::Reboiler && i == 0 {
+                details.push(format!("持液温度 {output} · 净流入 {}", flow(rate)));
+                continue;
+            }
+            let input = kelvin(m.thermal.and_then(|t| t.inlet_temperature_k[i]));
+            let direction = match rate {
+                Some(0.) => "无流 ",
+                Some(q) if q < 0. => "反向 ",
+                _ => "",
+            };
+            details.push(format!(
+                "{name} {direction}{} · 进 {input} → 出 {output}",
+                flow(rate)
+            ));
+        }
+        let control = d
+            .thermal
+            .as_ref()
+            .filter(|s| s.valid())
+            .map_or_else(|| "未知".into(), setting);
+        let extra = match d.kind {
+            Kind::Reboiler => {
+                let volume = m
+                    .liquid_m3
+                    .map_or_else(|| "未测".into(), |(v, _)| litres(v));
+                format!("液量 {volume}")
+            }
+            Kind::Condenser => {
+                let fraction = value(
+                    m.thermal.and_then(|t| t.vapor_fraction).map(|f| f * 100.),
+                    "%",
+                    false,
+                );
+                format!("工艺出口气相摩尔分率 {fraction}")
+            }
+            _ => "两侧仅交换热量".into(),
+        };
+        details.push(format!("热控设定 {control} · {extra}"));
+    }
+    let mut summary = format!("传入{first} {heat}");
+    if let Some(t) = m.thermal {
+        let path = if t.heat_w > 0. {
+            format!("{second} → {first}")
+        } else if t.heat_w < 0. {
+            format!("{first} → {second}")
+        } else {
+            "无换热".into()
+        };
+        summary.push_str(&format!(" · {path}"));
+    }
+    if d.kind.is_process_unit() {
+        summary.push_str(if d.unit_enabled {
+            " · 许可开"
+        } else {
+            " · 许可关"
+        });
+    }
+    summary
+}
+
 impl<'a> Readout<'a> {
-    pub fn new(frame: &Frame<'_>, d: &'a Equipment, expanded: bool) -> Self {
+    pub fn new(frame: &Frame<'_>, d: &'a Equipment, view: &View<'_>) -> Self {
+        let expanded = view.details;
         let m = Instruments::read(d);
         let mut details = Vec::new();
-        let mut offer_shift = !expanded;
         let mut state = status(d.kind, m.status);
-        let tint = match m.status {
+        let mut tint = match m.status {
             "flowing" | "取水中" | "净水中" => GOOD,
             "" | "idle" => MUTED,
             "closed" | "disconnected" => ACCENT,
@@ -172,13 +276,28 @@ impl<'a> Readout<'a> {
                     format!("设定{} · {label}", switch(d.enabled))
                 }
             }
-            Kind::HeatExchanger
-            | Kind::Column
-            | Kind::RefluxColumn
-            | Kind::Condenser
-            | Kind::Reboiler => {
-                offer_shift = false;
-                format!("设备 #{}", d.id)
+            Kind::Column | Kind::RefluxColumn => {
+                state = "规划塔 · 未投运";
+                tint = MUTED;
+                column(d, view, &mut details)
+            }
+            Kind::HeatExchanger | Kind::Condenser | Kind::Reboiler => {
+                if matches!(m.status, "flowing" | "idle") {
+                    (state, tint) = match m.thermal {
+                        None if d.reading.as_ref().is_some_and(|r| !r.valid()) => {
+                            ("读数异常", DANGER)
+                        }
+                        None => ("热过程未测", MUTED),
+                        Some(t) if t.quality == ReadingQuality::NoFlow => ("换热流量不足", ACCENT),
+                        Some(t) => match t.control_state {
+                            ControlState::Off => ("热控关闭", MUTED),
+                            ControlState::Manual => ("手动换热", PAPER),
+                            ControlState::Regulating => ("温度调节中", GOOD),
+                            ControlState::Limited => ("热控受限", DANGER),
+                        },
+                    };
+                }
+                thermal(d, &m, &mut details, expanded)
             }
         };
         Self {
@@ -187,7 +306,7 @@ impl<'a> Readout<'a> {
             tint,
             summary,
             details,
-            offer_shift,
+            offer_shift: !expanded,
         }
     }
 
