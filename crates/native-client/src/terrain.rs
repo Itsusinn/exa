@@ -115,11 +115,7 @@ impl Frame<'_> {
     }
 
     pub fn near_current(&self) -> usize {
-        let d = &self.scene.display;
-        d.near()
-            .iter()
-            .filter(|(p, r)| d.near_targets().get(*p) == Some(&r.ticket))
-            .count()
+        self.scene.display.near_current()
     }
 
     /// Only the current acknowledged mesh may seed secondary lighting.
@@ -219,7 +215,7 @@ impl Frame<'_> {
             "outdated": count(|r| r.outdated),
             "vertices": count(|r| r.vertices),
             "loaded_sections": self.model.terrain.blocks.len(),
-            "near_current": self.near_current(),
+            "near_current": report.as_ref().map_or_else(|| self.near_current(), |r| r.near_current),
             "guard_current": count(|r| r.guard_current),
             "covered_columns": covered,
             "columns_total": columns,

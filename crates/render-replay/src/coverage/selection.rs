@@ -231,16 +231,31 @@ impl Display {
         });
     }
 
+    /// Count installed near sections with current tickets, including empty meshes.
+    pub fn near_current(&self) -> usize {
+        // Every resident has a target, so equal lengths align both maps in key order.
+        if self.near.len() == self.targets.len() {
+            return self
+                .near
+                .iter()
+                .zip(&self.targets)
+                .filter(|&((origin, resident), (key, ticket))| {
+                    origin == key && resident.ticket == *ticket
+                })
+                .count();
+        }
+        self.near
+            .iter()
+            .filter(|&(origin, resident)| self.targets.get(origin) == Some(&resident.ticket))
+            .count()
+    }
+
     /// Unlike area, checkpoints require current versions. A stale active
     /// resource can preserve continuity but never certify a completed edit.
     pub fn report(&self, work: Work) -> Report {
         let near_total = exa_protocol::NearColumns::around(self.center)
             .map_or(0, |view| view.column_count() * SECTIONS_PER_COLUMN);
-        let near_current = self
-            .targets
-            .iter()
-            .filter(|(origin, t)| self.near.get(*origin).is_some_and(|r| r.ticket == **t))
-            .count();
+        let near_current = self.near_current();
         let mut guard_total = 0;
         let mut guard_current = 0;
         for tile in square(self.center, FAR_FINE_RADIUS) {
