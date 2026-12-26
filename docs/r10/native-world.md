@@ -7,7 +7,7 @@
 ## 复跑
 
 1. Windows 上独占 Cargo、图形和本机回环时段。按[原生实窗复跑](native-window.md#复跑)第一段构建，保持当前会话的 `$id`、`$run`、`$d` 与构建凭据。每轮新建 32 位小写十六进制 ID，禁止覆盖旧证据。
-2. 确认硬件显卡与驱动状态，按[现场检查](gpu-guard.md)定义 `$since` 和 `function Test-ReplayState`。遇设备丢失、重置、外部连接或隔离异常，立即停止并保留目录，禁止自动重试。
+2. 确认硬件显卡与驱动状态，按[现场检查](gpu-guard.md)定义 `$since` 和 `function Test-ExaGraphicsState`。遇设备丢失、重置、外部连接或隔离异常，立即停止并保留目录，禁止自动重试。
 3. 仅通过配套启动器运行，按本树进程路径采样本地 UDP 端口并在退出后与窗口 PID 交叉核对：
 
 ```powershell
@@ -18,7 +18,7 @@ function Save-ExaResources($tag) {
     [pscustomobject]@{time=Get-Date -Format o; FreeKB=$os.FreePhysicalMemory; DiskFree=(Get-PSDrive C).Free} |
         ConvertTo-Json > "$d/$tag-resources.json"
 }
-Test-ReplayState 'before'
+Test-ExaGraphicsState 'before'
 Save-ExaResources 'before'
 $ownerId = 0
 try {
@@ -43,7 +43,7 @@ try {
     $jobProcess.WaitForExit()
     if ($jobProcess.ExitCode) { throw 'Check launch.err, stdout.log and the failed stage' }
 } finally {
-    Test-ReplayState 'after'
+    Test-ExaGraphicsState 'after'
     Save-ExaResources 'after'
 }
 $r = Get-Content "$run/native-world.json" -Raw | ConvertFrom-Json

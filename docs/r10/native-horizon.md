@@ -4,7 +4,7 @@
 
 ## 复跑
 
-在仓库根目录的独立 PowerShell 会话中串行执行，先按[设备检查](gpu-guard.md#口径与复跑)载入 `Test-ReplayState`，确认无其他构建或图形任务（可用内存至少 4 GiB、磁盘至少 6 GiB）：
+在仓库根目录的独立 PowerShell 会话中串行执行，先按[设备检查](gpu-guard.md#口径与复跑)载入 `Test-ExaGraphicsState`，确认无其他构建或图形任务（可用内存至少 4 GiB、磁盘至少 6 GiB）：
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -19,14 +19,14 @@ if ($LASTEXITCODE) { throw 'Build failed' }
 $d = (New-Item -ItemType Directory -Path (Join-Path $env:CARGO_TARGET_DIR ('m10a-' + [guid]::NewGuid()))).FullName
 $env:EXA_M10A_DIR = $env:TEMP = $env:TMP = $d
 $since = (Get-Item $d).CreationTime.AddMinutes(-1)
-Test-ReplayState pre
+Test-ExaGraphicsState pre
 try {
     cargo @cmd -- --ignored --exact --test-threads=1 --nocapture > "$d/stdout.log" 2> "$d/stderr.log"
     if ($LASTEXITCODE -or !(Select-String -Path "$d/stdout.log" -SimpleMatch 'test result: ok. 1 passed; 0 failed; 0 ignored;')) {
         throw 'Expected one successful trial'
     }
 } finally {
-    Test-ReplayState post
+    Test-ExaGraphicsState post
 }
 ```
 

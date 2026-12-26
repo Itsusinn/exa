@@ -8,7 +8,7 @@
 
 从 `Startup::from_process()` 读取启动参数，正式桌面用 [`Controller::open_with_launcher(&start, mode, exa_local_server::start)`](src/controller/startup.rs) 得到控制器和设置文件。[单人服](../local-server/src/lib.rs)在选定世界后才启动，保存结束前不能切换世界。仅需远程联机或离线漫游时使用 `Controller::open(&start, mode)`，此时请求单人会返回中文提示。默认首页不启动服务器。菜单选择世界或重连调用 `start`，单人和多人首次进入前需在菜单及背景完成两次绘制时各调用一次 `menu_presented`。离线漫游直接使用 `--yaw`，在线就绪后采用服务器给出的朝向。更改视野或灵敏度后调用 `apply_settings`，确认保存时再调用设置文件的 `save`。读取、连接和保存失败要向玩家展示原因。
 
-- 按顺序调用 `focus`、`event` 和 `set_ui`。即使界面已消费按键，也传入释放事件。每次先处理返回的 `Effects` 再分发下一事件。窗口按请求号执行 `Cursor` 并用 `capture_result` 回报，丢失捕获调用 `release`。回放使用 `input::Mode::Virtual`，`--capture` 强制虚拟模式，两者都不请求桌面光标。
+- 按顺序调用 `focus`、`event` 和 `set_ui`。即使界面已消费按键，也传入释放事件。每次先处理返回的 `Effects` 再分发下一事件。窗口按请求号执行 `Cursor` 并用 `capture_result` 回报，丢失捕获调用 `release`。MCP 与 `--capture` 使用 `input::Mode::Virtual`，均不请求桌面光标。
 - 左击画面开始控制，第二次左击采掘，右击放置。切换窗口或打开菜单后需重新点击。每显示帧仅调用一次 `Controller::tick`，传入秒数。控制器把按键、即时朝向和 F/G 边沿交给内部 `Host`。用 `camera()` 取得插值眼位、弧度朝向和角度制视野。
 - 采掘、放置、快捷格选择、设备姿态和两点铺管由控制器直接处理。`cancel_route` 只通知界面清除提示，不用再发取消。其余操作见 `Effects::intent`，按当时的作用域和视角交给对应模块。确认面板实际打开后才同步 `Ui`。例如聊天框收到 `SubmitChat` 时用 `dispatch(intent.scope, Command::Chat(text))` 提交草稿，死亡页用显示时的作用域提交 `Command::NewCharacter`。提交结果仅表示本地处理情况，后续权威快照、回执和错误才是操作结果。这里尚未实现面板、截图或操作系统窗口。
 - 在 `tick` 后调用一次 `Controller::take_gesture()`，为第一人称动作取走本帧最后一个意图。挖掘和放置取自方块编辑命令，近战和拾取取自世界输入，同时按下 F 和 G 时优先拾取。首击捕获、释放控制、离线漫游都不发动作。此信号不能用于确认命中、扣料或入包。
@@ -37,7 +37,7 @@
 
 每次控制器变更后可调用 `Controller::render()`，借用一个只读 `render::View`。它按 `Source { generation, connection, player, life }` 绑定角色、地面和设备投影，来源失效或地面基线尚未完整时返回空的对应投影。渲染器只接收这个视图，不读取网络状态、私有回执或整份 `Client3d`。`Actors` 保留步行者、居民、车辆和本地预测姿态，`Ground` 保留地面戳、遗物和物品注册表，`Facility` 只暴露设备表及三个修订号。
 
-远景网格由 `TerrainMesh` 分开保存 `solid` 与 `water` 顶点。两类顶点共享同一张票据和预算，材质分类在远景生成时确定，上传和离线回放不再按 RGB 或图案猜测水面。
+远景网格由 `TerrainMesh` 分开保存 `solid` 与 `water` 顶点。两类顶点共享同一张票据和预算，材质分类在远景生成时确定，上传时直接使用对应的顶点流。
 
 ## 会话与关停
 

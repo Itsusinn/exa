@@ -1,4 +1,4 @@
-//! Shared window and replay input arbitration. After entry, refocus or panel closure, the first click
+//! Shared window and virtual input arbitration. After entry, refocus or panel closure, the first click
 //! takes control and a second click mines. Virtual mode changes local state only.
 //!
 //! Call [Input::sync] immediately on session, focus or UI changes, including transient

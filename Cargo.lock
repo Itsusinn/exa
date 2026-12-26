@@ -872,37 +872,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exa-render-capture"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "exa-client",
- "exa-client-core",
- "exa-codec",
- "exa-protocol",
- "exa-render-replay",
- "exa-server",
- "exa-simulation",
- "quinn",
- "ring",
- "rmp-serde",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "exa-render-replay"
-version = "0.1.0"
-dependencies = [
- "exa-protocol",
- "exa-terrain-display",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exa-server"
 version = "0.1.0"
 dependencies = [
@@ -953,7 +922,6 @@ name = "exa-terrain-display"
 version = "0.1.0"
 dependencies = [
  "exa-protocol",
- "serde",
 ]
 
 [[package]]

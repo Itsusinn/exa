@@ -38,9 +38,7 @@
 | [server](crates/server/) | `serve_world` 独占权威世界，处理命令、hecs 实体、战斗、制作计时与提交、生成、同步、工业调度、供电与库存记账和保存。单人通过回环 QUIC 使用同一服务端逻辑。 |
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
-| [terrain-display](crates/terrain-display/) | [正式客户端](crates/native-client/src/terrain.rs)与离线回放共用 [Display](crates/terrain-display/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。 |
-| [render-replay](crates/render-replay/) | [校验录制格式和时序](crates/render-replay/src/recording.rs)，再由 [Playback](crates/render-replay/src/playback.rs) 按步交付相机姿态和世界事件。兼容导出原有的覆盖接口。 |
-| [render-capture](crates/render-capture/) | 启动隔离权威服，记录真实网络消息和采样时点，供多次回放共用。 |
+| [terrain-display](crates/terrain-display/) | [正式客户端](crates/native-client/src/terrain.rs)使用 [Display](crates/terrain-display/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。 |
 | [本地 MCP](crates/native-desktop/src/mcp.rs) | [Linux 验收脚本](scripts/acceptance.rs)通过标准输入输出驱动实际桌面客户端。Windows [启动器](crates/native-desktop/examples/acceptance.rs)负责非输入桌面、进程回收和结果复核。发布包只在外部验证。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。快照夹具只依赖协议，连接、时钟推进和断言由各层负责。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
@@ -63,7 +61,7 @@
 
 ## 兼容边界
 
-1. **世界和归档**　只读写世界 v29 和对应的五类归档，旧版、缺档、混版、重复键或账目不平均在加载入口拒绝且不覆盖原文件。当前清单已固定的道路规则、探索边界与语法合法的未知物品 ID 原样往返；协议 37 物品行保留 `legacy_name` 字段以维持目录与录制字节兼容，不作名称查找或迁移。未来获批的格式升级须先经[版本入口与成套备份](crates/server/src/voxel/versions.rs)完整校验并备份原档，再按区域写入顺序原子替换清单。
+1. **世界和归档**　只读写世界 v29 和对应的五类归档，旧版、缺档、混版、重复键或账目不平均在加载入口拒绝且不覆盖原文件。当前清单已固定的道路规则、探索边界与语法合法的未知物品 ID 原样往返；协议 37 物品行保留 `legacy_name` 字段以维持物品目录的字节兼容性，不作名称查找或迁移。未来获批的格式升级须先经[版本入口与成套备份](crates/server/src/voxel/versions.rs)完整校验并备份原档，再按区域写入顺序原子替换清单。
 2. **桌面表现**　角色、手持、工业设备、植被、水面、昼夜天气、世界音频与远景统一使用当前原生渲染路径。画质选项、独立世界音量、设备能力回退、流式加载期间的父层覆盖与测试探针各自保留，不切换历史渲染分支。
 3. **启动和验证**　仅识别 `EXA_*` 环境变量，默认从当前 `exa` 用户目录读取身份、设置和设计文件。[分层验收](docs/r10/acceptance.md)包括[隔离实窗](docs/r10/local-mcp.md)、原生 Vulkan 回读和[发布包复核](docs/r10/native-package.md)。
 

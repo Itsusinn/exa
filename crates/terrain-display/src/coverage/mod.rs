@@ -1,4 +1,4 @@
-//! Terrain selection and display ownership for live clients and replay hosts.
+//! Terrain selection and display ownership for the native client.
 //! The host owns the meshes, renderer, clock and network.
 //! See the crate README for the boundary between staging and publishing a resource.
 

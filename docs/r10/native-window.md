@@ -45,16 +45,16 @@ $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     Out-File "$run.build.json" -Encoding utf8NoBOM -NoClobber
 ```
 
-在同一会话中，按[逐轮现场检查](gpu-guard.md)定义 `$since` 与 `function Test-ReplayState`，每轮使用新标识并保留失败目录：
+在同一会话中，按[逐轮现场检查](gpu-guard.md)定义 `$since` 与 `function Test-ExaGraphicsState`，每轮使用新标识并保留失败目录：
 
 ```powershell
-Test-ReplayState 'before'
+Test-ExaGraphicsState 'before'
 try {
     "target/debug/examples/acceptance.exe --native-window $id" > "$d/command.txt"
     & target/debug/examples/acceptance.exe --native-window $id *> "$d/launch.log"
     if ($LASTEXITCODE) { throw 'Acceptance failed. Check launch.log and the run directory' }
 } finally {
-    Test-ReplayState 'after'
+    Test-ExaGraphicsState 'after'
 }
 Get-Content "$run/native-window.json"
 ```

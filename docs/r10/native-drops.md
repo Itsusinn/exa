@@ -4,7 +4,7 @@
 
 ## 复跑
 
-在 Windows 上按[原生实窗](native-window.md#复跑)先做环境检查并构建启动器与专用客户端，保留同一会话中的变量；按[逐轮守卫](gpu-guard.md)定义 `Test-ReplayState`。独占本树 Cargo、回环和 GPU（空闲物理内存至少 4 GiB、磁盘至少 6 GiB）。任一步失败或出现驱动事件立即停止并保留现场，下一轮从新标识和新夹具开始。
+在 Windows 上按[原生实窗](native-window.md#复跑)先做环境检查并构建启动器与专用客户端，保留同一会话中的变量；按[逐轮守卫](gpu-guard.md)定义 `Test-ExaGraphicsState`。独占本树 Cargo、回环和 GPU（空闲物理内存至少 4 GiB、磁盘至少 6 GiB）。任一步失败或出现驱动事件立即停止并保留现场，下一轮从新标识和新夹具开始。
 
 第一轮使用 `1026`，第二轮另开新轮改为 `100000`。服务端构建同样绑定二进制路径、Cargo 回执及散列，每次只生成一次[测试世界](../../crates/server/src/voxel/personal/tests/workshop/drops.rs)，不得复用 CPU 回环档：
 
@@ -33,7 +33,7 @@ Get-FileHash -LiteralPath $exe,$server,$launcher,"$run.build.json","$run.server.
 foreach ($item in Import-Csv "$d/built.csv") {
     if ((Get-FileHash -LiteralPath $item.Path).Hash -cne $item.Hash) { throw 'Build changed' }
 }
-Test-ReplayState before
+Test-ExaGraphicsState before
 $p = $null
 $seen = @{}
 try {
@@ -51,7 +51,7 @@ try {
     if ($p.ExitCode) { throw 'Window run failed' }
 } finally {
     if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
-    Test-ReplayState after
+    Test-ExaGraphicsState after
 }
 $r = Get-Content "$run/native-drops.json" -Raw | ConvertFrom-Json
 if (!$r.passed -or $seen.Count -ne 3 -or $seen[[int]$r.server_pid] -ne 'exa-server') { throw 'Invalid report' }

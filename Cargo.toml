@@ -19,8 +19,6 @@ members = [
     "crates/client-core",
     "crates/simulation",
     "crates/process",
-    "crates/render-replay",
-    "crates/render-capture",
 ]
 
 [workspace.package]

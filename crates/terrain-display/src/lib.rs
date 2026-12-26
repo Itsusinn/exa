@@ -1,12 +1,9 @@
-//! Terrain selection and mesh handoff shared by live and offline hosts.
+//! Terrain selection and mesh handoff for the native client.
 
 pub mod coverage;
 
-use serde::{Deserialize, Serialize};
-
-/// Ordered readiness levels for live terrain reports and playback checkpoints.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Ordered readiness levels for the current terrain view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Coverage {
     Near,
     Guard,

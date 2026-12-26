@@ -32,11 +32,6 @@ enum Layer {
     View,
     Loopback,
     Desktop,
-    Replay,
-    Capture,
-    // Retain old layer names for policies read from a merge base.
-    Scene,
-    Comparison,
     // Only development dependencies may point here.
     TestSupport,
 }
@@ -50,7 +45,7 @@ impl Layer {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
     layer: Layer,
@@ -200,7 +195,6 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
         let name = &by_id[id].name;
         let source = policy.get(name).map(|r| r.layer);
         let isolated = source.is_some_and(Layer::client);
-        let runtime = source.is_some_and(|l| l <= Layer::Desktop);
         let mut stack = vec![id];
         let mut visited = BTreeSet::new();
         while let Some(current) = stack.pop() {
@@ -218,10 +212,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
                 let layer = policy.get(&package.name).map(|r| r.layer);
                 let authority = matches!(package.name.as_str(), "exa-server" | "exa-local-server")
                     || matches!(layer, Some(Layer::Authority | Layer::Loopback));
-                if layer == Some(Layer::TestSupport)
-                    || (runtime && layer.is_some_and(|l| l > Layer::Desktop))
-                    || (isolated && authority)
-                {
+                if layer == Some(Layer::TestSupport) || (isolated && authority) {
                     errors.push(format!("{name}: production tree reaches {}", package.name));
                 }
             }
@@ -239,34 +230,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
     errors
 }
 
-// Before the split the controller used only the display portion of replay.
-// Translate that specific historical edge, never the policy under review.
-fn split_legacy_replay(base: &mut Policy) {
-    const REPLAY: &str = "exa-render-replay";
-    const DISPLAY: &str = "exa-terrain-display";
-    if base.contains_key(DISPLAY)
-        || !base.get(REPLAY).is_some_and(|r| {
-            r.layer == Layer::Rules && r.normal == ["exa-protocol"] && r.edges().count() == 1
-        })
-    {
-        return;
-    }
-    let Some(edge) = base
-        .get_mut("exa-native-client")
-        .filter(|r| r.layer == Layer::Controller)
-        .and_then(|r| r.normal.iter_mut().find(|dep| *dep == REPLAY))
-    else {
-        return;
-    };
-    *edge = DISPLAY.into();
-    let replay = base.get_mut(REPLAY).unwrap();
-    let display = replay.clone();
-    replay.layer = Layer::Replay;
-    replay.normal.push(DISPLAY.into());
-    base.insert(DISPLAY.into(), display);
-}
-
-fn base_policy(root: &Path, revision: &str) -> Result<Option<Policy>> {
+fn base_policy(root: &Path, revision: &str, policy: &Policy) -> Result<Option<Policy>> {
     let git = |args: &[&str]| support::capture(Command::new("git").current_dir(root).args(args));
     let commit = git(&["merge-base", revision, "HEAD"])?;
     let commit = std::str::from_utf8(&commit)?.trim();
@@ -283,20 +247,43 @@ fn base_policy(root: &Path, revision: &str) -> Result<Option<Policy>> {
         return Ok(None);
     }
     let data = git(&["show", &format!("{commit}:scripts/layers.json")])?;
-    let mut base = serde_json::from_slice(&data)?;
-    split_legacy_replay(&mut base);
+    // Dropped packages may use layers that no longer exist. Parse every surviving rule strictly.
+    let mut previous: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&data)?;
+    let mut base = Policy::new();
+    for name in policy.keys() {
+        if let Some(rule) = previous.remove(name) {
+            base.insert(name.clone(), serde_json::from_value(rule)?);
+        }
+    }
+
+    // Before the terrain split, the controller used a retired protocol-only rules package.
+    const DISPLAY: &str = "exa-terrain-display";
+    if !base.contains_key(DISPLAY)
+        && let Some(controller) = base.get_mut("exa-native-client")
+        && controller.layer == Layer::Controller
+    {
+        let rules = serde_json::json!({"layer":"Rules", "normal":["exa-protocol"]});
+        if let Some(dep) = controller
+            .normal
+            .iter_mut()
+            .find(|name| previous.get(*name) == Some(&rules))
+        {
+            *dep = DISPLAY.into();
+            base.insert(DISPLAY.into(), serde_json::from_value(rules)?);
+        }
+    }
     Ok(Some(base))
 }
 
 fn main() -> Result {
     let root = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
     let args: Vec<_> = env::args().skip(1).collect();
+    let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("scripts/layers.json"))?)?;
     let base = match args.as_slice() {
         [] => None,
-        [flag, revision] if flag == "--base" => base_policy(&root, revision)?,
+        [flag, revision] if flag == "--base" => base_policy(&root, revision, &policy)?,
         _ => return Err("Usage: check_layers.rs [--base REVISION]".into()),
     };
-    let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("scripts/layers.json"))?)?;
     let data = support::capture(support::cargo(&root).args([
         "metadata",
         "--locked",
@@ -513,21 +500,12 @@ mod tests {
                 kind: Some("build".into()),
             }],
         });
-        for layer in [
-            Layer::TestSupport,
-            Layer::Replay,
-            Layer::Capture,
-            Layer::Scene,
-            Layer::Comparison,
-        ] {
-            policy.get_mut("exa-fixture").unwrap().layer = layer;
-            assert_eq!(
-                check(&meta, &policy, None),
-                [
-                    "exa-client: production tree reaches exa-fixture",
-                    "exa-model: production tree reaches exa-fixture",
-                ]
-            );
-        }
+        assert_eq!(
+            check(&meta, &policy, None),
+            [
+                "exa-client: production tree reaches exa-fixture",
+                "exa-model: production tree reaches exa-fixture",
+            ]
+        );
     }
 }

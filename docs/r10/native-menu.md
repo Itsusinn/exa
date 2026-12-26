@@ -7,16 +7,16 @@
 ## 复跑
 
 1. 在本树根目录用 PowerShell 7.4+，独占 Cargo 和图形时段。按[原生实窗复跑](native-window.md#复跑)执行第一段构建命令，生成新的 32 位小写十六进制 `$id` 和构建记录。启动器核对哈希、构建特性和 `exa-native-menu-v1` 标记，仅菜单模式对子进程设置 `EXA_R10_NATIVE_MENU=1`。
-2. 在同一会话按[现场检查](gpu-guard.md)定义 `$since` 和 `function Test-ReplayState`，然后执行下段。每轮使用独立用户目录、非输入桌面和 Job（控制器限时 90 秒，Job 限时 240 秒）。设备丢失、重置或隔离异常立即停测并保留现场。
+2. 在同一会话按[现场检查](gpu-guard.md)定义 `$since` 和 `function Test-ExaGraphicsState`，然后执行下段。每轮使用独立用户目录、非输入桌面和 Job（控制器限时 90 秒，Job 限时 240 秒）。设备丢失、重置或隔离异常立即停测并保留现场。
 
 ```powershell
-Test-ReplayState 'before'
+Test-ExaGraphicsState 'before'
 try {
     "target/debug/examples/acceptance.exe --native-menu $id" > "$d/command.txt"
     & target/debug/examples/acceptance.exe --native-menu $id *> "$d/launch.log"
     if ($LASTEXITCODE) { throw 'Check launch.log, stdout.log and the report for this run' }
 } finally {
-    Test-ReplayState 'after'
+    Test-ExaGraphicsState 'after'
 }
 Get-Content "$run/native-menu.json"
 ```

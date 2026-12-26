@@ -10,8 +10,6 @@ pub const MAX_FINE_VERTICES: usize = 24_576;
 pub const MAX_COARSE_VERTICES: usize = 4_096;
 
 mod geometry;
-#[cfg(test)]
-mod r10;
 mod slot;
 #[cfg(test)]
 mod tests;

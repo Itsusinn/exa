@@ -156,7 +156,7 @@ impl Display {
 
     /// Publish only completed host resources. A batch has a single visible cut.
     /// Ignored completions never remove an existing resource. Empty batches also
-    /// advance the monotonic fallback clock, including while playback is waiting.
+    /// advance the monotonic fallback clock.
     pub fn complete(&mut self, tickets: impl IntoIterator<Item = Ticket>, now_ms: u64) -> Changes {
         self.now = self.now.max(now_ms);
         let mut changes = Changes::default();

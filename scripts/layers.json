@@ -27,11 +27,6 @@
     "normal": ["exa-native-client"],
     "optional": ["exa-local-server", "exa-native-renderer", "exa-native-ui"]
   },
-  "exa-render-replay": { "layer": "Replay", "normal": ["exa-protocol", "exa-terrain-display"] },
-  "exa-render-capture": {
-    "layer": "Capture",
-    "normal": ["exa-client", "exa-client-core", "exa-codec", "exa-protocol", "exa-render-replay", "exa-server", "exa-simulation"]
-  },
   "exa-host-fixtures": { "layer": "TestSupport", "normal": ["exa-client", "exa-local-server", "exa-protocol"] },
   "exa-snapshot-fixtures": { "layer": "TestSupport", "normal": ["exa-protocol"] },
   "exa-industry-fixtures": { "layer": "TestSupport", "normal": ["exa-model"] }
