@@ -796,6 +796,7 @@ dependencies = [
  "exa-client",
  "exa-client-core",
  "exa-host-fixtures",
+ "exa-industry-fixtures",
  "exa-local-server",
  "exa-protocol",
  "exa-render-replay",

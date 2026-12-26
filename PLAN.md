@@ -93,7 +93,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
 | [render-replay](crates/render-replay/)、[render-capture](crates/render-capture/)、[render-scene](crates/render-scene/)、[render-wgpu](crates/render-wgpu/) | 回放与显示覆盖是共享逻辑，捕获、场景编译和对照工具独立于正式桌面入口。 |
-| [industry-fixtures](crates/industry-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。工业布局只依赖模型。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
+| [industry-fixtures](crates/industry-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
 ### 依赖与单人服边界
 

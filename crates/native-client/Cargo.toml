@@ -14,5 +14,6 @@ serde_json = { version = "1", features = ["raw_value"] }
 
 [dev-dependencies]
 exa-host-fixtures = { path = "../host-fixtures" }
+exa-industry-fixtures = { path = "../industry-fixtures" }
 exa-local-server = { path = "../local-server" }
 exa-simulation = { path = "../simulation" }

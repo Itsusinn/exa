@@ -1,8 +1,9 @@
-//! Shared equipment layouts for process, authority and QUIC tests.
-//! The layouts contain only model facts and have no runtime dependencies.
+//! Equipment layouts and design reports for tests. Only model facts are shared.
+mod design;
 mod reflux;
 mod units;
 
+pub use design::design_result;
 pub use reflux::reflux;
 pub use units::units;
 
