@@ -78,6 +78,19 @@ impl Display {
             .filter(|(k, _)| !self.wanted.contains(k) && !self.cut.far.contains(k))
     }
 
+    fn coarsening_candidates(&self, tile: Tile) -> impl Iterator<Item = Tile> + '_ {
+        self.coarsenable(tile)
+            .then(|| self.far.keys())
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |k| {
+                k.stride < tile.stride
+                    && ancestor(*k, tile.stride) == tile
+                    && !self.wanted.contains(k)
+            })
+    }
+
     /// None means wait. Never evict an active node just to start an upload.
     fn victims(&self, tile: Tile) -> Option<Vec<Tile>> {
         if self.far.len() < MAX_NODES || self.far.contains_key(&tile) {
@@ -87,19 +100,7 @@ impl Display {
         if let Some((&key, _)) = inactive {
             return Some(vec![key]);
         }
-        if !self.coarsenable(tile) {
-            return None;
-        }
-        let children: Vec<_> = self
-            .far
-            .keys()
-            .copied()
-            .filter(|k| {
-                k.stride < tile.stride
-                    && ancestor(*k, tile.stride) == tile
-                    && !self.wanted.contains(k)
-            })
-            .collect();
+        let children: Vec<_> = self.coarsening_candidates(tile).collect();
         (!children.is_empty()).then_some(children)
     }
 
@@ -124,6 +125,7 @@ impl Display {
     pub fn uploads(&self, limit: usize) -> Uploads {
         let mut result = Uploads::default();
         let mut spare = MAX_NODES - self.far.len();
+        let has_inactive = std::cell::LazyCell::new(|| self.reclaimable().next().is_some());
         let mut blocked = false;
         for &ticket in self.ready.keys() {
             if result.tickets.len() >= limit {
@@ -132,7 +134,9 @@ impl Display {
             if let Ticket::Far { tile, .. } = ticket {
                 if !self.far.contains_key(&tile) {
                     if spare == 0 {
-                        if self.far.len() == MAX_NODES && self.victims(tile).is_some() {
+                        if self.far.len() == MAX_NODES
+                            && (*has_inactive || self.coarsening_candidates(tile).next().is_some())
+                        {
                             result.tickets.push(ticket);
                             return result;
                         }
