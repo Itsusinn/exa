@@ -4,23 +4,9 @@ use exa_model::TankSize;
 
 fn tank() -> Equipment {
     Equipment {
-        id: 1,
         revision: 37,
-        kind: EquipmentKind::Tank,
-        origin: [0, 10, 0],
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        utility: None,
         opening: 0.7,
-        pump_reversed: false,
-        thermal: None,
-        reading: None,
+        ..Equipment::empty(1, EquipmentKind::Tank, [0, 10, 0])
     }
 }
 

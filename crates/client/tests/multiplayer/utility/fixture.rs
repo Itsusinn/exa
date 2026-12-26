@@ -95,23 +95,9 @@ impl Fixture {
             (TANK, Tank, 32),
         ] {
             let mut d = Equipment {
-                id,
-                kind,
-                origin: [x, 110, 30],
                 revision: id,
-                axis: 0,
-                pipe_ends: None,
-                tank_size: None,
-                column_design: None,
-                contents: vec![],
-                internal_energy_j: 0.,
-                enabled: false,
-                unit_enabled: false,
-                opening: 1.,
-                pump_reversed: false,
                 thermal: None,
-                reading: None,
-                utility: kind.initial_utility(),
+                ..Equipment::empty(id, kind, [x, 110, 30])
             };
             if id == TANK {
                 // Six whole servings plus a measurable remainder for exact drain.

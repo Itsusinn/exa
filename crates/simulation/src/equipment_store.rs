@@ -182,23 +182,8 @@ mod tests {
 
     fn pump() -> Equipment {
         Equipment {
-            id: 1,
             revision: 1,
-            kind: EquipmentKind::Pump,
-            origin: [0, 1, 0],
-            axis: 0,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.0,
-            pump_reversed: false,
-            thermal: None,
-            reading: None,
+            ..Equipment::empty(1, EquipmentKind::Pump, [0, 1, 0])
         }
     }
 

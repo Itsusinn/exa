@@ -27,23 +27,9 @@ fn pipe(map: &mut Grid) {
 
 fn device(kind: EquipmentKind, origin: [i32; 3], axis: u8) -> Equipment {
     Equipment {
-        id: 1,
-        revision: 0,
-        kind,
-        origin,
         axis,
-        contents: vec![],
-        internal_energy_j: 0.,
-        enabled: false,
-        unit_enabled: false,
         utility: None,
-        opening: 1.,
-        pump_reversed: false,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        thermal: kind.has_thermal_control().then(Default::default),
-        reading: None,
+        ..Equipment::empty(1, kind, origin)
     }
 }
 

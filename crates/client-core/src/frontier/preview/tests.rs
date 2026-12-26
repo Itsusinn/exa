@@ -41,23 +41,8 @@ fn pipe(map: &mut Grid, origin: [i32; 3]) {
     map.equipment.insert(
         1,
         Equipment {
-            id: 1,
-            revision: 0,
-            kind: EquipmentKind::Pipe,
-            origin,
             axis: 1,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.,
-            pump_reversed: false,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            thermal: None,
-            reading: None,
+            ..Equipment::empty(1, EquipmentKind::Pipe, origin)
         },
     );
 }

@@ -494,6 +494,31 @@ impl EquipmentReading {
     }
 }
 impl Equipment {
+    /// Empty inventory and inactive controls before applying placement details.
+    /// Callers supply the revision, orientation and any required column design
+    /// before validating a new installation.
+    pub fn empty(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Self {
+        Self {
+            id,
+            revision: 0,
+            kind,
+            origin,
+            axis: 0,
+            pipe_ends: None,
+            tank_size: None,
+            column_design: None,
+            utility: kind.initial_utility(),
+            contents: Vec::new(),
+            internal_energy_j: 0.0,
+            enabled: false,
+            unit_enabled: false,
+            opening: 1.0,
+            pump_reversed: false,
+            thermal: kind.has_thermal_control().then(Default::default),
+            reading: None,
+        }
+    }
+
     pub fn tank_size_or_default(&self) -> TankSize {
         self.tank_size.unwrap_or_default()
     }

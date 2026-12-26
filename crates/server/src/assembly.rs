@@ -198,23 +198,8 @@ pub(crate) mod tests {
     use exa_model::TankSize;
     pub(crate) fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
         Equipment {
-            id,
-            revision: 0,
-            kind,
-            origin,
-            axis: 0,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
             utility: None,
-            opening: 1.0,
-            pump_reversed: false,
-            thermal: kind.has_thermal_control().then(Default::default),
-            reading: None,
+            ..Equipment::empty(id, kind, origin)
         }
     }
     pub(crate) fn unit() -> BTreeMap<u64, Equipment> {

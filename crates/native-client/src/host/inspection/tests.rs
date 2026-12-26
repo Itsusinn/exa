@@ -8,23 +8,8 @@ mod online;
 
 fn device(kind: Kind) -> Equipment {
     Equipment {
-        id: 22,
         revision: 7,
-        kind,
-        origin: [1, 3, -4],
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        utility: kind.initial_utility(),
-        contents: vec![],
-        internal_energy_j: 0.,
-        enabled: false,
-        unit_enabled: false,
-        opening: 1.,
-        pump_reversed: false,
-        thermal: kind.has_thermal_control().then(ThermalSettings::default),
-        reading: None,
+        ..Equipment::empty(22, kind, [1, 3, -4])
     }
 }
 

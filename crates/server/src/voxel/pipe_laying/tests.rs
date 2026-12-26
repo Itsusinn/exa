@@ -1,26 +1,5 @@
 use super::*;
 
-fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
-    Equipment {
-        id,
-        revision: 0,
-        kind,
-        origin,
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        utility: None,
-        opening: 1.0,
-        pump_reversed: false,
-        thermal: None,
-        reading: None,
-    }
-}
 fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     world_with_capacity(256)
 }
@@ -39,9 +18,9 @@ fn world_with_capacity(capacity: usize) -> (VoxelWorld, mpsc::Receiver<ServerMes
         }
     }
     grid.equipment
-        .insert(1, device(1, EquipmentKind::Pump, [-2, 81, 0]));
+        .insert(1, Equipment::empty(1, EquipmentKind::Pump, [-2, 81, 0]));
     grid.equipment
-        .insert(2, device(2, EquipmentKind::Pump, [2, 82, 0]));
+        .insert(2, Equipment::empty(2, EquipmentKind::Pump, [2, 82, 0]));
     let mut w = VoxelWorld::with_map(19, grid).unwrap();
     w.npcs.clear();
     w.ground.items_for_test_mut().clear();
@@ -135,7 +114,7 @@ fn retained_port_errors_keep_authority_messages_and_precedence() {
     assert_eq!(anchor_port(&w.terrain, start), Ok(port));
     w.terrain
         .equipment
-        .insert(3, device(3, EquipmentKind::Pipe, [-1, 81, 0]));
+        .insert(3, Equipment::empty(3, EquipmentKind::Pipe, [-1, 81, 0]));
     for (anchor, error, message) in [
         (start, AnchorError::Connected, "铺管端口已经连接。"),
         (
@@ -309,7 +288,7 @@ fn final_id_conflict_precedes_shortage_and_survives_repair_until_fresh_request()
     // This device is clear of the route but owns the final proposed ID.
     w.terrain
         .equipment
-        .insert(6, device(6, EquipmentKind::Pump, [9, 81, 0]));
+        .insert(6, Equipment::empty(6, EquipmentKind::Pump, [9, 81, 0]));
     let command = lay(&mut w, start, 2);
     w.pipe_command(1, command);
     let denied = receipt(&mut rx);
@@ -726,7 +705,7 @@ fn rack_and_horizontal_pipe_share_one_cell_and_roundtrip_without_refunds() {
     let (mut w, _rx) = world();
     w.terrain
         .equipment
-        .insert(3, device(3, EquipmentKind::PipeRack, [-1, 81, 0]));
+        .insert(3, Equipment::empty(3, EquipmentKind::PipeRack, [-1, 81, 0]));
     *w.industry.next_equipment_id_for_test_mut() = 4;
     let start = begin(&mut w);
     let command = lay(&mut w, start, 2);
@@ -811,7 +790,7 @@ fn shortages_exhaustion_and_id_conflicts_never_publish_a_prefix() {
             _ => {
                 w.terrain
                     .equipment
-                    .insert(6, device(6, EquipmentKind::Pipe, [9, 81, 0]));
+                    .insert(6, Equipment::empty(6, EquipmentKind::Pipe, [9, 81, 0]));
             }
         }
         let cmd = lay(&mut w, start, 2);

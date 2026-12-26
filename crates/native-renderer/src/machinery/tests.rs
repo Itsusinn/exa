@@ -5,23 +5,9 @@ use std::collections::HashSet;
 
 fn device(kind: K) -> Equipment {
     Equipment {
-        id: 0,
-        revision: 0,
-        kind,
-        origin: [-4096, 12, 96],
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
         column_design: kind.is_column().then(ColumnDesign::default),
-        utility: kind.initial_utility(),
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        opening: 1.0,
-        pump_reversed: false,
         thermal: None,
-        reading: None,
+        ..Equipment::empty(0, kind, [-4096, 12, 96])
     }
 }
 

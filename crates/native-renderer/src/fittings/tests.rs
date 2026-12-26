@@ -8,23 +8,12 @@ use exa_protocol::{ColumnDesign, Equipment, EquipmentKind as K, EquipmentReading
 
 fn record(kind: K) -> Equipment {
     Equipment {
-        id: 17,
         revision: 1,
-        kind,
-        origin: [0; 3],
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
         column_design: kind.is_column().then(ColumnDesign::default),
-        utility: kind.initial_utility(),
-        contents: vec![],
-        internal_energy_j: 0.,
         enabled: true,
-        unit_enabled: false,
         opening: 0.25,
-        pump_reversed: false,
         thermal: None,
-        reading: None,
+        ..Equipment::empty(17, kind, [0; 3])
     }
 }
 fn sample() -> EquipmentReading {

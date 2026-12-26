@@ -5,23 +5,9 @@ use exa_protocol::{
 
 pub(super) fn device(id: u64, kind: Kind, origin: [i32; 3]) -> Equipment {
     Equipment {
-        id,
         revision: 3,
-        kind,
-        origin,
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        contents: vec![],
-        internal_energy_j: 0.,
-        enabled: false,
-        unit_enabled: false,
-        utility: kind.initial_utility(),
-        opening: 1.,
-        pump_reversed: false,
         thermal: None,
-        reading: None,
+        ..Equipment::empty(id, kind, origin)
     }
 }
 

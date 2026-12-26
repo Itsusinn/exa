@@ -320,23 +320,8 @@ fn production_rays_preserve_gather_and_device_priority() {
     h.session.model.terrain.equipment.insert(
         id,
         Equipment {
-            id,
             revision: 18,
-            kind: EquipmentKind::Pipe,
-            origin: [10, 2, 9],
-            axis: 0,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.,
-            pump_reversed: false,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            thermal: None,
-            reading: None,
+            ..Equipment::empty(id, EquipmentKind::Pipe, [10, 2, 9])
         },
     );
     assert_eq!(

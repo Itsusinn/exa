@@ -301,23 +301,9 @@ mod tests {
     use exa_model::MAX_EQUIPMENT;
     fn device(id: u64, kind: EquipmentKind, x: i32) -> Equipment {
         Equipment {
-            id,
             revision: 7,
-            kind,
-            origin: [x, 10, 0],
-            axis: 0,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            utility: kind.initial_utility(),
-            opening: 1.0,
-            pump_reversed: false,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
             thermal: None,
-            reading: None,
+            ..Equipment::empty(id, kind, [x, 10, 0])
         }
     }
     fn circuit(pumped: bool) -> Vec<Equipment> {

@@ -533,23 +533,8 @@ fn complete_grid_requires_support_and_accounts_for_industrial_collision() {
     grid.equipment.insert(
         1,
         Equipment {
-            id: 1,
-            revision: 0,
-            kind,
-            origin: [8, 4, 8],
-            axis: 0,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: kind.initial_utility(),
-            opening: 1.,
-            pump_reversed: false,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
             thermal: None,
-            reading: None,
+            ..Equipment::empty(1, kind, [8, 4, 8])
         },
     );
     assert!(check(&grid).unwrap_err().to_string().contains("Equipment"));

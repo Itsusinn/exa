@@ -211,23 +211,8 @@ mod tests {
         s.model.terrain.equipment.insert(
             1,
             Equipment {
-                id: 1,
                 revision: 3,
-                kind: EquipmentKind::Generator,
-                origin: [30, 20, 30],
-                axis: 0,
-                pipe_ends: None,
-                tank_size: None,
-                column_design: None,
-                contents: vec![],
-                internal_energy_j: 0.,
-                enabled: false,
-                unit_enabled: false,
-                utility: Some(UtilityInventory::Fuel(0)),
-                opening: 1.,
-                pump_reversed: false,
-                thermal: None,
-                reading: None,
+                ..Equipment::empty(1, EquipmentKind::Generator, [30, 20, 30])
             },
         );
         rx

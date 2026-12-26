@@ -467,23 +467,8 @@ fn equipment_refresh_updates_only_anchors_and_retries_failure() {
     drain(&mut t, &mut s);
     let resident = t.display.visible().next().unwrap().ticket;
     let device = Equipment {
-        id: 1,
         revision: 1,
-        kind: EquipmentKind::Tank,
-        origin: [-1, 1, 0],
-        axis: 0,
-        contents: vec![],
-        internal_energy_j: 0.,
-        enabled: false,
-        unit_enabled: false,
-        utility: None,
-        opening: 1.,
-        pump_reversed: false,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        thermal: None,
-        reading: None,
+        ..Equipment::empty(1, EquipmentKind::Tank, [-1, 1, 0])
     };
     s.model.apply(ServerMessage::EquipmentState {
         revision: 1,

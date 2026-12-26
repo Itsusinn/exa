@@ -11,23 +11,9 @@ mod shadows;
 
 fn device(id: u64, kind: K, origin: [i32; 3]) -> Device {
     Device {
-        id,
         revision: 3,
-        kind,
-        origin,
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
         column_design: kind.is_column().then(ColumnDesign::default),
-        utility: kind.initial_utility(),
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        opening: 1.0,
-        pump_reversed: false,
-        thermal: kind.has_thermal_control().then(Default::default),
-        reading: None,
+        ..Device::empty(id, kind, origin)
     }
 }
 

@@ -270,25 +270,7 @@ fn precise_equipment_clearance_and_off_centre_footprint() {
     let mut g = floor(2, 8, 4, 5);
     let start = [2.5, 1., 5.5];
     let end = Goal::At([8.5, 1., 5.5]);
-    let mut device = Equipment {
-        id: 1,
-        revision: 0,
-        kind: EquipmentKind::Pipe,
-        origin: [5, 2, 5],
-        axis: 0,
-        contents: vec![],
-        internal_energy_j: 0.,
-        enabled: false,
-        unit_enabled: false,
-        utility: None,
-        opening: 1.,
-        pump_reversed: false,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        thermal: None,
-        reading: None,
-    };
+    let mut device = Equipment::empty(1, EquipmentKind::Pipe, [5, 2, 5]);
     g.equipment.insert(1, device.clone());
     assert!(!segment_clear(&g, [4.5, 1., 5.5], [5.5, 1., 5.5]));
     assert!(walk(&g, start, end).contains(&[5.5, 1., 4.5]));

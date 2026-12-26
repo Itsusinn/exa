@@ -198,23 +198,8 @@ fn cable_uses_actual_device_shape_inside_the_second_segment() {
     map.equipment.insert(
         1,
         Equipment {
-            id: 1,
-            revision: 0,
-            kind,
-            origin: [0, 4, -1],
-            axis: 0,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: kind.initial_utility(),
-            opening: 1.,
-            pump_reversed: false,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
             thermal: None,
-            reading: None,
+            ..Equipment::empty(1, kind, [0, 4, -1])
         },
     );
     let state = at(1.1, BOOST_MM_S);

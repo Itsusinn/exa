@@ -30,23 +30,12 @@ impl Placement {
         revision: u64,
     ) -> Equipment {
         Equipment {
-            id,
             revision,
-            kind: self.kind,
-            origin,
             axis: self.axis,
             pipe_ends,
             tank_size: self.tank_size,
             column_design: self.column_design,
-            utility: self.kind.initial_utility(),
-            contents: Vec::new(),
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            opening: 1.0,
-            pump_reversed: false,
-            thermal: self.kind.has_thermal_control().then(Default::default),
-            reading: None,
+            ..Equipment::empty(id, self.kind, origin)
         }
     }
 }

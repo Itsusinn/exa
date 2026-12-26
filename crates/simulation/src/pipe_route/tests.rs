@@ -3,23 +3,9 @@ use exa_model::{block::STONE, Equipment};
 
 fn pipe(id: u64, origin: Cell, axis: u8) -> Equipment {
     Equipment {
-        id,
         revision: 7,
-        kind: EquipmentKind::Pipe,
-        origin,
         axis,
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        utility: None,
-        opening: 1.0,
-        pump_reversed: false,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        thermal: None,
-        reading: None,
+        ..Equipment::empty(id, EquipmentKind::Pipe, origin)
     }
 }
 

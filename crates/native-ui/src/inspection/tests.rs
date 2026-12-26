@@ -115,23 +115,10 @@ impl<T: Clone + PartialEq> Pass<'_, T> {
 
 pub(crate) fn device(kind: Kind) -> Equipment {
     Equipment {
-        kind,
-        id: 5,
         revision: 7,
-        origin: [1, 2, 3],
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
         column_design: kind.is_column().then(Default::default),
-        utility: kind.initial_utility(),
-        contents: vec![],
-        internal_energy_j: 0.,
-        enabled: false,
-        unit_enabled: false,
         opening: 0.5,
-        pump_reversed: false,
-        thermal: kind.has_thermal_control().then(ThermalSettings::default),
-        reading: None,
+        ..Equipment::empty(5, kind, [1, 2, 3])
     }
 }
 

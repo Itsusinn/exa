@@ -3,23 +3,8 @@ use exa_model::{EquipmentKind, MaterialAmount};
 
 fn pipe(id: u64, revision: u64, origin: [i32; 3]) -> Equipment {
     Equipment {
-        id,
         revision,
-        kind: EquipmentKind::Pipe,
-        origin,
-        axis: 0,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        utility: None,
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        opening: 1.0,
-        pump_reversed: false,
-        thermal: None,
-        reading: None,
+        ..Equipment::empty(id, EquipmentKind::Pipe, origin)
     }
 }
 

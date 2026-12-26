@@ -462,27 +462,13 @@ async fn utility_inventories_reach_both_clients_over_verified_quic() {
             world.terrain.equipment.insert(
                 id,
                 Equipment {
-                    id,
-                    kind,
-                    origin,
-                    revision: 0,
-                    axis: 0,
-                    pipe_ends: None,
-                    tank_size: None,
-                    column_design: None,
-                    contents: vec![],
-                    internal_energy_j: 0.0,
-                    enabled: false,
-                    unit_enabled: false,
-                    opening: 1.0,
-                    pump_reversed: false,
                     thermal: None,
-                    reading: None,
                     utility: match kind {
                         EquipmentKind::Generator => Some(UtilityInventory::Fuel(3_000_000_000)),
                         EquipmentKind::WaterPurifier => Some(UtilityInventory::DrinkingWater(17)),
                         _ => None,
                     },
+                    ..Equipment::empty(id, kind, origin)
                 },
             );
         }

@@ -4,27 +4,8 @@ use exa_model::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
 
 fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
     Equipment {
-        id,
-        revision: 0,
-        kind,
-        origin,
-        axis: 0,
-        contents: vec![],
-        internal_energy_j: 0.0,
         enabled: true,
-        unit_enabled: false,
-        utility: kind.initial_utility(),
-        opening: 1.0,
-        pump_reversed: false,
-        pipe_ends: None,
-        tank_size: None,
-        column_design: None,
-        thermal: matches!(
-            kind,
-            EquipmentKind::HeatExchanger | EquipmentKind::Condenser | EquipmentKind::Reboiler
-        )
-        .then(exa_model::ThermalSettings::default),
-        reading: None,
+        ..Equipment::empty(id, kind, origin)
     }
 }
 fn water_exchanger() -> Vec<Equipment> {

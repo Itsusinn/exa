@@ -7,23 +7,10 @@ const DT: f64 = 0.2;
 
 fn device(id: u64, kind: EquipmentKind, x: i32, z: i32) -> Equipment {
     Equipment {
-        id,
-        revision: 0,
-        kind,
-        origin: [x, 10, z],
-        axis: 0,
-        tank_size: None,
-        column_design: None,
-        pipe_ends: None,
-        contents: vec![],
-        internal_energy_j: 0.0,
         enabled: true,
-        unit_enabled: false,
         utility: None,
-        opening: 1.0,
-        pump_reversed: false,
         thermal: None,
-        reading: None,
+        ..Equipment::empty(id, kind, [x, 10, z])
     }
 }
 

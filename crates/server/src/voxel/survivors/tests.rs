@@ -282,28 +282,9 @@ fn late_conflicts_veto_without_relocation() {
     ] {
         assert!(!c.can_commit(SEED, &known, |_, _| false, |area| area.overlaps(&obstacle)));
     }
-    known.equipment.insert(
-        1,
-        Equipment {
-            id: 1,
-            revision: 0,
-            kind: EquipmentKind::Pump,
-            origin: c.room[0],
-            axis: 0,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.,
-            pump_reversed: false,
-            thermal: None,
-            reading: None,
-        },
-    );
+    known
+        .equipment
+        .insert(1, Equipment::empty(1, EquipmentKind::Pump, c.room[0]));
     assert!(!c.can_commit(SEED, &known, |_, _| false, |_| false));
     assert_eq!(input(&known, &grid, &anchors).candidates()[0], c);
 }

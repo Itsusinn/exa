@@ -44,28 +44,8 @@ fn local(grid: &Grid) -> Local<'_> {
 }
 
 fn device(grid: &mut Grid, origin: Cell) {
-    grid.equipment.insert(
-        1,
-        Equipment {
-            id: 1,
-            revision: 0,
-            kind: EquipmentKind::Cable,
-            origin,
-            axis: 0,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.,
-            pump_reversed: false,
-            thermal: None,
-            reading: None,
-        },
-    );
+    grid.equipment
+        .insert(1, Equipment::empty(1, EquipmentKind::Cable, origin));
 }
 
 #[test]
