@@ -87,6 +87,50 @@ fn internal_binding_drift_is_diagnostic_even_with_an_empty_tail() {
 }
 
 #[test]
+fn disconnect_after_preparation_discards_only_a_valid_projection() {
+    let (mut w, peer) = room(1);
+    let live = active(&mut w);
+    let public = scene(&w, 1);
+    let prepared = w.prepare_private(1).unwrap().unwrap();
+    let stale = w.prepare_private(1).unwrap().unwrap();
+    drop(peer);
+    assert!(w.finish_private(prepared, None, &public).unwrap().is_none());
+    w.advance_calendar().unwrap();
+    assert_eq!(
+        w.finish_private(stale, None, &public)
+            .unwrap_err()
+            .to_string(),
+        "private snapshot for player 1: Clock"
+    );
+    assert_eq!(
+        w.players[&1].actions.tracking.unwrap().request_id,
+        live.tracking.request_id
+    );
+}
+
+#[test]
+fn changed_standing_rejects_an_empty_tail_even_after_access_is_lost() {
+    let (mut w, _peer) = room(1);
+    supply(&mut w);
+    let before = active(&mut w);
+    let prepared = w.prepare_private(1).unwrap().unwrap();
+    deliver(&mut w, resident(0));
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
+    assert!(w.community_panel(1).is_none());
+    assert_eq!(
+        w.finish_private(prepared, None, &scene(&w, 1))
+            .unwrap_err()
+            .to_string(),
+        "standing changed during private read"
+    );
+    let current = read(&mut w, 1);
+    assert_eq!(current.scores.valley_aid, before.scores.valley_aid + 1);
+    assert_eq!(current.tracking.request_id, before.tracking.request_id);
+    assert_eq!(current.tracking.total, 0);
+    assert_eq!(current.vehicle_result, before.vehicle_result);
+}
+
+#[test]
 fn fatal_retirement_and_successor_do_not_inherit_the_watermark_or_receipts() {
     let (mut w, _peer) = room(1);
     active(&mut w);

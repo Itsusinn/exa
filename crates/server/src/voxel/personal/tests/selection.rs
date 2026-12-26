@@ -149,6 +149,110 @@ fn both_access_losses_require_explicit_reselection_and_preserve_failures() {
 }
 
 #[test]
+fn receipt_cursor_and_calendar_errors_precede_cargo_revocation() {
+    let (mut w, _one) = room(1);
+    let _two = login(&mut w, 2);
+    command(&mut w, 2, Action::View { id: resident(0) }, false);
+    accept(&mut w, 1, resident(0));
+    park(&mut w);
+    inspect(&mut w);
+    let request = page(1, 7, Some(u32::MAX));
+    let before = seek(&mut w, request);
+    assert!(matches!(before.selection, Some(Selection::Vehicle(_))));
+    let public = scene(&w, 1);
+    let clock = w.clock;
+    w.clock.advance_tick();
+    let foreign = w.players.get_mut(&2).unwrap().actions.dialogue.take();
+    let p = w.players.get_mut(&1).unwrap();
+    p.character.pitch = 1.;
+    let own = std::mem::replace(&mut p.actions.dialogue, foreign);
+    p.actions.tracking = Some(PageRequest {
+        generation: 2,
+        ..request
+    });
+
+    let error = |w: &mut VoxelWorld| w.private_snapshot(1, &public).unwrap_err().to_string();
+    assert_eq!(error(&mut w), "private dialogue recipient mismatch");
+    w.players.get_mut(&1).unwrap().actions.dialogue = own;
+    assert_eq!(error(&mut w), "stored page request: Recipient");
+    w.players.get_mut(&1).unwrap().actions.tracking = Some(request);
+    assert_eq!(error(&mut w), "tracking page for player 1: InvalidClock");
+
+    // Any premature gaze check would have irreversibly closed the cargo.
+    w.clock = clock;
+    w.players.get_mut(&1).unwrap().character.pitch = -0.8;
+    assert_eq!(read(&mut w, 1), before);
+}
+
+#[test]
+fn rejected_scene_keeps_revocations_and_replayed_requests_cannot_restore_access() {
+    let (mut w, _peer) = room(1);
+    accept(&mut w, 1, resident(0));
+    vehicle(&mut w, 1, VehicleAction::Close, true);
+    let request = page(1, 7, Some(0));
+    let before = seek(&mut w, request);
+    assert!(matches!(before.selection, Some(Selection::Resident(_))));
+    let mut row = *scene(&w, 1).resident(resident(0)).unwrap();
+    row.position[2] += 0.25;
+    let stale = PublicScene::new(vec![], vec![row]).unwrap();
+    assert_eq!(
+        w.private_snapshot(1, &stale).unwrap_err().to_string(),
+        "selected resident position mismatch for player 1"
+    );
+    assert_eq!(read(&mut w, 1), before);
+
+    // Access now fails before the stale tracking row rejects the whole read.
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
+    assert_eq!(
+        w.private_snapshot(1, &stale).unwrap_err().to_string(),
+        "private snapshot for player 1: ResidentMismatch"
+    );
+    let yaw = -std::f32::consts::FRAC_PI_2;
+    w.players.get_mut(&1).unwrap().character.yaw = yaw;
+    w.tracking_request(1, page(1, 6, Some(u32::MAX))).unwrap();
+    w.community_command(
+        1,
+        Request {
+            player_id: 1,
+            generation: 1,
+            request_id: before.receipt.as_ref().unwrap().request_id - 1,
+            yaw,
+            pitch: 0.,
+            action: Action::View { id: resident(0) },
+        },
+    );
+    assert_eq!(
+        read(&mut w, 1),
+        PrivateSnapshot {
+            selection: None,
+            ..before
+        }
+    );
+}
+
+#[test]
+fn a_live_resident_panel_does_not_skip_stale_cargo_revocation() {
+    let (mut w, _peer) = room(1);
+    let quote = view(&mut w, 1, resident(0));
+    park(&mut w);
+    // Keep both sessions selected to exercise refresh independently of the
+    // normal command path, which revokes the other selection immediately.
+    let dialogue = w.players.get_mut(&1).unwrap().actions.dialogue.take();
+    inspect(&mut w);
+    let p = w.players.get_mut(&1).unwrap();
+    p.actions.dialogue = dialogue;
+    p.character.pitch = 0.;
+    let live = read(&mut w, 1);
+    assert_eq!(live.selection, Some(Selection::Resident(quote)));
+
+    w.players.get_mut(&1).unwrap().character.pitch = -0.8;
+    let closed = read(&mut w, 1);
+    assert!(closed.selection.is_none());
+    assert_eq!(closed.receipt, live.receipt);
+    assert_eq!(closed.vehicle_result, live.vehicle_result);
+}
+
+#[test]
 fn occupied_seat_revokes_cargo_only_and_keeps_the_drivers_private_page() {
     let (mut w, _peer) = room(1);
     accept(&mut w, 1, resident(0));
