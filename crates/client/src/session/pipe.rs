@@ -8,6 +8,8 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PipePlanKey {
     start: PipeAnchor,
+    // A control edit can invalidate the accepted anchor without changing geometry.
+    observed_start_revision: u64,
     end: PipeAnchor,
     terrain: u64,
     geometry: u64,

@@ -9,15 +9,12 @@ impl Session {
         self.pipe_plan_revision = self.pipe_plan_revision.wrapping_add(1);
     }
 
-    fn pipe_start_lost(&self, start: PipeAnchor) -> bool {
-        let Some(device) = self.model.terrain.equipment.get(&start.id) else {
-            return true;
-        };
-        equipment::ports(device)
-            .get(usize::from(start.port))
-            .is_none_or(|port| {
-                exa_simulation::distance(port.position, self.model.body.position) > PIPE_START_RANGE
-            })
+    fn nearby_start_revision(&self, start: PipeAnchor) -> Option<u64> {
+        let device = self.model.terrain.equipment.get(&start.id)?;
+        let ports = equipment::ports(device);
+        let port = ports.get(usize::from(start.port))?;
+        let distance = exa_simulation::distance(port.position, self.model.body.position);
+        (distance <= PIPE_START_RANGE).then_some(device.revision)
     }
 
     pub fn update_pipe_route(&mut self, yaw: f32, pitch: f32) {
@@ -27,13 +24,19 @@ impl Session {
         if !self.model.ready
             || self.model.hp <= 0
             || self.selected_equipment() != Some(EquipmentKind::Pipe)
-            || self
-                .pipe_start()
-                .is_some_and(|start| self.pipe_start_lost(start))
         {
             self.cancel_pipe_route();
             return;
         }
+        let start = if let Some(anchor) = self.pipe_start() {
+            let Some(revision) = self.nearby_start_revision(anchor) else {
+                self.cancel_pipe_route();
+                return;
+            };
+            Some((anchor, revision))
+        } else {
+            None
+        };
         // Keep the submitted preview visible while waiting for the authority.
         if self.pipe_pending().is_some() {
             return;
@@ -41,11 +44,11 @@ impl Session {
         let target =
             pipe_route::resolve_anchor(&self.model.terrain, self.model.body.position, yaw, pitch);
         self.pipe_target = target.as_ref().ok().copied();
-        let Some(start) = self.pipe_start() else {
+        let Some((start, revision)) = start else {
             return;
         };
         match target {
-            Ok(end) => self.preview_pipe_plan(start, end),
+            Ok(end) => self.preview_pipe_plan(start, revision, end),
             Err(error) => {
                 if self.pipe_plan.is_empty() {
                     self.pipe_plan_key = None;
@@ -57,9 +60,15 @@ impl Session {
         }
     }
 
-    fn preview_pipe_plan(&mut self, start: PipeAnchor, end: PipeAnchor) {
+    fn preview_pipe_plan(
+        &mut self,
+        start: PipeAnchor,
+        observed_start_revision: u64,
+        end: PipeAnchor,
+    ) {
         let key = PipePlanKey {
             start,
+            observed_start_revision,
             end,
             terrain: self.model.revision,
             geometry: self.model.equipment_geometry_revision,
