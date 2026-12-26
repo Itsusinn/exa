@@ -45,7 +45,8 @@
 | 流程 | 状态归属与转换 | 失效或恢复 |
 | --- | --- | --- |
 | 上下车与驾驶 | [控制器](crates/native-client/src/frontier.rs)按当前对象和操作票据提交。[座位切换](crates/client-core/src/voxel/transfer.rs)等待服务端发布角色和车辆状态 | 换座等待期间暂停移动并重置插值，失焦或角色切换撤销旧操作 |
-| 车辆与居民面板 | [会话](crates/client/src/session/online.rs)分别处理车辆操作、居民交互和委托翻页。[权威服](crates/server/src/voxel/frontier.rs)校验并结算 | 同类操作等待本人回执。死亡、继任、断线清除私人面板，不能用旧票据操作新目标 |
+| 驾驶和离座 | [权威驾驶](crates/server/src/voxel/driving.rs)在当前位置重采邻居，检查试步与燃料账目，提交成功才确认输入。[短期预测](crates/client-core/src/frontier/driving.rs)只使用当帧已知障碍，未知地形暂停重放 | 最后一次驾驶强制停车，留一次修订给下车。此后仍能转头。[正常下车](crates/server/src/voxel/garage/seat.rs)要求安全出口，[存档投影与断线](crates/server/src/voxel/regions/dismount.rs)及[死亡停车](crates/server/src/voxel/survival/driver_death.rs)分别处理退路 |
+| 车辆与居民面板 | [会话](crates/client/src/session/online.rs)分别处理车辆操作、居民交互和委托翻页。[车库](crates/server/src/voxel/garage.rs)和[居民对话](crates/server/src/voxel/dialogue.rs)分别校验并结算 | 同类操作等待本人回执。死亡、继任、断线清除私人面板，不能用旧票据操作新目标 |
 | 地面物品查询与移除 | [GroundStore](crates/server/src/voxel/ground/store.rs)保存权威顺序。超过 1,024 件时按[4 米立方格](crates/server/src/voxel/ground/store/cells.rs)缩小候选范围，拾取仍取当前列表中首个可达物品。方块、设备和管段放置复用相同索引，按整数占地复核 | [所有权转移](crates/server/src/voxel/ownership.rs)成功后才修正后续下标和登记本步移除的 ID。降至 1,024 件时释放索引。读档使用恢复后的顺序，索引不入档 |
 | 地面物品同步与显示 | [客户端](crates/client-core/src/ground.rs)同步暂存分页、ID 集合与格内件数，在对应 World3d 通过校验后一起发布。[建造与反馈查询](crates/client-core/src/ground/view.rs)只读已发布数据 | 采纳移除时扣减格内件数，最后一件移除后才腾空。回到 1,024 件及以下时释放索引并恢复[逐件显示](crates/native-renderer/src/ground.rs)。离线和小集合直接遍历 |
 

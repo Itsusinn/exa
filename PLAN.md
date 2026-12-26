@@ -103,6 +103,10 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 **P1-1 共享模拟**　`exa-simulation` 的工作区生产依赖只有 `exa-model`。协议 37 沿用原字段与次序，世界 v29 存档布局不变。车辆请求的玩家、世代与请求序号留在[协议层](crates/protocol/src/vehicle.rs)，预览与权威服共用[车辆动作与视角](crates/model/src/vehicle/interaction.rs)，服务端继续核验身份、世代、重放和提交条件。[兼容测试](crates/protocol/tests/shared_layout.rs)对照迁移前的 MessagePack 字节和旧背包物品键。分层复核执行 `just layers --base HEAD` 和 `cargo tree --locked -p exa-simulation -e normal`。
 
+[车辆目标](crates/model/src/vehicle/interaction.rs)统一请求中的车辆编号和可用修订范围，放置请求的车辆编号由服务端在成功后分配。[驾驶模拟](crates/simulation/src/vehicle/drive.rs)根据车头和有符号车速计算驾驶员身体，保留最后一次下车修订。服务端和预测端都在原始试步通过校验后才对最后一次行驶强制停车。燃料消耗、碰撞损伤和已到达的位置仍然生效。
+
+[权威车队](crates/server/src/voxel/fleet.rs)按车辆编号存储，列索引只记录与车身实际相交的列。[范围查询](crates/server/src/voxel/fleet/spatial.rs)在覆盖列数超过车辆数时直接按编号遍历车辆。两条路径都检查车身和驾驶员的包围盒。驾驶、下车、存档和死亡共用[身份与座位检查](crates/server/src/voxel/driving.rs)，各自保留生命状态、下车位置和提交要求。
+
 客户端状态、远程会话、原生控制器、UI 和渲染器的生产依赖树都不能到达权威服或单人适配层。桌面通过 [Controller::open_with_launcher](crates/native-client/src/controller/startup.rs) 注入启动函数，离线漫游直接加载演示数据。单人和多人使用同一 [QUIC 客户端](crates/client/src/network_client.rs)和权威模拟。单人取消启动后忽略迟到的 Ready，保存完成后才允许开启下个世界。电网提示和排罐预览使用 [process](crates/process/src/lib.rs) 的纯计算，实际库存和能量仍由权威服提交。
 
 [连接生命周期](crates/client/src/session/connection.rs)将本地权威服的保存与网络线程的退出分开。主动关闭后立即停止收发，旧线程结束前可重新连接远端。对端断开时按队列顺序交付至唯一的终止事件。服务端的[命令队列](crates/server/src/network/commands.rs)在登记登录前检查接收者，发布失败时清理已登记的连接。每个连接的握手、连续读帧和写入顺序由[连接任务](crates/server/src/network/peer.rs)维护，世界循环独占模拟和存档调度。边界用例见[联机回归](docs/r10/test-matrix.md#当前回归分工)。
