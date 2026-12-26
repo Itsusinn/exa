@@ -96,6 +96,7 @@ scripts-check:
 
 # Test dependency boundaries, package receipts, notices, build paths and launcher helpers
 scripts-test:
+    cargo +nightly -Zscript test --manifest-path scripts/acceptance.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/check_layers.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/dev.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/native.rs --jobs 2 -- --test-threads=1

@@ -8,6 +8,27 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+/// Process data root shared by settings and identity. Keep redirected Windows
+/// profiles and avoid falling back to the system account in isolated launches.
+pub fn user_data_dir() -> Option<PathBuf> {
+    let absolute = |key| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(windows) {
+        return absolute("APPDATA");
+    }
+    if absolute("HOME").is_none() {
+        return if cfg!(target_os = "macos") {
+            None
+        } else {
+            absolute("XDG_DATA_HOME")
+        };
+    }
+    directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_owned())
+}
+
 pub fn default_path() -> PathBuf {
     if let Some(path) = std::env::var_os("EXA_IDENTITY_PATH") {
         return path.into();
@@ -15,6 +36,14 @@ pub fn default_path() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
+        // Identity historically accepts relative roots and uses the Unix layout on macOS.
+        .or_else(|| {
+            if cfg!(target_os = "macos") {
+                None
+            } else {
+                user_data_dir()
+            }
+        })
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("save"));
     default_path_in(&base)

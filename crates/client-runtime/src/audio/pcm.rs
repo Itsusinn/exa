@@ -77,32 +77,42 @@ fn load_clip(path: &Path) -> io::Result<Box<[f32]>> {
     decode(&bytes)
 }
 
-// Accept the original fixed 44-byte header. Reject extensions, truncation, empty waveforms and forged lengths.
 fn decode(bytes: &[u8]) -> io::Result<Box<[f32]>> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a 22050 Hz mono PCM16 WAV",
+        )
+    };
+    // Bundled clips require a canonical 44-byte header. Hound also accepts
+    // extra chunks, padded samples and files with an inaccurate RIFF size.
     if !(46..=MAX_BYTES).contains(&bytes.len())
-        || !bytes.len().is_multiple_of(2)
-        || &bytes[..4] != b"RIFF"
         || bytes[4..8] != (bytes.len() as u32 - 8).to_le_bytes()
-        || &bytes[8..16] != b"WAVEfmt "
+        || &bytes[12..16] != b"fmt "
         || bytes[16..20] != 16_u32.to_le_bytes()
-        || bytes[20..24] != [1, 0, 1, 0] // Mono PCM
-        || bytes[24..28] != RATE.to_le_bytes()
-        || bytes[28..32] != (RATE * 2).to_le_bytes()
-        || bytes[32..36] != [2, 0, 16, 0] // Two bytes per frame, 16 bits
         || &bytes[36..40] != b"data"
         || bytes[40..44] != (bytes.len() as u32 - 44).to_le_bytes()
     {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a 22050 Hz mono PCM16 WAV",
-        ));
+        return Err(invalid());
     }
-    Ok(bytes[44..]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| i16::from_le_bytes(pair) as f32 / 32768.0)
-        .collect())
+    let reader = hound::WavReader::new(bytes).map_err(|_| invalid())?;
+    let expected = hound::WavSpec {
+        channels: 1,
+        sample_rate: RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    if reader.spec() != expected || reader.len() as usize * 2 != bytes.len() - 44 {
+        return Err(invalid());
+    }
+    reader
+        .into_samples::<i16>()
+        .map(|sample| {
+            sample
+                .map(|v| f32::from(v) / 32768.0)
+                .map_err(|_| invalid())
+        })
+        .collect()
 }
 
 fn tone(hz: f64, seconds: f64) -> Box<[f32]> {
@@ -176,6 +186,17 @@ mod tests {
         let embedded = Bank::load(None).unwrap();
         assert_eq!(embedded.0.len(), 22 + 3);
         for (index, samples) in embedded.0.iter().enumerate() {
+            if let Some((_, bytes)) = FILES.get(index) {
+                let reference = bytes[44..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.0);
+                assert!(
+                    samples.iter().copied().eq(reference),
+                    "PCM mismatch in clip {index}"
+                );
+            }
             assert!(samples.iter().any(|v| *v != 0.0), "silent clip {index}");
             assert!(
                 samples.as_ref() == disk.samples(index),

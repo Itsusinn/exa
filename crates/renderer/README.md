@@ -4,7 +4,7 @@
 
 ## 工业部件原件
 
-`components::Library::load()` 从程序内嵌的 [Blender 原件](../../assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。
+`components::Library::load()` 从程序内嵌的 [Blender 原件](../../assets/industry/chemical_equipment.glb) 解码 15 个部件。`gltf` 负责 GLB 容器和顶点、索引数据解码，项目单独校验原件的节点、材质和缓冲区布局。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。
 
 原件与 R7 使用相同的右手坐标，Y 向上，全部根节点变换均为单位矩阵。保留 glTF 逆时针三角形、法线、原始 UV 和材质槽。`dished_head`、`open_shell`、`shell_band` 缺少 UV，填零。七种材质保留原名、线性 RGBA、金属度（缺省为 1）与粗糙度。校验双面与清漆参数，但并未向下游传递。解码器只支持当前紧密排列的 GLB 2 布局，重新导出时需复核变换、属性、材质和测试基准。
 

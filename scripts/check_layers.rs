@@ -3,15 +3,18 @@
 [package]
 edition = "2024"
 [dependencies]
+cargo_metadata = "0.23"
+clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ---
 mod support;
 
+use cargo_metadata::{DependencyKind, Metadata};
+use clap::Parser;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env,
     path::Path,
     process::Command,
 };
@@ -61,46 +64,6 @@ struct Rule {
 
 type Policy = BTreeMap<String, Rule>;
 
-#[derive(Deserialize)]
-struct Metadata {
-    workspace_members: BTreeSet<String>,
-    packages: Vec<Package>,
-    resolve: Resolve,
-}
-#[derive(Deserialize)]
-struct Package {
-    id: String,
-    name: String,
-    source: Option<String>,
-    dependencies: Vec<Declaration>,
-}
-#[derive(Deserialize)]
-struct Declaration {
-    name: String,
-    path: Option<String>,
-    kind: Option<String>,
-    target: Option<String>,
-    optional: bool,
-}
-#[derive(Deserialize)]
-struct Resolve {
-    nodes: Vec<Node>,
-}
-#[derive(Deserialize)]
-struct Node {
-    id: String,
-    deps: Vec<Edge>,
-}
-#[derive(Deserialize)]
-struct Edge {
-    pkg: String,
-    dep_kinds: Vec<Kind>,
-}
-#[derive(Deserialize)]
-struct Kind {
-    kind: Option<String>,
-}
-
 impl Rule {
     fn edges(&self) -> impl Iterator<Item = (&'static str, &String)> {
         [
@@ -120,7 +83,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
     let members: BTreeSet<_> = meta
         .workspace_members
         .iter()
-        .map(|id| &by_id[id].name)
+        .map(|id| by_id[id].name.as_str())
         .collect();
     for name in &members {
         if !policy.contains_key(*name) {
@@ -128,7 +91,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
         }
     }
     for (name, rule) in policy {
-        if !members.contains(name) {
+        if !members.contains(name.as_str()) {
             errors.push(format!("{name}: stale layer entry"));
         }
         let old = base.and_then(|b| b.get(name));
@@ -151,28 +114,31 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
     // Check every declaration separately, including inactive target predicates.
     for id in &meta.workspace_members {
         let p = by_id[id];
-        let Some(rule) = policy.get(&p.name) else {
+        let Some(rule) = policy.get(p.name.as_str()) else {
             continue;
         };
         let mut used = BTreeSet::new();
         for d in &p.dependencies {
-            if d.kind.as_deref() == Some("dev") || (d.path.is_none() && !members.contains(&d.name))
+            if d.kind == DependencyKind::Development
+                || (d.path.is_none() && !members.contains(d.name.as_str()))
             {
                 continue;
             }
-            let kind = match d.kind.as_deref() {
-                Some("build") if d.optional => "optional_build",
-                Some("build") => "build",
-                None if d.optional => "optional",
-                None => "normal",
-                Some(other) => other,
+            let kind = match d.kind {
+                DependencyKind::Build if d.optional => "optional_build",
+                DependencyKind::Build => "build",
+                DependencyKind::Normal if d.optional => "optional",
+                DependencyKind::Normal => "normal",
+                _ => "unknown",
             };
             if !rule.edges().any(|edge| edge == (kind, &d.name)) {
                 errors.push(format!(
                     "{} -> {}: forbidden {kind} dependency (target {}, optional {})",
                     p.name,
                     d.name,
-                    d.target.as_deref().unwrap_or("all"),
+                    d.target
+                        .as_ref()
+                        .map_or_else(|| "all".into(), ToString::to_string),
                     d.optional
                 ));
             }
@@ -185,14 +151,13 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
         }
     }
     // Check resolved paths too, including build dependencies and registry patches.
-    let graph: BTreeMap<_, _> = meta
-        .resolve
-        .nodes
-        .iter()
-        .map(|n| (&n.id, &n.deps))
-        .collect();
+    let Some(resolve) = &meta.resolve else {
+        errors.push("cargo metadata omitted the dependency graph".into());
+        return errors;
+    };
+    let graph: BTreeMap<_, _> = resolve.nodes.iter().map(|n| (&n.id, &n.deps)).collect();
     for id in &meta.workspace_members {
-        let name = &by_id[id].name;
+        let name = by_id[id].name.as_str();
         let source = policy.get(name).map(|r| r.layer);
         let isolated = source.is_some_and(Layer::client);
         let mut stack = vec![id];
@@ -209,7 +174,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
                 ));
             }
             if current != id {
-                let layer = policy.get(&package.name).map(|r| r.layer);
+                let layer = policy.get(package.name.as_str()).map(|r| r.layer);
                 let authority = matches!(package.name.as_str(), "exa-server" | "exa-local-server")
                     || matches!(layer, Some(Layer::Authority | Layer::Loopback));
                 if layer == Some(Layer::TestSupport) || (isolated && authority) {
@@ -220,7 +185,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
                 if edge
                     .dep_kinds
                     .iter()
-                    .any(|k| k.kind.as_deref() != Some("dev"))
+                    .any(|k| k.kind != DependencyKind::Development)
                 {
                     stack.push(&edge.pkg);
                 }
@@ -296,14 +261,21 @@ fn parse_base(data: &[u8], policy: &Policy) -> Result<Policy> {
     Ok(base)
 }
 
+#[derive(Parser)]
+#[command(name = "check_layers.rs")]
+struct Args {
+    /// Compare layer permissions with the merge base of HEAD and REVISION.
+    #[arg(long, value_name = "REVISION")]
+    base: Option<String>,
+}
+
 fn main() -> Result {
+    let args = Args::parse();
     let root = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
-    let args: Vec<_> = env::args().skip(1).collect();
     let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("scripts/layers.json"))?)?;
-    let base = match args.as_slice() {
-        [] => None,
-        [flag, revision] if flag == "--base" => base_policy(&root, revision, &policy)?,
-        _ => return Err("Usage: check_layers.rs [--base REVISION]".into()),
+    let base = match args.base {
+        Some(revision) => base_policy(&root, &revision, &policy)?,
+        None => None,
     };
     let data = support::capture(support::cargo(&root).args([
         "metadata",
@@ -330,22 +302,29 @@ mod tests {
     use serde_json::json;
 
     fn fixture() -> (Metadata, Policy) {
+        let package = |id: &str, name: &str| {
+            json!({
+                "id":id,"name":name,"version":"0.1.0","manifest_path":"Cargo.toml",
+                "features":{},"targets":[],"dependencies":[]
+            })
+        };
+        let mut client = package("client", "exa-client-session");
+        client["dependencies"] = json!([
+            {"name":"exa-model","path":"model","kind":null,"optional":false,
+             "req":"*","features":[],"uses_default_features":true},
+            {"name":"exa-server","path":"server","kind":"dev","optional":false,
+             "req":"*","features":[],"uses_default_features":true}
+        ]);
         let meta = serde_json::from_value(json!({
+            "version":1,"workspace_root":".","target_directory":"target",
             "workspace_members": ["client", "server", "model"],
-            "packages": [
-                {"id":"client","name":"exa-client-session","dependencies":[
-                    {"name":"exa-model","path":"model","optional":false},
-                    {"name":"exa-server","kind":"dev","path":"server","optional":false}
-                ]},
-                {"id":"model","name":"exa-model","dependencies":[]},
-                {"id":"server","name":"exa-server","dependencies":[]}
-            ],
+            "packages": [client, package("model","exa-model"), package("server","exa-server")],
             "resolve":{"nodes":[
-                {"id":"client","deps":[
-                    {"pkg":"server","dep_kinds":[{"kind":"dev"}]},
-                    {"pkg":"model","dep_kinds":[{"kind":null}]}
+                {"id":"client","dependencies":["server","model"],"deps":[
+                    {"name":"exa_server","pkg":"server","dep_kinds":[{"kind":"dev"}]},
+                    {"name":"exa_model","pkg":"model","dep_kinds":[{"kind":null}]}
                 ]},
-                {"id":"model","deps":[]},{"id":"server","deps":[]}
+                {"id":"model","dependencies":[]},{"id":"server","dependencies":[]}
             ]}
         }))
         .unwrap();
@@ -360,8 +339,13 @@ mod tests {
 
     #[test]
     fn production_and_dev_are_independent() {
-        let (meta, policy) = fixture();
+        let (mut meta, policy) = fixture();
         assert!(check(&meta, &policy, Some(&policy)).is_empty());
+        meta.resolve = None;
+        assert_eq!(
+            check(&meta, &policy, None),
+            ["cargo metadata omitted the dependency graph"]
+        );
     }
 
     #[test]
@@ -389,19 +373,18 @@ mod tests {
     #[test]
     fn renamed_build_optional_and_foreign_targets_cannot_hide_crossings() {
         for (kind, optional) in [
-            (None, false),
-            (None, true),
-            (Some("build"), false),
-            (Some("build"), true),
+            (DependencyKind::Normal, false),
+            (DependencyKind::Normal, true),
+            (DependencyKind::Build, false),
+            (DependencyKind::Build, true),
         ] {
             let (mut meta, policy) = fixture();
-            meta.packages[0].dependencies.push(
-                serde_json::from_value(json!({
-                    "name":"exa-server","rename":"alias","path":"server","target":"cfg(windows)",
-                    "kind":kind,"optional":optional
-                }))
-                .unwrap(),
-            );
+            let mut dep = meta.packages[0].dependencies[1].clone();
+            dep.kind = kind;
+            dep.optional = optional;
+            dep.rename = Some("alias".into());
+            dep.target = Some("cfg(windows)".parse().unwrap());
+            meta.packages[0].dependencies.push(dep);
             let errors = check(&meta, &policy, None);
             assert!(
                 errors
@@ -433,8 +416,8 @@ mod tests {
         let rule = policy.get_mut("exa-client-session").unwrap();
         rule.optional_build = std::mem::take(&mut rule.normal);
         let dep = &mut meta.packages[0].dependencies[0];
-        dep.kind = Some("build".into());
-        dep.target = Some("cfg(unix)".into());
+        dep.kind = DependencyKind::Build;
+        dep.target = Some("cfg(unix)".parse().unwrap());
         dep.optional = true;
         assert!(check(&meta, &policy, None).is_empty());
         meta.packages[0].dependencies[0].optional = false;
@@ -443,7 +426,7 @@ mod tests {
                 .join("\n")
                 .contains("forbidden build")
         );
-        meta.packages[0].dependencies[0].kind = None;
+        meta.packages[0].dependencies[0].kind = DependencyKind::Normal;
         assert!(
             check(&meta, &policy, None)
                 .join("\n")
@@ -491,17 +474,11 @@ mod tests {
     #[test]
     fn indirect_production_path_overrides_dev_only_direct_edge() {
         let (mut meta, policy) = fixture();
-        meta.resolve.nodes[1].deps.push(Edge {
-            pkg: "server".into(),
-            dep_kinds: vec![
-                Kind {
-                    kind: Some("dev".into()),
-                },
-                Kind {
-                    kind: Some("build".into()),
-                },
-            ],
-        });
+        let nodes = &mut meta.resolve.as_mut().unwrap().nodes;
+        let mut edge = nodes[0].deps[0].clone();
+        edge.dep_kinds.push(edge.dep_kinds[0].clone());
+        edge.dep_kinds[1].kind = DependencyKind::Build;
+        nodes[1].deps.push(edge);
         assert!(
             check(&meta, &policy, None)
                 .iter()
@@ -513,16 +490,16 @@ mod tests {
     fn new_client_and_authority_packages_inherit_layer_isolation() {
         let (mut meta, mut policy) = fixture();
         for (index, name) in [(0, "exa-viewer"), (2, "exa-world")] {
-            let old = std::mem::replace(&mut meta.packages[index].name, name.into());
-            let rule = policy.remove(&old).unwrap();
+            let old = std::mem::replace(&mut meta.packages[index].name, name.parse().unwrap());
+            let rule = policy.remove(old.as_str()).unwrap();
             policy.insert(name.into(), rule);
         }
         meta.packages[0].dependencies[1].name = "exa-world".into();
         let rule = policy.get_mut("exa-viewer").unwrap();
         rule.layer = Layer::View;
         rule.normal.push("exa-world".into());
-        meta.packages[0].dependencies[1].kind = None;
-        meta.resolve.nodes[0].deps[0].dep_kinds[0].kind = None;
+        meta.packages[0].dependencies[1].kind = DependencyKind::Normal;
+        meta.resolve.as_mut().unwrap().nodes[0].deps[0].dep_kinds[0].kind = DependencyKind::Normal;
         assert_eq!(
             check(&meta, &policy, None),
             ["exa-viewer: production tree reaches exa-world"]
@@ -535,15 +512,13 @@ mod tests {
         let mut rule = policy.remove("exa-server").unwrap();
         rule.layer = Layer::TestSupport;
         policy.insert("exa-fixture".into(), rule);
-        meta.packages[2].name = "exa-fixture".into();
+        meta.packages[2].name = "exa-fixture".parse().unwrap();
         meta.packages[0].dependencies[1].name = "exa-fixture".into();
         assert!(check(&meta, &policy, None).is_empty());
-        meta.resolve.nodes[1].deps.push(Edge {
-            pkg: "server".into(),
-            dep_kinds: vec![Kind {
-                kind: Some("build".into()),
-            }],
-        });
+        let nodes = &mut meta.resolve.as_mut().unwrap().nodes;
+        let mut edge = nodes[0].deps[0].clone();
+        edge.dep_kinds[0].kind = DependencyKind::Build;
+        nodes[1].deps.push(edge);
         assert_eq!(
             check(&meta, &policy, None),
             [

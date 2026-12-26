@@ -8,7 +8,7 @@
 - **`README.md` 面向终端用户（玩家与局域网开服者），不应涉及技术细节**：不得在 `README.md` 中写入源码构建、工具链与链接器配置、Cargo/just/验证脚本命令、调试环境变量、协议帧格式与内部版本号、存档二进制字段布局或渲染/着色器实现细节。此类面向代理与开发者的内容统一维护在 `AGENTS.md`，架构与验收记录维护在 `PLAN.md`。
 - 先检查 Git 状态，保留已有修改，包括未跟踪的项目文件。不要擅自重置、丢弃或覆盖；迁移相关代码时应保留这些改动的行为。用户明确要求提交全部修改时，应包含已有的项目改动。
 - 并行开发按可独立交付的模块分工，同一模块的实现、精简测试和专项验证交给同一负责人。小改动和整合复核由当前代理直接完成，避免按文件或函数反复启动子代理。
-- 使用中文沟通，提交信息使用英文。仅在用户授权时提交或推送；提交授权不等于推送授权。
+- 使用中文沟通，提交信息使用英文并遵循 Conventional Commits，标题采用 `type(scope): description`，作用域可省略。仅在用户授权时提交或推送；提交授权不等于推送授权。
 - 代码注释、变量名和调试信息只用英文。面向玩家的中文提示与调试输出分开处理，验证本地化的测试保留真实界面文案。
 - `scripts/` 下的所有可执行脚本统一使用 `cargo script`（`cargo +nightly -Zscript scripts/<name>.rs`），不新增 PowerShell、Python 或 Shell 脚本入口；可复用 Rust 辅助代码放在 `scripts/support/`。脚本调用项目 Cargo 时使用仓库 stable 工具链，大型构建仍串行且 `--jobs 2`。
 - 架构已全面切换为原生 Rust + wgpu 桌面端，旧版 Godot 工程与 GDExtension 桥接已移除。工作区成员统一放在 `crates/<职责名>/`，Cargo 包名为 `exa-<职责名>`。例如 `crates/client-session/` 对应包 `exa-client-session`，Rust 代码中用 `exa_client_session` 引用。共享音频、模型和材质原件统一存放在 `assets/`。其他影响架构、依赖体系或玩法范围的选择，应先说明取舍并询问；常规实现细节自行处理。
@@ -55,7 +55,7 @@
 ### 依赖检查
 
 - [层级规则](scripts/layers.json)按 Cargo 包名列出允许的工作区直接依赖。新成员须归层，依赖只能指向[检查器](scripts/check_layers.rs)中排在前面的层。普通、可选、构建、可选构建依赖分别用 `normal`、`optional`、`build`、`optional_build`。所有平台的声明都要检查，开发依赖只用于测试等开发目标。
-- `just layers` 使用 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。检查器先按改名表对齐基线中的包名及其依赖，再比较仍在工作区的包。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
+- `just layers` 通过 `cargo_metadata` 解析 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。检查器先按改名表对齐基线中的包名及其依赖，再比较仍在工作区的包。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
 - `State`、`Session`、`Controller` 和 `View` 各层的生产依赖树均须与权威服和单人适配层隔离。共享测试包归入 `TestSupport` 层，其他包只能在 `[dev-dependencies]` 中引用，检查器同时检查间接依赖与构建依赖。
 - `cargo tree --locked -p exa-simulation -e normal` 列出的工作区依赖应只有 `exa-model`。共享模拟使用模型定义，禁止经直接或间接生产依赖引入 `exa-protocol`。
 - `exa-client-state`、`exa-client-session`、`exa-client-runtime`、`exa-ui`、`exa-renderer` 的生产依赖树均不得引入 `exa-server` 或 `exa-local-server`。真实单人服测试用开发依赖。正式桌面启用 `desktop`，由 [main](crates/desktop/src/main.rs) 装配。分包验证命令见[原生回归](docs/r10/acceptance.md#原生回归)。
@@ -118,6 +118,10 @@
 - 大型 Cargo 操作串行运行并使用 `--jobs 2`；不执行 WASM 检查。
 
 ### 本地启动命令
+
+正常启动时用 `directories` 获取用户数据目录，保留 Windows 的 `APPDATA` 重定向、既有身份路径优先级和显式路径覆盖。音频通过 `hound` 读写，内嵌素材仍要求 22050 Hz 单声道 PCM16。打包脚本通过 `walkdir` 收集许可文件，不跟随子目录符号链接。
+
+客户端、分层检查、打包和 MCP 验收脚本使用 `clap` 解析参数。客户端通过 `Launch::parse` 返回错误，参数值与选项分开传入。脚本可用 `--help` 查看用法，`just scripts-test` 覆盖打包与验收模式解析。
 
 | 命令 | 用途 |
 | --- | --- |

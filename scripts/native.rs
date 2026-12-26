@@ -3,20 +3,26 @@
 [package]
 edition = "2024"
 [dependencies]
+clap = { version = "4.6", features = ["derive"] }
 ring = "=0.17.14"
 serde_json = "1"
+walkdir = "2.5"
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ---
 #[path = "support/native_notices.rs"]
 mod native_notices;
+#[cfg(test)]
+#[path = "support/native_staging.rs"]
+mod native_staging;
 #[path = "support/native_target.rs"]
 mod native_target;
 mod support;
 
+use clap::Parser;
+
 use ring::digest::{SHA256, digest};
 use serde_json::Value;
 use std::{
-    env,
     fs::{self, File},
     io::{Read, Write},
     path::Path,
@@ -251,18 +257,23 @@ fn revision(root: &Path) -> Result<String> {
     Ok(commit)
 }
 
+#[derive(Parser)]
+#[command(name = "native.rs")]
+struct Args {
+    #[arg(value_parser = ["debug", "release"])]
+    profile: String,
+    #[arg(long)]
+    cross_windows_gnu: bool,
+}
+
 fn execute() -> Result {
-    let args = env::args().skip(1).collect::<Vec<_>>();
-    let usage =
-        "Usage: cargo +nightly -Zscript scripts/native.rs debug|release [--cross-windows-gnu]";
-    let (profile, mode) = match args.as_slice() {
-        [profile] => (profile, Build::Native),
-        [profile, flag] if flag == "--cross-windows-gnu" => (profile, Build::Cross),
-        _ => return Err(usage.into()),
+    let args = Args::parse();
+    let profile = args.profile.as_str();
+    let mode = if args.cross_windows_gnu {
+        Build::Cross
+    } else {
+        Build::Native
     };
-    if !matches!(profile.as_str(), "debug" | "release") {
-        return Err(usage.into());
-    }
     let root = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
     let target = support::target_directory(&root)?;
     if !native_target::local_build_dir(&root, &target) {
@@ -351,6 +362,22 @@ fn main() {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn package_arguments() {
+        assert!(
+            !Args::try_parse_from(["native", "debug"])
+                .unwrap()
+                .cross_windows_gnu
+        );
+        assert!(
+            Args::try_parse_from(["native", "release", "--cross-windows-gnu"])
+                .unwrap()
+                .cross_windows_gnu
+        );
+        assert!(Args::try_parse_from(["native", "profile"]).is_err());
+        assert!(Args::try_parse_from(["native", "release", "--cross"]).is_err());
+    }
 
     #[test]
     fn only_an_exact_production_receipt_is_accepted() {

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+directories = "6"
 exa-item-catalog = { path = "../item-catalog" }
 exa-simulation = { path = "../simulation" }
 exa-client-state = { path = "../client-state" }

@@ -1,38 +1,32 @@
 use super::{schema::*, Component, Library, Material, Part, Vertex, FINISHES, NODES};
 use anyhow::{ensure, Context, Result};
 use glam::Vec3;
+use gltf::{
+    accessor::{util::ItemIter, Item},
+    binary::Glb,
+};
 
-fn word(input: &mut &[u8]) -> Result<usize> {
-    let (bytes, rest) = input
-        .split_first_chunk::<4>()
-        .context("missing GLB field")?;
-    *input = rest;
-    Ok(u32::from_le_bytes(*bytes) as usize)
-}
-
-fn chunk<'a>(input: &mut &'a [u8], tag: usize) -> Result<&'a [u8]> {
-    let size = word(input)?;
+pub(super) fn read(input: &[u8]) -> Result<Library> {
+    // Check before Glb::from_slice subtracts the header size from the declared length.
     ensure!(
-        word(input)? == tag && size.is_multiple_of(4),
-        "invalid GLB chunk type or alignment"
-    );
-    input.split_off(..size).context("truncated GLB chunk")
-}
-
-pub(super) fn read(mut input: &[u8]) -> Result<Library> {
-    let size = input.len();
-    ensure!(
-        size <= 1024 * 1024
-            && word(&mut input)? == 0x46546c67
-            && word(&mut input)? == 2
-            && word(&mut input)? == size,
+        (28..=1024 * 1024).contains(&input.len())
+            && input[8..12] == (input.len() as u32).to_le_bytes(),
         "expected a complete GLB 2 industrial model"
     );
-    let json = chunk(&mut input, 0x4e4f534a)?;
-    let bin = chunk(&mut input, 0x004e4942)?;
-    ensure!(input.is_empty() && json.len() <= 32768);
+    let glb = Glb::from_slice(input)?;
+    let bin = glb
+        .bin
+        .as_deref()
+        .context("missing industrial model buffer")?;
+    // Exactly two aligned chunks, including their headers and the GLB header.
+    ensure!(
+        glb.json.len() <= 32768
+            && glb.json.len().is_multiple_of(4)
+            && bin.len().is_multiple_of(4)
+            && 28 + glb.json.len() + bin.len() == input.len()
+    );
     let doc: Document =
-        serde_json::from_slice(json).context("unsupported industrial model layout")?;
+        serde_json::from_slice(&glb.json).context("unsupported industrial model layout")?;
     ensure!(
         doc.asset.version == "2.0"
             && !doc.asset.generator.is_empty()
@@ -127,7 +121,8 @@ struct Streams<'a> {
 }
 
 impl<'a> Streams<'a> {
-    fn take(&mut self, id: usize, kind: &str, width: usize) -> Result<&'a [u8]> {
+    fn take<T: Item>(&mut self, id: usize, kind: &str) -> Result<ItemIter<'a, T>> {
+        let width = size_of::<T>();
         let a = self.accessors.get(id).context("accessor out of bounds")?;
         let v = self.views.get(id).context("buffer view out of bounds")?;
         let (ty, target) = if kind == "SCALAR" {
@@ -156,37 +151,29 @@ impl<'a> Streams<'a> {
         let data = self.bin.get(self.offset..end).context("truncated buffer")?;
         self.offset = end;
         self.next += 1;
-        Ok(data)
+        Ok(ItemIter::new(data, width))
     }
 
     fn part(&mut self, p: Primitive) -> Result<Part> {
         let a = p.attributes;
-        let positions = self.take(a.position, "VEC3", 12)?;
-        let normals = self.take(a.normal, "VEC3", 12)?;
-        let uv = a
+        let positions = self.take::<[f32; 3]>(a.position, "VEC3")?;
+        let normals = self.take::<[f32; 3]>(a.normal, "VEC3")?;
+        let mut coords = a
             .texcoord_0
-            .map(|id| self.take(id, "VEC2", 8))
+            .map(|id| self.take::<[f32; 2]>(id, "VEC2"))
             .transpose()?;
-        let triangles = self.take(p.indices, "SCALAR", 2)?;
-        let count = positions.len() / 12;
+        let triangles = self.take::<u16>(p.indices, "SCALAR")?;
+        let count = positions.len();
         ensure!(
-            normals.len() == positions.len()
-                && uv.is_none_or(|data| data.len() / 8 == count)
-                && triangles.len().is_multiple_of(6)
+            normals.len() == count
+                && coords.as_ref().is_none_or(|data| data.len() == count)
+                && triangles.len().is_multiple_of(3)
         );
         let mut vertices = Vec::with_capacity(count);
         let mut min = Vec3::INFINITY;
         let mut max = Vec3::NEG_INFINITY;
-        let mut coords = uv.unwrap_or_default().as_chunks::<8>().0.iter();
-        for (pos, n) in positions
-            .as_chunks::<12>()
-            .0
-            .iter()
-            .zip(normals.as_chunks::<12>().0)
-        {
-            let position = floats(pos);
-            let normal = floats(n);
-            let uv: [f32; 2] = coords.next().map(|raw| floats(raw)).unwrap_or_default();
+        for (position, normal) in positions.zip(normals) {
+            let uv = coords.as_mut().and_then(Iterator::next).unwrap_or_default();
             let point = Vec3::from_array(position);
             ensure!(
                 point.is_finite()
@@ -206,9 +193,8 @@ impl<'a> Streams<'a> {
             bounds.min == Some(min.to_array()) && bounds.max == Some(max.to_array()),
             "position bounds mismatch"
         );
-        let mut indices = Vec::with_capacity(triangles.len() / 2);
-        for pair in triangles.as_chunks::<2>().0 {
-            let index = u16::from_le_bytes(*pair);
+        let mut indices = Vec::with_capacity(triangles.len());
+        for index in triangles {
             ensure!(usize::from(index) < count, "triangle index out of bounds");
             indices.push(u32::from(index));
         }
@@ -218,12 +204,4 @@ impl<'a> Streams<'a> {
             indices,
         })
     }
-}
-
-fn floats<const N: usize>(bytes: &[u8]) -> [f32; N] {
-    let mut result = [0.; N];
-    for (out, raw) in result.iter_mut().zip(bytes.as_chunks::<4>().0) {
-        *out = f32::from_le_bytes(*raw);
-    }
-    result
 }

@@ -1,4 +1,5 @@
 use super::{finite, invalid, Settings, SettingsFile};
+use clap::Parser;
 use std::{
     env,
     ffi::OsString,
@@ -40,6 +41,54 @@ pub struct Launch {
     direct: bool,
 }
 
+#[derive(Parser)]
+#[command(
+    name = "exa",
+    no_binary_name = true,
+    args_override_self = true,
+    disable_help_flag = true
+)]
+struct LaunchArgs {
+    #[arg(long, group = "mode")]
+    demo: bool,
+    #[arg(long, group = "mode")]
+    singleplayer: bool,
+    #[arg(long, group = "mode")]
+    connect: bool,
+    #[arg(long, requires = "singleplayer")]
+    survival: bool,
+    #[arg(long, default_value = "127.0.0.1:9876", allow_hyphen_values = true, value_parser = text)]
+    server: String,
+    #[arg(long, default_value = "Explorer", allow_hyphen_values = true, value_parser = text)]
+    name: String,
+    #[arg(long, allow_hyphen_values = true, value_parser = text)]
+    cert: Option<String>,
+    #[arg(long, allow_hyphen_values = true, value_parser = angle)]
+    fov: Option<f64>,
+    #[arg(long, allow_hyphen_values = true, value_parser = angle, default_value_t = 0.0)]
+    yaw: f64,
+    #[arg(long, allow_hyphen_values = true, value_parser = text)]
+    capture: Option<String>,
+    #[arg(long, allow_negative_numbers = true, default_value_t = 64)]
+    capture_frames: i64,
+    #[arg(long, value_parser = ["direct", "gi"], default_value = "gi")]
+    lighting: String,
+}
+
+fn text(value: &str) -> io::Result<String> {
+    if value.starts_with("--") || value.trim().is_empty() {
+        return Err(invalid("expected a non-empty argument value"));
+    }
+    Ok(value.to_owned())
+}
+
+fn angle(value: &str) -> io::Result<f64> {
+    finite(
+        value.parse().map_err(|_| invalid("invalid angle"))?,
+        "angle",
+    )
+}
+
 impl Launch {
     /// Pass only game arguments with an optional leading --.
     /// CERT_PATH configures dedicated server output. The client uses --cert or its project default.
@@ -47,84 +96,44 @@ impl Launch {
         args: impl IntoIterator<Item = impl AsRef<str>>,
         project: &Path,
     ) -> io::Result<Self> {
-        let mut launch = Self {
-            mode: Mode::Menu,
-            server: "127.0.0.1:9876".into(),
-            name: "Explorer".into(),
-            certificate: project.join("save/server.cert.der"),
-            yaw_radians: 0.0,
-            capture: None,
-            fov: None,
-            direct: false,
-        };
-        let mut survival = false;
-        let mut path = None;
-        let mut frames = 64;
         let mut args = args.into_iter().peekable();
         args.next_if(|s| s.as_ref() == "--");
-        while let Some(arg) = args.next() {
-            let key = arg.as_ref();
-            let mut value = || {
-                args.next()
-                    .filter(|v| !v.as_ref().starts_with("--") && !v.as_ref().trim().is_empty())
-                    .ok_or_else(|| invalid(format!("missing value for {key}")))
-            };
-            let bad = || invalid(format!("invalid value for {key}"));
-            match key {
-                "--demo" | "--singleplayer" | "--connect" => {
-                    let mode = match key {
-                        "--demo" => Mode::Demo,
-                        "--singleplayer" => Mode::Sandbox,
-                        _ => Mode::Multiplayer,
-                    };
-                    if launch.mode != Mode::Menu && launch.mode != mode {
-                        return Err(invalid(
-                            "choose exactly one of roaming, single-player and multiplayer",
-                        ));
-                    }
-                    launch.mode = mode;
-                }
-                "--survival" => survival = true,
-                "--server" => launch.server = value()?.as_ref().into(),
-                "--name" => launch.name = value()?.as_ref().into(),
-                "--cert" => launch.certificate = value()?.as_ref().into(),
-                "--fov" => {
-                    launch.fov = Some(finite(value()?.as_ref().parse().map_err(|_| bad())?, key)?)
-                }
-                "--yaw" => {
-                    launch.yaw_radians =
-                        finite(value()?.as_ref().parse().map_err(|_| bad())?, key)?.to_radians()
-                }
-                "--capture" => path = Some(PathBuf::from(value()?.as_ref())),
-                "--capture-frames" => {
-                    frames = value()?
-                        .as_ref()
-                        .parse::<i64>()
-                        .map_err(|_| bad())?
-                        .clamp(1, 4096) as u16
-                }
-                "--lighting" => {
-                    launch.direct = match value()?.as_ref() {
-                        "direct" => true,
-                        "gi" => false,
-                        _ => return Err(bad()),
-                    }
-                }
-                _ => return Err(invalid(format!("unknown launch argument {key}"))),
-            }
+        // The launch interface accepts separate values and only one leading separator.
+        let args: Vec<_> = args.map(|s| s.as_ref().to_owned()).collect();
+        if args
+            .iter()
+            .any(|s| s == "--" || (s.starts_with("--") && s.contains('=')))
+        {
+            return Err(invalid("expected separate launch options and values"));
         }
-        if survival {
-            if launch.mode != Mode::Sandbox {
-                return Err(invalid("--survival requires --singleplayer"));
-            }
-            launch.mode = Mode::Survival;
-        }
-        launch.capture = path.map(|path| Capture {
-            path,
-            frames,
-            wait_for_world: launch.mode != Mode::Menu,
-        });
-        Ok(launch)
+        let args = LaunchArgs::try_parse_from(args).map_err(|err| invalid(err.to_string()))?;
+        let mode = if args.survival {
+            Mode::Survival
+        } else if args.singleplayer {
+            Mode::Sandbox
+        } else if args.demo {
+            Mode::Demo
+        } else if args.connect {
+            Mode::Multiplayer
+        } else {
+            Mode::Menu
+        };
+        Ok(Self {
+            mode,
+            server: args.server,
+            name: args.name,
+            certificate: args
+                .cert
+                .map_or_else(|| project.join("save/server.cert.der"), PathBuf::from),
+            yaw_radians: args.yaw.to_radians(),
+            capture: args.capture.map(|path| Capture {
+                path: path.into(),
+                frames: args.capture_frames.clamp(1, 4096) as u16,
+                wait_for_world: mode != Mode::Menu,
+            }),
+            fov: args.fov,
+            direct: args.lighting == "direct",
+        })
     }
 
     pub fn apply(&self, settings: &mut Settings) -> io::Result<()> {
@@ -178,7 +187,10 @@ impl Startup {
                     .map_err(|_| invalid("launch argument is not valid Unicode"))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        Self::resolve(args, &env::current_dir()?, None, |k| env::var_os(k))
+        let userdata = exa_client_session::identity::user_data_dir();
+        Self::resolve(args, &env::current_dir()?, userdata.as_deref(), |k| {
+            env::var_os(k)
+        })
     }
 
     /// Accept injected project and user data directories and environment. Derive missing directories only

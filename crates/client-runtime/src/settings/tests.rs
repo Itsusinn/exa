@@ -198,12 +198,21 @@ fn launch_modes_capture_and_overrides() {
     assert!(!menu.wait_for_world);
     assert_eq!(menu.frames, 64);
     let demo = Launch::parse(
-        ["--demo", "--capture", "demo.png", "--capture-frames", "-1"],
+        [
+            "--demo",
+            "--demo",
+            "--capture",
+            "-demo.png",
+            "--capture-frames",
+            "-1",
+        ],
         &base,
     )
     .unwrap();
     assert_eq!(demo.mode, Mode::Demo);
-    assert_eq!(demo.capture.unwrap().frames, 1);
+    let capture = demo.capture.unwrap();
+    assert_eq!(capture.frames, 1);
+    assert_eq!(capture.path, Path::new("-demo.png"));
     assert_eq!(
         Launch::parse(["--singleplayer"], &base).unwrap().mode,
         Mode::Sandbox
@@ -226,6 +235,10 @@ fn reject_conflicting_or_incomplete_arguments() {
         &["--survival"],
         &["--cert"],
         &["--name", "--connect"],
+        &["--name", "   "],
+        &["--name=player"],
+        &["--demo", "--"],
+        &["--yaw", "NaN", "--yaw", "90"],
         &["--lighting", "unknown"],
         &["--fov", "NaN"],
         &["--yaw", "inf"],
@@ -529,6 +542,17 @@ fn user_directory_and_overrides_use_only_injected_environment() {
     assert_eq!(app.paths.column_design, data.join("exa/column-design.json"));
     assert_eq!(app.paths.world(true), Path::new("current.bin"));
     assert!(Startup::resolve(["--demo"], &base, None, |_| None).is_err());
+    // Real process lookup must match the injected environment without opening user files.
+    let process = exa_client_session::identity::user_data_dir();
+    let expected = Startup::resolve(["--demo"], &base, None, |key| {
+        (!key.starts_with("EXA_"))
+            .then(|| std::env::var_os(key))
+            .flatten()
+    });
+    assert_eq!(
+        process.map(|p| p.join("exa/settings.cfg")),
+        expected.ok().map(|app| app.paths.settings)
+    );
     assert!(!data.join("exa").exists());
 }
 

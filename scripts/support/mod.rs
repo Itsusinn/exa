@@ -4,8 +4,7 @@ use std::{
     env,
     error::Error,
     ffi::OsString,
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -184,25 +183,6 @@ pub fn project_var(suffix: &str) -> std::result::Result<String, env::VarError> {
         .map_err(env::VarError::NotUnicode)
 }
 
-pub fn same_file_contents(a: &Path, b: &Path) -> io::Result<bool> {
-    if !b.exists() || fs::metadata(a)?.len() != fs::metadata(b)?.len() {
-        return Ok(false);
-    }
-    let mut a = fs::File::open(a)?;
-    let mut b = fs::File::open(b)?;
-    let (mut ab, mut bb) = ([0u8; 65536], [0u8; 65536]);
-    loop {
-        let n = a.read(&mut ab)?;
-        if n == 0 {
-            return Ok(true);
-        }
-        b.read_exact(&mut bb[..n])?;
-        if ab[..n] != bb[..n] {
-            return Ok(false);
-        }
-    }
-}
-
 pub fn unique_directory(parent: &Path, prefix: &str) -> Result<PathBuf> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(parent)?;
@@ -216,23 +196,6 @@ pub fn unique_directory(parent: &Path, prefix: &str) -> Result<PathBuf> {
             Err(error) => return Err(error.into()),
         }
     }
-}
-
-pub fn copy_tree(source: &Path, dest: &Path) -> Result {
-    let metadata = fs::symlink_metadata(source)?;
-    if metadata.file_type().is_symlink() {
-        return Err(format!("Refusing staging symlink: {}", source.display()).into());
-    }
-    if metadata.is_dir() {
-        fs::create_dir_all(dest)?;
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
-        }
-    } else {
-        fs::copy(source, dest)?;
-    }
-    Ok(())
 }
 
 /// Closing stdin requests the authority's normal final-save shutdown, also on early error.
@@ -254,30 +217,5 @@ impl Drop for Authority {
     fn drop(&mut self) {
         drop(self.0.stdin.take());
         let _ = self.0.wait();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn staged_copy_preserves_unicode_paths_and_comparison_detects_same_length_changes() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("target/script-tests");
-        let fixture = unique_directory(&root, "copy").unwrap();
-        let source = fixture.join("源 目录");
-        let dest = fixture.join("输出 目录");
-        fs::create_dir_all(source.join("sub")).unwrap();
-        fs::write(source.join("sub/a.bin"), b"test").unwrap();
-        copy_tree(&source, &dest).unwrap();
-        let a = source.join("sub/a.bin");
-        let b = dest.join("sub/a.bin");
-        assert!(same_file_contents(&a, &b).unwrap());
-        fs::write(&b, b"next").unwrap();
-        assert!(!same_file_contents(&a, &b).unwrap());
-        assert_eq!(fs::read(&a).unwrap(), b"test");
     }
 }

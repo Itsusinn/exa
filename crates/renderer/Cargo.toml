@@ -16,11 +16,13 @@ exa-client-session = { path = "../client-session" }
 exa-client-runtime = { path = "../client-runtime" }
 exa-protocol = { path = "../protocol" }
 glam = "=0.33.12"
+gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
 bytemuck = { version = "=1.25.2", optional = true }
 jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 
 [dev-dependencies]
+hound = "3.5.1"
 exa-item-catalog = { path = "../item-catalog" }
 exa-snapshot-fixtures = { path = "../snapshot-fixtures" }
 exa-host-fixtures = { path = "../host-fixtures" }

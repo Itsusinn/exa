@@ -74,6 +74,8 @@ fn rejects_truncated_or_corrupt_data() {
     for (offset, value) in [
         (0, 0),
         (4, 1),
+        (8, 0),
+        (8, SOURCE.len() as u32 - 4),
         (12, u32::MAX),
         (16, 0),
         (bin - 8, 8),

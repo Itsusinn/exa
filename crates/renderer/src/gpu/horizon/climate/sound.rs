@@ -8,7 +8,7 @@ pub(super) fn river_mix(trial: &mut Trial, cam: Camera, opts: Options<'_>) -> Re
     let mut mix = Mixer::load(root, RATE, 17)?;
     let mut replay = Replay::default();
     let mut pcm = [[0.; 2]; RATE as usize / 30];
-    let mut samples = Vec::with_capacity(3 * RATE as usize * 4);
+    let mut samples = Vec::with_capacity(3 * RATE as usize * 2);
     let mut peak = 0f32;
     let mut energy = 0f64;
     for i in 0..90 {
@@ -22,7 +22,7 @@ pub(super) fn river_mix(trial: &mut Trial, cam: Camera, opts: Options<'_>) -> Re
             ensure!(v.is_finite() && v.abs() < 1.);
             peak = peak.max(v.abs());
             energy += f64::from(v).powi(2);
-            samples.extend_from_slice(&((v * 32767.).round() as i16).to_le_bytes());
+            samples.push((v * 32767.).round() as i16);
         }
     }
     let rms = (energy / (6 * RATE) as f64).sqrt();
@@ -43,22 +43,19 @@ pub(super) fn river_mix(trial: &mut Trial, cam: Camera, opts: Options<'_>) -> Re
         .is_some());
     mix.mix(&mut pcm);
     ensure!(pcm.iter().flatten().all(|v| *v == 0.));
-    let size = u32::try_from(samples.len())?;
-    ensure!(size == 3 * RATE * 4);
-    let mut file = File::create_new(trial.out.join("river.wav"))?;
-    file.write_all(b"RIFF")?;
-    file.write_all(&(36 + size).to_le_bytes())?;
-    file.write_all(b"WAVEfmt ")?;
-    file.write_all(&16_u32.to_le_bytes())?;
-    file.write_all(&1_u16.to_le_bytes())?;
-    file.write_all(&2_u16.to_le_bytes())?;
-    file.write_all(&RATE.to_le_bytes())?;
-    file.write_all(&(RATE * 4).to_le_bytes())?;
-    file.write_all(&4_u16.to_le_bytes())?;
-    file.write_all(&16_u16.to_le_bytes())?;
-    file.write_all(b"data")?;
-    file.write_all(&size.to_le_bytes())?;
-    file.write_all(&samples)?;
+    ensure!(samples.len() == 3 * RATE as usize * 2);
+    let file = File::create_new(trial.out.join("river.wav"))?;
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::new(std::io::BufWriter::new(file), spec)?;
+    for sample in samples {
+        writer.write_sample(sample)?;
+    }
+    writer.finalize()?;
     writeln!(
         trial.images,
         "river.wav frames={} peak={peak} rms={rms}",

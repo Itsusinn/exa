@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+hound = "3.5.1"
+clap = { version = "4.5", default-features = false, features = ["std", "derive", "error-context"] }
 exa-client-session = { path = "../client-session" }
 exa-client-state = { path = "../client-state" }
 exa-protocol = { path = "../protocol" }

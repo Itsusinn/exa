@@ -3,6 +3,7 @@
 [package]
 edition = "2024"
 [dependencies]
+clap = { version = "4.6", features = ["derive"] }
 anyhow = "1"
 png = "0.18"
 serde_json = "1"
@@ -12,17 +13,22 @@ serde_json = "1"
 mod acceptance;
 mod support;
 
+use clap::Parser;
+
 use acceptance::{Environment, Process};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{env, fs, io::BufReader, path::Path};
 
+#[derive(Parser)]
+#[command(name = "acceptance.rs")]
+struct Args {
+    #[arg(default_value = "smoke", value_parser = ["smoke", "multi"])]
+    mode: String,
+}
+
 fn main() -> support::Result {
-    let mut args = env::args().skip(1);
-    let mode = args.next().unwrap_or_else(|| "smoke".into());
-    if args.next().is_some() || !matches!(mode.as_str(), "smoke" | "multi") {
-        return Err("Usage: cargo +nightly -Zscript scripts/acceptance.rs [smoke|multi]".into());
-    }
+    let mode = Args::parse().mode;
     let repo = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
     env::set_current_dir(&repo)?;
     let root = support::unique_directory(&repo.join("target"), &format!("mcp-{mode}"))?;
@@ -216,4 +222,15 @@ fn multi(root: &Path, env: &mut Environment) -> Result<()> {
         "Missing server save"
     );
     Ok(())
+}
+
+#[test]
+fn acceptance_modes() {
+    assert_eq!(Args::try_parse_from(["acceptance"]).unwrap().mode, "smoke");
+    assert_eq!(
+        Args::try_parse_from(["acceptance", "multi"]).unwrap().mode,
+        "multi"
+    );
+    assert!(Args::try_parse_from(["acceptance", "all"]).is_err());
+    assert!(Args::try_parse_from(["acceptance", "smoke", "multi"]).is_err());
 }

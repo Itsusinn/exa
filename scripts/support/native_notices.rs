@@ -30,13 +30,19 @@ fn artifacts(log: &[u8]) -> Result<BTreeSet<String>> {
     Ok(ids)
 }
 
-fn collect(folder: &Path, paths: &mut BTreeSet<PathBuf>) -> Result {
-    for entry in fs::read_dir(folder)? {
+fn collect(folder: &Path) -> Result<BTreeSet<PathBuf>> {
+    if !folder.metadata()?.is_dir() {
+        return Err(format!("Invalid package directory: {}", folder.display()).into());
+    }
+    let mut paths = BTreeSet::new();
+    // Cargo may resolve the package through a symlink, but skip links inside the package.
+    for entry in walkdir::WalkDir::new(folder)
+        .min_depth(1)
+        .follow_root_links(true)
+        .follow_links(false)
+    {
         let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            collect(&entry.path(), paths)?;
-        } else if kind.is_file() {
+        if entry.file_type().is_file() {
             let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
             if [
                 "LICENSE",
@@ -50,11 +56,11 @@ fn collect(folder: &Path, paths: &mut BTreeSet<PathBuf>) -> Result {
             .iter()
             .any(|prefix| name.starts_with(prefix))
             {
-                paths.insert(entry.path());
+                paths.insert(entry.into_path());
             }
         }
     }
-    Ok(())
+    Ok(paths)
 }
 
 // Some archives declare a license but omit its text. Identify the source of each standard text.
@@ -124,8 +130,7 @@ fn render(metadata: &Value, mut ids: BTreeSet<String>) -> Result<Vec<u8>> {
             )?;
         }
         let root = directory(row)?;
-        let mut paths = BTreeSet::new();
-        collect(root, &mut paths)?;
+        let paths = collect(root)?;
         let mut append = |path: &Path, label: &str| -> Result {
             let content = fs::read_to_string(path)?;
             if content.trim().is_empty() {
@@ -221,6 +226,19 @@ mod tests {
         fs::write(root.join("error-code/LICENSE"), "Example standard text")?;
         fs::write(root.join("error-code/nested/NOTICE"), "Nested attribution")?;
         fs::write(root.join("error-code/private.txt"), "Unused input")?;
+        assert!(collect(&root.join("error-code/private.txt")).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = root.join("linked");
+            symlink("error-code", &link)?;
+            symlink("private.txt", link.join("LICENSE-link"))?;
+            symlink("nested", link.join("copy"))?;
+            assert_eq!(
+                collect(&link)?,
+                BTreeSet::from([link.join("LICENSE"), link.join("nested/NOTICE")])
+            );
+        }
         let package = |name: &str| json!({"id":name,"source":"registry+test","name":name,"license":"BSL-1.0","manifest_path":root.join(name).join("Cargo.toml")});
         let meta = json!({"workspace_members":["exa"],"packages":[package("error-code"),package("clipboard-win"),package("unused"),package("exa")]});
         let ids = ["clipboard-win", "error-code", "exa"].map(String::from);
