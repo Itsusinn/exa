@@ -1,3 +1,4 @@
+use super::emitter::BACKLOG;
 use super::*;
 use crate::voxel::npcs::tests::{player, snapshot};
 use std::time::Instant;
@@ -410,6 +411,148 @@ fn overload_limits_pending_age_and_rotates_players() {
     w.tick();
     assert_eq!(w.npcs.noise_stats.sources, 0);
     assert!(w.players.values().all(|p| p.pending_sounds() == 0));
+}
+
+#[test]
+fn queue_evicts_the_oldest_and_expires_exactly_at_the_period() {
+    let (mut w, _, _rx) = arena();
+    let p = w.players.get_mut(&1).unwrap();
+    for tick in 1..=5 {
+        p.swing(tick);
+    }
+    assert_eq!(p.pending_sounds(), 4);
+    assert_eq!(p.actions.noise.pop().0.tick, 2);
+    p.actions.noise.retain_fresh(3 + PERIOD);
+    assert_eq!(p.actions.noise.pop().0.tick, 4);
+    assert_eq!(p.actions.noise.pop().0.tick, 5);
+    assert_eq!(p.pending_sounds(), 0);
+}
+
+#[test]
+fn backlogged_emitters_take_one_turn_each_before_wrapping() {
+    let (mut w, _, _rx) = arena();
+    let _b = player(&mut w, 2, [34.5, 7., 38.5]);
+    let _c = player(&mut w, 3, [36.5, 7., 38.5]);
+    w.npcs.clear();
+    w.npcs.last_emitter = 1;
+    for p in w.players.values_mut() {
+        for _ in 0..BACKLOG {
+            p.swing(w.tick);
+        }
+    }
+    w.npcs.listen(&mut w.players, &w.terrain, w.tick);
+    assert_eq!(w.npcs.noise_stats.sources, 8);
+    assert_eq!(w.npcs.noise_stats.reads, 0);
+    assert_eq!(w.npcs.last_emitter, 3);
+    assert_eq!(
+        [1, 2, 3].map(|id| w.players[&id].pending_sounds()),
+        [2, 1, 1]
+    );
+    w.npcs.listen(&mut w.players, &w.terrain, w.tick + 1);
+    assert_eq!(w.npcs.noise_stats.sources, 4);
+    assert_eq!(w.npcs.last_emitter, 1);
+    assert!(w.players.values().all(|p| p.pending_sounds() == 0));
+}
+
+#[test]
+fn full_bucket_counts_vertical_misses_and_wraps_in_the_final_window() {
+    let (mut w, _, _rx) = arena();
+    w.npcs.clear();
+    let audible = [32.5, 7., 37.5];
+    let first = w.spawn_test_npc(0, audible);
+    let last_id = crate::entity_data::MAX_ENTITIES as u32 - 1;
+    for id in 1..last_id {
+        w.spawn_test_npc(id, [32.5, 80., 37.5]);
+    }
+    let last = w.spawn_test_npc(last_id, audible);
+    // Scan without movement or collision work. The last window includes
+    // both ends of the bucket, with two distinct listeners in one ear cell.
+    let windows = u64::from(last_id) / 512 + 1;
+    for tick in 1..=windows {
+        w.players.get_mut(&1).unwrap().construction(tick);
+        w.npcs.listen(&mut w.players, &w.terrain, tick);
+        let stats = &w.npcs.noise_stats;
+        assert_eq!(stats.candidates, 512);
+        if tick < windows {
+            assert_eq!(stats.heard, usize::from(tick == 1));
+            assert_eq!(echo(&w, last), None);
+        } else {
+            assert_eq!((stats.listeners, stats.heard), (2, 2));
+            for handle in [first, last] {
+                assert_eq!(echo(&w, handle), Some((1, HIDDEN, tick, 20)));
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_listener_windows_rotate_independently_for_each_action() {
+    let (mut w, _, _rx) = arena();
+    w.npcs.clear();
+    let crowd: Vec<_> = (0..=acoustics::MAX_LISTENERS)
+        .map(|i| w.spawn_test_npc(i as u32, [32.5, 7., 37.5]))
+        .collect();
+    let first = crowd[0];
+    let last = *crowd.last().unwrap();
+    for (tick, strength) in [(1, 20), (2, 14), (3, 6), (4, 20)] {
+        let p = w.players.get_mut(&1).unwrap();
+        p.actions.flying = false;
+        p.character.body.grounded = true;
+        match tick {
+            1 | 4 => p.construction(tick),
+            2 => p.swing(tick),
+            _ => p.footsteps([31.25, 7., 38.5], true, tick),
+        }
+        w.npcs.listen(&mut w.players, &w.terrain, tick);
+        let stats = &w.npcs.noise_stats;
+        assert_eq!(
+            (stats.candidates, stats.listeners, stats.heard),
+            (128, 128, 128)
+        );
+        let arrival = Some((1, HIDDEN, tick, strength));
+        assert_eq!(echo(&w, first), arrival);
+        assert_eq!(echo(&w, last), if tick == 4 { arrival } else { None });
+    }
+}
+
+#[test]
+fn cutoff_keeps_resolved_arrivals_and_rotations_but_consumes_the_sound() {
+    let (mut w, far, _rx) = arena();
+    let near = w.spawn_test_npc(2, [32.5, 7., 37.5]);
+    w.npcs.last_emitter = 9;
+    let p = w.players.get_mut(&1).unwrap();
+    p.construction(10);
+    p.construction(11);
+    // One read to project the flying builder, one for the origin and
+    // one for the nearest ear. The farther ear remains unresolved.
+    let mut stats = Stats {
+        reads: READS - 3,
+        ..Default::default()
+    };
+    w.npcs.listen_to(1, p, &w.terrain, &mut stats);
+    assert_eq!((stats.reads, stats.exhausted), (16_384, 1));
+    assert_eq!((stats.sources, stats.listeners, stats.heard), (1, 2, 1));
+    assert_eq!(w.npcs.last_emitter, 9);
+    assert_eq!(p.pending_sounds(), 1);
+    let (next, cursor) = p.actions.noise.pop();
+    assert_eq!((next.tick, *cursor), (11, 0));
+    assert_eq!(echo(&w, near), Some((1, HIDDEN, 10, 20)));
+    assert_eq!(echo(&w, far), None);
+
+    // Spending the final read on a complete wave advances both rotations.
+    w.npcs.despawn(far);
+    let p = w.players.get_mut(&1).unwrap();
+    p.construction(12);
+    p.construction(13);
+    let mut stats = Stats {
+        reads: READS - 3,
+        ..Default::default()
+    };
+    w.npcs.listen_to(1, p, &w.terrain, &mut stats);
+    assert_eq!((stats.reads, stats.exhausted), (READS, 0));
+    assert_eq!(w.npcs.last_emitter, 1);
+    assert_eq!(*p.actions.noise.pop().1, 1);
+    assert_eq!(echo(&w, near), Some((1, HIDDEN, 12, 20)));
 }
 
 #[test]
