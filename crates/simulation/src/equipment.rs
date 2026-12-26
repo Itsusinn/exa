@@ -759,9 +759,19 @@ mod tests {
                 std::f64::consts::PI * 0.9 * 0.9 * 2.8
             );
             assert_eq!(tank_centroid_height_m(&legacy), 1.4);
+            assert_eq!(
+                tank_capacity_for_size(TankSize::default()),
+                tank_capacity_m3(&legacy)
+            );
             for diameter in 2..=6 {
                 for height in 3..=12 {
-                    explicit.tank_size = Some(TankSize { diameter, height });
+                    let size = TankSize { diameter, height };
+                    explicit.tank_size = Some(size);
+                    let radius = f64::from(diameter) / 2.0 - 0.1;
+                    let expected =
+                        std::f64::consts::PI * radius * radius * (f64::from(height) - 0.2);
+                    assert_eq!(tank_capacity_for_size(size), expected);
+                    assert_eq!(process_capacity_m3(&explicit), expected);
                     let extent = bounds(&explicit);
                     assert_eq!(
                         occupied_cells(&explicit).len(),

@@ -1,5 +1,5 @@
 //! Shared physical dimensions and process ports, independent of collision and network code.
-use crate::{Equipment, EquipmentKind};
+use crate::{Equipment, EquipmentKind, TankSize};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EquipmentPort {
@@ -11,18 +11,32 @@ pub struct EquipmentPort {
     pub normal: [i32; 3],
 }
 
-/// The retained cylindrical model excludes the top 0.2 m from fluid capacity.
-pub fn tank_fill_height_m(device: &Equipment) -> f64 {
-    f64::from(device.tank_size_or_default().height) - 0.2
+fn fill_height_m(size: TankSize) -> f64 {
+    f64::from(size.height) - 0.2
 }
 
-pub fn tank_area_m2(device: &Equipment) -> f64 {
-    let radius = f64::from(device.tank_size_or_default().diameter) / 2.0 - 0.1;
+fn area_m2(size: TankSize) -> f64 {
+    let radius = f64::from(size.diameter) / 2.0 - 0.1;
     std::f64::consts::PI * radius * radius
 }
 
+/// Construction and process calculations share the same cylindrical volume.
+/// Callers validate construction dimensions before accepting a design.
+pub fn tank_capacity_for_size(size: TankSize) -> f64 {
+    area_m2(size) * fill_height_m(size)
+}
+
+/// The retained cylindrical model excludes the top 0.2 m from fluid capacity.
+pub fn tank_fill_height_m(device: &Equipment) -> f64 {
+    fill_height_m(device.tank_size_or_default())
+}
+
+pub fn tank_area_m2(device: &Equipment) -> f64 {
+    area_m2(device.tank_size_or_default())
+}
+
 pub fn tank_capacity_m3(device: &Equipment) -> f64 {
-    tank_area_m2(device) * tank_fill_height_m(device)
+    tank_capacity_for_size(device.tank_size_or_default())
 }
 
 /// Fixed lumped mass centre used by the existing sealed-vessel energy model.

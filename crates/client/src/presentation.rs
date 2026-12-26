@@ -3,11 +3,10 @@ pub use exa_client_core::frontier::preview::Target as FrontierTarget;
 use exa_client_core::voxel::Client3d;
 pub use exa_process::process::{pump_hydraulic_power_w, PUMP_PRESSURE_PA};
 use exa_protocol::*;
-pub use exa_simulation::equipment::ports as equipment_ports;
 pub use exa_simulation::equipment::{
-    collision_boxes as equipment_collision_boxes, tank_nozzle_length_m, WorldHit,
+    collision_boxes as equipment_collision_boxes, ports as equipment_ports, process_capacity_m3,
+    tank_capacity_for_size, tank_capacity_m3, tank_nozzle_length_m, WorldHit,
 };
-pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
 
 /// A player can obscure a caption without exposing their identity or health.
@@ -179,28 +178,6 @@ pub fn terrain_snapshot(model: &Client3d, [x, y, z]: [i32; 3]) -> Box<Client3d> 
         }
     }
     snapshot
-}
-
-pub fn tank_capacity_for_size(size: TankSize) -> f64 {
-    tank_capacity_m3(&Equipment {
-        id: 1,
-        revision: 0,
-        kind: EquipmentKind::Tank,
-        origin: [0; 3],
-        axis: 0,
-        tank_size: Some(size),
-        column_design: None,
-        pipe_ends: None,
-        contents: vec![],
-        internal_energy_j: 0.0,
-        enabled: false,
-        unit_enabled: false,
-        utility: None,
-        opening: 1.0,
-        pump_reversed: false,
-        thermal: None,
-        reading: None,
-    })
 }
 
 pub fn terrain_chunk(model: &Client3d, origin: [i32; 3]) -> Mesh {
