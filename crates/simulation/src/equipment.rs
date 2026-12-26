@@ -6,7 +6,11 @@ use exa_model::{
     ColumnDesign, Equipment, EquipmentKind, TankSize, BLOCK_REACH,
 };
 
+mod placement;
+
 pub use exa_model::geometry::*;
+pub use placement::{routed_pipe, Placement};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionBox {
     pub min: [f32; 3],
@@ -453,25 +457,13 @@ mod tests {
     use crate::{overlaps_grid, step_player_in_grid};
     use exa_model::{block::STONE, player::Body};
     fn device(kind: EquipmentKind, origin: [i32; 3], axis: u8) -> Equipment {
-        Equipment {
-            id: 1,
-            revision: 0,
+        Placement {
             kind,
-            origin,
             axis,
-            contents: vec![],
-            internal_energy_j: 0.0,
-            enabled: false,
-            unit_enabled: false,
-            utility: kind.initial_utility(),
-            opening: 1.0,
-            pump_reversed: false,
-            pipe_ends: None,
             tank_size: None,
             column_design: None,
-            thermal: kind.has_thermal_control().then(Default::default),
-            reading: None,
         }
+        .at_origin(origin, None, 1, 0)
     }
     #[test]
     fn indexed_footprints_are_unique_and_track_replacement_and_mutation() {
