@@ -18,10 +18,16 @@ pub(super) struct Parking {
     position: [f32; 3],
 }
 
-pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<Option<Parking>> {
+// Both paths return the counter to publish only if the verified settlement drops items.
+pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<(Option<Parking>, u64)> {
     let fleet = &w.frontier.fleet;
     let Some(car) = fleet.driven_by(id) else {
-        return Ok(None);
+        if p.character.inventory.is_empty() {
+            return Ok((None, w.survival.last_id));
+        }
+        let next = w.survival.next_remains_id()?;
+        SurvivalArchive::validate_remains_counter(next)?;
+        return Ok((None, next));
     };
     anyhow::ensure!(
         w.mode == GameMode::Survival
@@ -67,14 +73,15 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<Option<Park
         Err(Blocked::NoExit) => p.character.body.position,
         Err(reason) => anyhow::bail!("invalid fatal driver pose: {reason:?}"),
     };
-    validate_settlement(w, p, uuid, position)?;
-    Ok(Some(Parking {
+    let remains_counter = validate_settlement(w, p, uuid, position)?;
+    let parking = Parking {
         driver: id,
         vehicle: car.id,
         revision: car.revision,
         actors: local.actors,
         position,
-    }))
+    };
+    Ok((Some(parking), remains_counter))
 }
 
 // Audit only this profile and at most one inventory. Reuse the archive's
@@ -85,7 +92,7 @@ fn validate_settlement(
     p: &Player,
     uuid: [u8; 16],
     position: [f32; 3],
-) -> Result<()> {
+) -> Result<u64> {
     let mut data = p.saved_data(uuid)?;
     data.inventory.clear();
     let mut archive = SurvivalArchive {
@@ -103,10 +110,7 @@ fn validate_settlement(
     if !p.character.inventory.is_empty() {
         let column = column_at(position);
         anyhow::ensure!(w.terrain.has_column(column), "unexplored driver remains");
-        archive.last_id = archive
-            .last_id
-            .checked_add(1)
-            .context("driver remains counter overflow")?;
+        archive.last_id = w.survival.next_remains_id()?;
         for tool in p
             .character
             .inventory
@@ -131,7 +135,8 @@ fn validate_settlement(
         std::iter::once(&data),
         w.clock,
         &mut InstanceCheck::default(),
-    )
+    )?;
+    Ok(archive.last_id)
 }
 
 pub(super) fn retire(

@@ -4,6 +4,8 @@ use crate::{items::InstanceCheck, player_data::PlayerData};
 
 mod actions;
 pub(crate) use actions::commit_swing;
+#[cfg(test)]
+mod death_tests;
 mod driver_death;
 mod maps;
 mod profile;
@@ -44,6 +46,19 @@ pub(super) struct SurvivalArchive {
 type Profiles<T> = BTreeMap<[u8; 16], T>;
 
 impl SurvivalArchive {
+    // Overflow precedes driver cargo checks. The archive bound follows the
+    // profile checks, so keep these two checks in their respective phases.
+    fn next_remains_id(&self) -> Result<u64> {
+        self.last_id
+            .checked_add(1)
+            .context("remains counter overflow")
+    }
+
+    fn validate_remains_counter(counter: u64) -> Result<()> {
+        anyhow::ensure!(counter < i64::MAX as u64, "invalid remains counter");
+        Ok(())
+    }
+
     pub(super) fn validate<'a>(
         &self,
         players: impl ExactSizeIterator<Item = &'a PlayerData>,
@@ -73,7 +88,7 @@ impl SurvivalArchive {
         }
         let mut ids = BTreeSet::new();
         let registry = crate::items::registry()?;
-        anyhow::ensure!(self.last_id < i64::MAX as u64, "invalid remains counter");
+        Self::validate_remains_counter(self.last_id)?;
         for (&column, bags) in &self.columns {
             anyhow::ensure!(!bags.is_empty(), "empty remains column");
             for bag in bags {
@@ -225,10 +240,10 @@ impl VoxelWorld {
         if p.character.life.died_at.is_some() {
             return false;
         }
-        let parking = match driver_death::prepare(self, id, p) {
+        let (parking, remains_counter) = match driver_death::prepare(self, id, p) {
             Ok(plan) => plan,
             Err(error) => {
-                tracing::error!(id, %error, "driver death preflight rejected");
+                tracing::error!(id, %error, "survival death preflight rejected");
                 return false;
             }
         };
@@ -279,13 +294,13 @@ impl VoxelWorld {
          * if !stacks.is_empty() {
          */
         if let ownership::Settlement::Drop(stacks) = settlement {
-            self.survival.last_id += 1;
+            self.survival.last_id = remains_counter;
             self.survival
                 .columns
                 .entry(column_at(position))
                 .or_default()
                 .push(Bag {
-                    id: self.survival.last_id,
+                    id: remains_counter,
                     position,
                     stacks,
                 });

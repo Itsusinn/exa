@@ -14,7 +14,9 @@ fn fleet_rejects_stale_revision_wrong_seat_and_late_obstacle_before_retiring() {
     let inventory = w.players[&1].character.inventory.clone();
     for fault in ["Stale", "WrongDriver", "Blocked"] {
         let p = &w.players[&1];
-        let mut plan = prepare(&w, 1, p).unwrap().unwrap();
+        let (Some(mut plan), 1) = prepare(&w, 1, p).unwrap() else {
+            panic!("expected parking and the first remains ID");
+        };
         match fault {
             "Stale" => plan.revision -= 1,
             "WrongDriver" => plan.driver = 2,

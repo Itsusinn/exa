@@ -118,6 +118,9 @@ fn last_persistable_bag_id_is_inclusive_and_exhaustion_rejects_both_commits() {
     let _a = login(&mut w, 1, A);
     let id = car(&mut w, PARK, 0.);
     board(&mut w, id, 1);
+    let moving = advance(&mut w, 1, 1).state;
+    assert!(moving.speed_mm_s() > 0);
+    w.input(1, 2, gas()).unwrap();
     lethal(&mut w);
     let before = w.frontier_snapshot().unwrap();
     let inventory = w.players[&1].character.inventory.clone();
@@ -128,15 +131,46 @@ fn last_persistable_bag_id_is_inclusive_and_exhaustion_rejects_both_commits() {
         assert_eq!(w.players[&1].life_phase(), LifePhase::Fatal);
         assert_eq!(w.frontier_snapshot().unwrap(), before);
         assert_eq!(w.frontier.fleet.driven_by(1).unwrap().id, id);
+        assert_eq!(w.frontier.fleet.get(id).unwrap().state, moving);
         assert_eq!(w.players[&1].character.inventory, inventory);
+        assert_eq!(w.players[&1].connection.inputs.inbox, [(2, gas())]);
         assert_eq!(w.survival.last_id, counter);
         assert!(w.survival.columns.is_empty());
         assert!(!w.take_survival_dirty());
     }
     w.survival.last_id = last - 1;
     w.end_life(1);
+    assert!(w.players[&1].connection.inputs.inbox.is_empty());
+    assert!(w.frontier.fleet.driven_by(1).is_none());
     assert_eq!(w.survival.nearby(PARK).next().unwrap().id, last);
     let dir = scratch();
     let restored = save_reopen(&w, &dir.path().join("last.bin"));
     assert_eq!(restored.survival.last_id, last);
+}
+
+#[test]
+fn driver_cargo_and_profile_errors_precede_the_archive_id_limit() {
+    let mut w = world();
+    let _a = login(&mut w, 1, A);
+    let id = car(&mut w, PARK, 0.);
+    change(
+        &mut w,
+        id,
+        Change::Deposit {
+            slot: 8,
+            item: knife(),
+        },
+    );
+    board(&mut w, id, 1);
+    lethal(&mut w);
+    w.survival.last_id = i64::MAX as u64 - 1;
+    let p = w.players.get_mut(&1).unwrap();
+    p.character.death_cause = Some(DeathCause::Dehydration);
+    p.character.inventory.slots[4] = Some(knife());
+    let error = |w: &VoxelWorld| prepare(w, 1, &w.players[&1]).err().unwrap().to_string();
+    assert_eq!(error(&w), "driver tool already in cargo");
+    w.players.get_mut(&1).unwrap().character.inventory.slots[4] = None;
+    assert_eq!(error(&w), "death cause conflicts with final body state");
+    w.players.get_mut(&1).unwrap().character.death_cause = Some(DeathCause::Combat);
+    assert_eq!(error(&w), "invalid remains counter");
 }
