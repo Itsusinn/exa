@@ -28,7 +28,7 @@ fn mask(r: &mut Renderer, out: &Path, name: &str, shot: Shot) -> Result<Vec<bool
     };
     let mut p = Projection::new(camera, [320; 2])?;
     p.clip_from_relative = directx::orthographic(-0.325, 0.325, -0.325, 0.325, 60., 0.1);
-    let groups = vec![(ASSETS[kind as usize].0, vec![[0.; 3]])];
+    let groups = vec![(kind.name(), vec![[0.; 3]])];
     let sel = &mut r.foliage.selection;
     sel.select(std::iter::once((ticket(1), 0, &groups)), p.eye);
     settle(sel);

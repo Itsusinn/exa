@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 mod scheduler;
 mod vegetation;
 pub use scheduler::{Near, Output};
-pub use vegetation::Anchors;
+pub use vegetation::{Anchors, VegetationKind};
 
 #[cfg(test)]
 mod tests;

@@ -6,40 +6,74 @@ use exa_protocol::{
 use exa_simulation::equipment::Footprint;
 use std::collections::BinaryHeap;
 
-#[derive(Clone, Copy)]
-enum Kind {
-    Broadleaf,
-    Birch,
-    Pine,
-    Grass,
-    Flower,
-    Shrub,
-    Pebble,
-    Litter,
-    Straw,
-    Rush,
-    FrostRock,
+/// Stable R7 indices shared by anchor buckets and the renderer's mesh atlas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum VegetationKind {
+    Broadleaf = 0,
+    Birch = 1,
+    Pine = 2,
+    Grass = 3,
+    Flower = 4,
+    Shrub = 5,
+    Pebble = 6,
+    Litter = 7,
+    Straw = 8,
+    Rush = 9,
+    FrostRock = 10,
 }
-use Kind::*;
+use VegetationKind::*;
 
-const TYPES: [(&str, usize); 11] = [
-    ("broadleaf", 128),
-    ("birch", 128),
-    ("pine", 128),
-    ("grass", 112),
-    ("flower", 24),
-    ("shrub", 12),
-    ("pebble", 24),
-    ("litter", 48),
-    ("straw", 22),
-    ("rush", 36),
-    ("frost_rock", 16),
-];
+impl VegetationKind {
+    pub const ALL: [Self; 11] = [
+        Broadleaf, Birch, Pine, Grass, Flower, Shrub, Pebble, Litter, Straw, Rush, FrostRock,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Broadleaf => "broadleaf",
+            Birch => "birch",
+            Pine => "pine",
+            Grass => "grass",
+            Flower => "flower",
+            Shrub => "shrub",
+            Pebble => "pebble",
+            Litter => "litter",
+            Straw => "straw",
+            Rush => "rush",
+            FrostRock => "frost_rock",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    fn capacity(self) -> usize {
+        match self {
+            Broadleaf | Birch | Pine => 128,
+            Grass => 112,
+            Flower | Pebble => 24,
+            Shrub => 12,
+            Litter => 48,
+            Straw => 22,
+            Rush => 36,
+            FrostRock => 16,
+        }
+    }
+
+    fn jitter(self) -> bool {
+        match self {
+            Broadleaf | Birch | Pine | Shrub => false,
+            Grass | Flower | Pebble | Litter | Straw | Rush | FrostRock => true,
+        }
+    }
+}
 
 // Doubled world coordinates preserve exact face centres and distinguish all axes.
 type Point = [i32; 3];
 #[derive(Default)]
-pub struct Anchors([BinaryHeap<(u32, Point)>; TYPES.len()]);
+pub struct Anchors([BinaryHeap<(u32, Point)>; VegetationKind::ALL.len()]);
 
 fn hash([x, y, z]: Point) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9e37_79b1)
@@ -50,7 +84,7 @@ fn hash([x, y, z]: Point) -> u32 {
     h ^ (h >> 16)
 }
 
-fn leaf(block: u8) -> Option<Kind> {
+fn leaf(block: u8) -> Option<VegetationKind> {
     match block {
         LEAVES => Some(Broadleaf),
         BIRCH_LEAVES => Some(Birch),
@@ -102,7 +136,7 @@ fn ground(
     block: u8,
     roll: u32,
     wet: bool,
-) -> Option<Kind> {
+) -> Option<VegetationKind> {
     // Offset overlapping patch scales across section boundaries. Only compute
     // the noise on the surfaces that need it.
     let patch = || {
@@ -211,12 +245,12 @@ impl Anchors {
         self.insert(kind, centre, sample);
     }
 
-    fn insert(&mut self, kind: Kind, centre: Point, sample: u32) {
+    fn insert(&mut self, kind: VegetationKind, centre: Point, sample: u32) {
         // Keep the lowest priorities. One edit can displace at most one other
         // candidate per insertion, without favouring the first scanned rows.
         let bucket = &mut self.0[kind as usize];
         let entry = (sample, centre);
-        if bucket.len() < TYPES[kind as usize].1 {
+        if bucket.len() < kind.capacity() {
             bucket.push(entry);
         } else if let Some(mut worst) = bucket.peek_mut() {
             if entry < *worst {
@@ -234,24 +268,22 @@ impl Anchors {
     pub fn into_groups(
         self,
     ) -> impl Iterator<Item = (&'static str, impl ExactSizeIterator<Item = [f32; 3]>)> {
-        TYPES
+        VegetationKind::ALL
             .into_iter()
             .zip(self.0)
             .filter(|(_, bucket)| !bucket.is_empty())
-            .map(|((name, _), bucket)| {
+            .map(|(kind, bucket)| {
+                let jitter = kind.jitter();
                 let points = bucket.into_iter().map(move |(sample, centre)| {
                     let mut p = centre.map(|v| v as f32 * 0.5);
-                    if matches!(
-                        name,
-                        "grass" | "flower" | "pebble" | "litter" | "straw" | "rush" | "frost_rock"
-                    ) {
+                    if jitter {
                         let offset = |byte: u8| (f32::from(byte) - 127.5) / 1600.0;
                         p[0] += offset((sample >> 8) as u8);
                         p[2] += offset((sample >> 16) as u8);
                     }
                     p
                 });
-                (name, points)
+                (kind.name(), points)
             })
     }
 }
@@ -274,7 +306,7 @@ mod tests {
         }
         model
     }
-    fn points(model: &Model, kind: Kind) -> Vec<(u32, Point)> {
+    fn points(model: &Model, kind: VegetationKind) -> Vec<(u32, Point)> {
         let mut anchors = terrain_surfaces(model, ORIGIN).2;
         std::mem::take(&mut anchors.0[kind as usize]).into_sorted_vec()
     }
@@ -283,16 +315,17 @@ mod tests {
     fn host_groups_keep_negative_centres_and_only_jitter_low_ground_cover() {
         let mut anchors = Anchors::default();
         assert!(anchors.is_empty());
-        for kind in [
+        let kinds = [
             Broadleaf, Birch, Pine, Grass, Flower, Shrub, Pebble, Litter, Straw, Rush, FrostRock,
-        ] {
+        ];
+        for kind in kinds {
             anchors.insert(kind, [-3, 8, -1], 0x00ff_0000);
         }
         assert!(!anchors.is_empty());
         let groups: Vec<_> = anchors.into_groups().collect();
-        assert_eq!(groups.len(), TYPES.len());
-        for ((name, mut points), (expected, _)) in groups.into_iter().zip(TYPES) {
-            assert_eq!(name, expected);
+        assert_eq!(groups.len(), kinds.len());
+        for ((name, mut points), expected) in groups.into_iter().zip(kinds) {
+            assert_eq!(name, expected.name());
             assert_eq!(points.len(), 1);
             let offset = match name {
                 "broadleaf" | "birch" | "pine" | "shrub" => 0.,
@@ -419,7 +452,7 @@ mod tests {
                 b.insert(kind, q, hash(q));
             }
             let index = kind as usize;
-            assert_eq!(a.0[index].len(), TYPES[index].1);
+            assert_eq!(a.0[index].len(), kind.capacity());
             assert_eq!(
                 a.0[index].clone().into_sorted_vec(),
                 b.0[index].clone().into_sorted_vec()

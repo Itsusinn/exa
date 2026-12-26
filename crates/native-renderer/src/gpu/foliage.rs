@@ -1,5 +1,6 @@
 //! Instanced near vegetation. Solid voxels and the authoritative model stay unchanged.
 use crate::{Bounds, Terrain};
+use exa_client::presentation::near::VegetationKind as Kind;
 use glam::Vec3;
 use std::ops::Range;
 use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
@@ -13,38 +14,16 @@ const BATCHES: usize = 512;
 const PER_BATCH: usize = 256;
 type Instance = [f32; 8];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
-    Broadleaf,
-    Birch,
-    Pine,
-    Grass,
-    Flower,
-    Shrub,
-    Pebble,
-    Litter,
-    Straw,
-    Rush,
-    FrostRock,
-}
 use Kind::*;
 
-const ASSETS: [(&str, Kind, f32); 11] = [
-    ("broadleaf", Broadleaf, 0.032),
-    ("birch", Birch, 0.032),
-    ("pine", Pine, 0.032),
-    ("grass", Grass, 0.055),
-    ("flower", Flower, 0.043),
-    ("shrub", Shrub, 0.032),
-    ("pebble", Pebble, 0.),
-    ("litter", Litter, 0.),
-    ("straw", Straw, 0.021),
-    ("rush", Rush, 0.040),
-    ("frost_rock", FrostRock, 0.),
-];
-impl Kind {
-    fn parse(name: &str) -> Option<Self> {
-        ASSETS.iter().find(|a| a.0 == name).map(|a| a.1)
+fn bend(kind: Kind) -> f32 {
+    match kind {
+        Broadleaf | Birch | Pine | Shrub => 0.032,
+        Grass => 0.055,
+        Flower => 0.043,
+        Pebble | Litter | FrostRock => 0.,
+        Straw => 0.021,
+        Rush => 0.040,
     }
 }
 
@@ -60,7 +39,7 @@ fn instance(p: [f32; 3], kind: Kind) -> Instance {
     let scale = 0.8 + 0.4 * size as f32 / 255.;
     let (s, c) = (angle as f32 * std::f32::consts::TAU / 256.).sin_cos();
     // Encode crowns with a negative bend coefficient.
-    let bend = ASSETS[kind as usize].2;
+    let bend = bend(kind);
     [
         p[0],
         p[1],
@@ -90,7 +69,7 @@ pub struct Vegetation {
 
 pub(super) struct Foliage {
     vertices: w::Buffer,
-    models: [Range<u32>; ASSETS.len()],
+    models: [Range<u32>; Kind::ALL.len()],
     instances: w::Buffer,
     selection: selection::Selection,
     uploads: usize,
@@ -99,7 +78,7 @@ pub(super) struct Foliage {
 impl Foliage {
     pub fn new(device: &w::Device) -> Self {
         let mut mesh = mesh::Mesh::default();
-        let models = ASSETS.map(|(_, kind, _)| mesh.append(kind));
+        let models = Kind::ALL.map(|kind| mesh.append(kind));
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
             label: Some("foliage mesh atlas"),
             contents: bytemuck::cast_slice(&mesh.0),

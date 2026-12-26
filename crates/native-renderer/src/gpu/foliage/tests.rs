@@ -30,7 +30,9 @@ fn settle(s: &mut Selection) {
 #[test]
 fn r7_assets_have_distinct_finite_geometry_and_root_weights() {
     let mut mesh = mesh::Mesh::default();
-    for (i, (name, kind, bend)) in ASSETS.into_iter().enumerate() {
+    for (i, kind) in Kind::ALL.into_iter().enumerate() {
+        let name = kind.name();
+        let bend = bend(kind);
         assert_eq!(Kind::parse(name), Some(kind));
         assert_eq!(i, kind as usize);
         let range = mesh.append(kind);
