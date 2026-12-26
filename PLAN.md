@@ -121,6 +121,10 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [设备几何](crates/model/src/geometry.rs)按类型列出端口。管路拓扑和交互取世界坐标，[原生模型](crates/native-renderer/src/machinery.rs)取相对占地原点的局部坐标，无需复制物料或读数。预览和放置使用[整数占地](crates/simulation/src/equipment/footprint.rs)依次检查地形格子，按三轴范围判断地面物品是否挡住设备，角色碰撞仍取实际形状。卸载区块列时按[相交区块段](crates/simulation/src/equipment_store.rs)保留设备。跨负坐标接缝且越过高度分段的 6 × 12 米储罐覆盖 432 格，最多检查 8 段。验收入口见[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
 
+[铺管规划](crates/simulation/src/pipe_route/search.rs)按格缓存占位，按入面记录代价，从不可变前驱还原路径。预览直接消费通过[路径检查](crates/simulation/src/pipe_route/path.rs)的管段。两端共用[起点端口校验](crates/simulation/src/pipe_route.rs)，[服务端](crates/server/src/voxel/pipe_laying/plan.rs)独立校验上报路径、占位和冷却时间后才整批提交。保留 32 段和 8,192 次出队上限。
+
+[装配检查](crates/server/src/assembly/connections.rs)在单次请求中为换热器、三口塔或回流塔建立端口索引。设备控制与流量审计共用[安装规格](crates/server/src/installation.rs)，报告失效判断另外检查泵方向，忽略无工艺端口的支架。多名查看者共用一份按设备编号排序的基线。见[铺管与装配检查复核](docs/r10/test-matrix.md#铺管与装配检查复核)。
+
 ### 地形与设备订阅
 
 [近区范围](crates/protocol/src/voxel/near.rs)用有符号列坐标表示。公共居民、委托追踪、车辆覆盖、回放计数和[目的地就绪判断](crates/native-client/src/terrain.rs)共用按世界边界裁剪的范围。地形截图与间接光初始化都要求脚下目的地的当前上传票据齐全。角落只有 16 列，漏一列仍不能就绪。见[边界回归](docs/r10/test-matrix.md#2026-12-26-近区订阅与世界边界)。
