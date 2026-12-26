@@ -2,6 +2,7 @@
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
 pub(super) mod residents;
+pub(super) mod survival;
 
 pub fn generate(seed: u64) -> Grid {
     let mut map = Grid::empty();

@@ -224,15 +224,9 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn fixture() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
-        let mut w = VoxelWorld::fixture(1);
-        w.mode = GameMode::Survival;
-        w.npcs.clear();
-        let (tx, rx) = mpsc::channel(2048);
-        w.register_profile(1, [1; 16], "Alice".into(), tx).unwrap();
-        (w, rx)
-    }
+    use test_fixture::survival::{
+        advance, assert_rejected_save, connect_first_profile, solo_survivor, spawn_enemy,
+    };
 
     fn second(t: &mut Thermal, exposure: Exposure, moving: bool, rest: bool) -> i32 {
         let mut e = Exposure::default();
@@ -382,7 +376,7 @@ mod tests {
             g.set(cell, STONE);
         }
         assert_eq!(sample(&g).shelter, Shelter::Enclosed);
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         p.character.body.position = pos;
         p.character.thermal.temperature = 3480;
@@ -399,23 +393,19 @@ mod tests {
         assert_eq!(g.blocks.len(), 4);
         w.chat(1, "/spawn".into()).unwrap();
         assert_eq!(w.players[&1].thermal_view().shelter, Shelter::Surveying);
-        for _ in 0..SECOND {
-            w.tick();
-        }
+        advance(&mut w, SECOND.into());
         let view = w.players[&1].thermal_view();
         assert!(!view.high && !view.snow && view.change > 0);
     }
 
     #[test]
     fn cold_slows_then_blocks_healing_and_extends_melee_only_until_warm() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         p.character.hp = 88;
         p.character.thermal.temperature = 3530;
         p.start_rest(1).unwrap();
-        for _ in 0..299 {
-            w.tick();
-        }
+        advance(&mut w, 299);
         let p = w.players.get_mut(&1).unwrap();
         assert_eq!(p.character.hp, 88);
         assert_eq!(p.rest_view().unwrap().heal_in, 1);
@@ -425,9 +415,7 @@ mod tests {
         p.character.thermal.temperature = 3460;
         assert_eq!(p.melee_ticks(), 18);
         assert!(p.rest_view().unwrap().healing_blocked);
-        for _ in 0..150 {
-            w.tick();
-        }
+        advance(&mut w, 150);
         let p = w.players.get_mut(&1).unwrap();
         assert_eq!(p.character.hp, 89);
         p.character.thermal.temperature = 3500;
@@ -437,7 +425,7 @@ mod tests {
 
     #[test]
     fn melee_cooldown_uses_the_same_penalty_as_the_private_snapshot() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let attack = PlayerInput {
             attack: true,
             ..Default::default()
@@ -459,7 +447,7 @@ mod tests {
 
     #[test]
     fn severe_cold_exhaustion_and_maximum_arm_injury_bound_melee_delay() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         p.character.thermal.temperature = MINIMUM;
         for _ in 0..2000 {
@@ -480,31 +468,14 @@ mod tests {
     #[test]
     fn simultaneous_cold_and_enemy_hits_interrupt_once_and_leave_one_bag() {
         for hp in [2, 6, 7] {
-            let (mut w, _rx) = fixture();
+            let (mut w, _rx) = solo_survivor(2048);
             let p = w.players.get_mut(&1).unwrap();
             p.character.hp = hp;
             p.start_rest(1).unwrap();
             p.character.thermal.temperature = 3280;
             p.character.thermal.damage_ticks = DAMAGE_PERIOD - 1;
             p.character.thermal.ticks = SECOND - 1;
-            let position = [28.5, 7., 31.2];
-            w.npcs.spawn((Npc {
-                uuid: [4; 16],
-                actor: Actor3d {
-                    id: 1 << 31,
-                    kind: 1,
-                    position,
-                    yaw: 0.,
-                    hp: 30,
-                    max_hp: 30,
-                },
-                body: Body {
-                    position,
-                    grounded: true,
-                    ..Default::default()
-                },
-                attack_tick: 0,
-            },));
+            spawn_enemy(&mut w);
             w.tick = 29;
             w.tick();
             let p = &w.players[&1];
@@ -522,9 +493,7 @@ mod tests {
                 continue;
             }
             let frozen = p.character.thermal;
-            for _ in 0..60 {
-                w.tick();
-            }
+            advance(&mut w, 60);
             let p = &w.players[&1];
             assert_eq!(p.character.thermal, frozen);
             assert_eq!(w.survival_view(p).unwrap().remains.len(), 1);
@@ -535,13 +504,11 @@ mod tests {
 
     #[test]
     fn sandbox_ignores_even_extreme_exposure() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         w.mode = GameMode::Sandbox;
         w.frontier.roster = None; // A sandbox has no survival roster.
         w.terrain.set([28, 6, 32], SNOW);
-        for _ in 0..60 {
-            w.tick();
-        }
+        advance(&mut w, 60);
         let p = &w.players[&1];
         assert!(w.survival_view(p).is_none());
         assert_eq!(p.character.thermal, Thermal::new(1));
@@ -574,7 +541,7 @@ mod tests {
 
     #[test]
     fn cold_shelter_graphics_fixture() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         prepare_shelter(&mut w);
         let p = &w.players[&1];
         let e = Exposure::sample(p.character.body.position, w.clock, |cell| {
@@ -634,7 +601,7 @@ mod tests {
 
     #[test]
     fn reconnect_freezes_fractions_and_rejects_invalid_records() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         let original = Thermal {
             temperature: 3240,
@@ -646,15 +613,11 @@ mod tests {
         p.character.thermal = original;
         p.start_rest(1).unwrap();
         w.unregister_player(1);
-        for _ in 0..90 {
-            w.tick();
-        }
+        advance(&mut w, 90);
         assert_eq!(w.clock, WorldClock::default());
         let (tx, _other) = mpsc::channel(1024);
         w.register_profile(3, [3; 16], "Bob".into(), tx).unwrap();
-        for _ in 0..60 {
-            w.tick();
-        }
+        advance(&mut w, 60);
         assert_eq!(w.clock.elapsed_seconds(), 2);
         assert_eq!(w.survival.thermal[&[1; 16]], original);
         w.unregister_player(3);
@@ -662,10 +625,7 @@ mod tests {
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
-        let (tx, _rx) = mpsc::channel(1024);
-        loaded
-            .register_profile(2, [1; 16], "Alice".into(), tx)
-            .unwrap();
+        let _rx = connect_first_profile(&mut loaded, 2, "Alice", 1024);
         let p = &loaded.players[&2];
         assert_eq!(p.character.thermal, original);
         assert!(p.actions.rest().is_none() && p.character.exposure.shelter == Shelter::Surveying);
@@ -721,11 +681,7 @@ mod tests {
             if let Some(b) = bad {
                 map.insert([1; 16], b);
             }
-            let mut broken = bytes[..8].to_vec();
-            broken.extend(rmp_serde::to_vec(&save).unwrap());
-            std::fs::write(&path, &broken).unwrap();
-            assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), broken);
+            assert_rejected_save(&path, &bytes, &save);
         }
     }
 }

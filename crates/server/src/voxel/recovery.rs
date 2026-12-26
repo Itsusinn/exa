@@ -157,19 +157,13 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn fixture() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
-        let mut w = VoxelWorld::fixture(1);
-        w.mode = GameMode::Survival;
-        w.npcs.clear();
-        let (tx, rx) = mpsc::channel(1024);
-        w.register_profile(1, [1; 16], "Alice".into(), tx).unwrap();
-        (w, rx)
-    }
+    use test_fixture::survival::{
+        assert_rejected_save, connect_first_profile, solo_survivor, spawn_enemy,
+    };
 
     #[test]
     fn exploration_thresholds_rest_duration_and_no_overheal() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(1024);
         let p = w.players.get_mut(&1).unwrap();
         let mut idle = p.character.recovery;
         let minute = 60 * TICKS_PER_SECOND;
@@ -214,7 +208,7 @@ mod tests {
 
     #[test]
     fn only_executed_motion_and_hits_count_and_cooldown_is_bounded() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(1024);
         let attack = PlayerInput {
             attack: true,
             ..Default::default()
@@ -242,23 +236,9 @@ mod tests {
         assert!(w.players[&1].actions.rest().is_none());
         let mut position = w.players[&1].character.body.position;
         position[2] -= 1.5;
-        let npc = w.npcs.spawn((Npc {
-            uuid: [4; 16],
-            actor: Actor3d {
-                id: 1 << 31,
-                kind: 1,
-                position,
-                yaw: 0.,
-                hp: 30,
-                max_hp: 30,
-            },
-            body: Body {
-                position,
-                grounded: true,
-                ..Default::default()
-            },
-            attack_tick: w.tick,
-        },));
+        let mut target = Npc::zombie(1 << 31, [4; 16], position);
+        target.attack_tick = w.tick;
+        let npc = w.npcs.spawn((target,));
         w.tick += 12;
         w.action(1, attack);
         assert_eq!(w.players[&1].character.recovery.units, 5 + 5 * SCALE);
@@ -273,30 +253,13 @@ mod tests {
 
     #[test]
     fn damage_wins_on_healing_boundary_and_death_freezes_until_succession() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(1024);
         let p = w.players.get_mut(&1).unwrap();
         p.character.hp = 8;
         p.character.recovery.heal_ticks = HEAL_TICKS - 1;
         p.character.recovery.add(10 * SCALE);
         p.start_rest(1).unwrap();
-        let position = [28.5, 7., 31.2];
-        w.npcs.spawn((Npc {
-            uuid: [4; 16],
-            actor: Actor3d {
-                id: 1 << 31,
-                kind: 1,
-                position,
-                yaw: 0.,
-                hp: 30,
-                max_hp: 30,
-            },
-            body: Body {
-                position,
-                grounded: true,
-                ..Default::default()
-            },
-            attack_tick: 0,
-        },));
+        spawn_enemy(&mut w);
         w.tick = 29;
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
@@ -324,7 +287,7 @@ mod tests {
 
     #[test]
     fn partial_healing_persists_but_action_does_not_and_bad_records_fail_closed() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(1024);
         let p = w.players.get_mut(&1).unwrap();
         p.character.hp = 90;
         p.character.recovery.units = 300 * SCALE + 7;
@@ -338,10 +301,7 @@ mod tests {
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
-        let (tx, _rx) = mpsc::channel(1024);
-        loaded
-            .register_profile(2, [1; 16], "again".into(), tx)
-            .unwrap();
+        let _rx = connect_first_profile(&mut loaded, 2, "again", 1024);
         let p = loaded.players.get_mut(&2).unwrap();
         assert!(p.actions.rest().is_none());
         assert_eq!((p.character.recovery, p.character.hp), (before, 90));
@@ -374,11 +334,7 @@ mod tests {
             if let Some(record) = bad {
                 records.insert([1; 16], record);
             }
-            let mut broken = bytes[..8].to_vec();
-            broken.extend(rmp_serde::to_vec(&saved).unwrap());
-            std::fs::write(&path, &broken).unwrap();
-            assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), broken);
+            assert_rejected_save(&path, &bytes, &saved);
         }
     }
 }

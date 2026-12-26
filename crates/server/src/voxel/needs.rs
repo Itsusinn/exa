@@ -244,6 +244,10 @@ impl VoxelWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_fixture::survival::{
+        advance, assert_rejected_save, connect_first_profile, gather_at, request,
+    };
+
     fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut w = VoxelWorld::fixture(9);
         w.mode = GameMode::Survival;
@@ -256,13 +260,10 @@ mod tests {
         (w, rx)
     }
 
-    fn request(request_id: u64, revision: u64, action: NeedsAction) -> NeedsRequest {
-        NeedsRequest {
-            player_id: 1,
-            generation: 1,
-            request_id,
-            revision,
-            action,
+    fn use_item(slot: u8, item: &str) -> NeedsAction {
+        NeedsAction::Use {
+            slot,
+            item_id: item.into(),
         }
     }
 
@@ -295,12 +296,7 @@ mod tests {
         p.character.needs.damage_ticks = GRACE - 1;
         let bag = p.character.inventory.clone();
         let target = [28, 8, 30];
-        let drink = NeedsAction::Gather {
-            target,
-            expected: WATER,
-            yaw: 0.,
-            pitch: 0.,
-        };
+        let drink = gather_at(target, WATER, 0.);
 
         // A stale revision takes precedence even when there is no surface.
         rejected(
@@ -331,10 +327,7 @@ mod tests {
         let limit = i64::MAX as u64;
         let p = w.players.get_mut(&1).unwrap();
         p.character.inventory.revision = limit;
-        let eat = NeedsAction::Use {
-            slot: 1,
-            item_id: RATION.into(),
-        };
+        let eat = use_item(1, RATION);
         rejected(
             &mut w,
             request(1, limit, eat.clone()),
@@ -373,12 +366,7 @@ mod tests {
             .terrain
             .apply_chunk(Grid::origin(target), &vec![AIR; CHUNK_EDGE.pow(3) as usize]));
         w.terrain.set(target, LEAVES);
-        let gather = NeedsAction::Gather {
-            target,
-            expected: LEAVES,
-            yaw: 0.,
-            pitch: 0.,
-        };
+        let gather = gather_at(target, LEAVES, 0.);
         let limit = i64::MAX as u64;
         let p = w.players.get_mut(&1).unwrap();
         p.character.body.position = [-0.5, 7., -6.5];
@@ -461,9 +449,7 @@ mod tests {
         w.needs_request(1, start(1));
         w.needs_request(1, start(2));
         w.chat(1, "hello".into()).unwrap();
-        for _ in 0..151 {
-            w.tick();
-        }
+        advance(&mut w, 151);
         let p = &w.players[&1];
         assert_eq!(w.clock.elapsed_ticks(), 151);
         assert_eq!(p.character.hp, 90);
@@ -543,26 +529,13 @@ mod tests {
     #[test]
     fn consumption_checks_id_revision_fullness_and_replay_before_commit() {
         let (mut w, _rx) = world();
-        let use_food = NeedsAction::Use {
-            slot: 1,
-            item_id: RATION.into(),
-        };
+        let use_food = use_item(1, RATION);
         let original = w.players[&1].character.inventory.clone();
         w.needs_request(1, request(1, 0, use_food.clone()));
         w.players.get_mut(&1).unwrap().character.needs.food = 1250;
         w.needs_request(1, request(1, 0, use_food.clone()));
         w.needs_request(1, request(2, 1, use_food.clone()));
-        w.needs_request(
-            1,
-            request(
-                3,
-                0,
-                NeedsAction::Use {
-                    slot: 2,
-                    item_id: RATION.into(),
-                },
-            ),
-        );
+        w.needs_request(1, request(3, 0, use_item(2, RATION)));
         assert_eq!(w.players[&1].character.inventory, original);
         assert_eq!(w.players[&1].character.needs.food, 1250);
         w.needs_request(1, request(4, 0, use_food.clone()));
@@ -601,9 +574,7 @@ mod tests {
             w.tick();
             assert_eq!(w.players[&1].character.hp, 2);
             assert_eq!(w.players[&1].character.death_cause, None);
-            for _ in 0..DAMAGE_INTERVAL {
-                w.tick();
-            }
+            advance(&mut w, DAMAGE_INTERVAL);
             let p = w.players.get_mut(&1).unwrap();
             p.hurt(injury::Damage::OutOfWorld);
             assert_eq!(p.character.death_cause, Some(cause));
@@ -717,15 +688,7 @@ mod tests {
                 low = [low[0].min(n.food), low[1].min(n.water)];
                 if moving {
                     for (target, expected, yaw) in sources {
-                        send(
-                            &mut w,
-                            NeedsAction::Gather {
-                                target,
-                                expected,
-                                yaw,
-                                pitch: 0.,
-                            },
-                        );
+                        send(&mut w, gather_at(target, expected, yaw));
                     }
                 } else {
                     send(&mut w, NeedsAction::Claim);
@@ -735,21 +698,9 @@ mod tests {
                     assert_eq!(w.players[&1].character.inventory, bag);
                 }
                 let food = if moving { BERRIES } else { RATION };
-                send(
-                    &mut w,
-                    NeedsAction::Use {
-                        slot: 0,
-                        item_id: food.into(),
-                    },
-                );
+                send(&mut w, use_item(0, food));
                 if !moving {
-                    send(
-                        &mut w,
-                        NeedsAction::Use {
-                            slot: 1,
-                            item_id: DRINK.into(),
-                        },
-                    );
+                    send(&mut w, use_item(1, DRINK));
                 }
                 let n = w.players[&1].character.needs;
                 assert_eq!([n.food, n.water], [FULL; 2]);
@@ -767,12 +718,7 @@ mod tests {
             p.character.body.position = [28.5, 7., 32.5];
             p.character.needs.water = 200;
         }
-        let gather = |expected| NeedsAction::Gather {
-            target,
-            expected,
-            yaw: 0.,
-            pitch: 0.,
-        };
+        let gather = |expected| gather_at(target, expected, 0.);
         w.terrain.set(target, WATER);
         w.terrain.set([28, 8, 31], STONE);
         w.needs_request(1, request(1, 0, gather(WATER)));
@@ -793,24 +739,16 @@ mod tests {
         );
         w.terrain.set(target, AIR);
         w.terrain.set(target, GRASS);
-        w.needs_request(
-            2,
-            NeedsRequest {
-                player_id: 2,
-                ..request(1, 0, gather(GRASS))
-            },
-        );
+        let harvest = |id| NeedsRequest {
+            player_id: 2,
+            ..request(id, 0, gather(GRASS))
+        };
+        w.needs_request(2, harvest(1));
         assert_eq!(w.players[&2].character.inventory.revision, 0);
         for _ in 0..REGROW {
             w.clock.advance_tick();
         }
-        w.needs_request(
-            2,
-            NeedsRequest {
-                player_id: 2,
-                ..request(2, 0, gather(GRASS))
-            },
-        );
+        w.needs_request(2, harvest(2));
         assert_eq!(
             w.players[&2].character.inventory.slots[3],
             Some(stack(BERRIES, 1))
@@ -830,15 +768,10 @@ mod tests {
         w.needs_request(1, request(2, 1, NeedsAction::StartRest));
         assert!(w.players[&1].actions.rest().is_some());
         w.unregister_player(1);
-        for _ in 0..30 {
-            w.tick();
-        }
+        advance(&mut w, 30);
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
-        let (tx, _rx) = mpsc::channel(512);
-        loaded
-            .register_profile(4, [1; 16], "again".into(), tx)
-            .unwrap();
+        let _rx = connect_first_profile(&mut loaded, 4, "again", 512);
         assert_eq!(loaded.players[&4].character.needs, before);
         assert_eq!(loaded.players[&4].character.recovery, recovery);
         assert!(loaded.players[&4].actions.rest().is_none());
@@ -876,11 +809,7 @@ mod tests {
                     SavedNeeds::capture(n, loaded.players[&4].profile.cooldowns),
                 );
             }
-            let mut broken = bytes[..8].to_vec();
-            broken.extend(rmp_serde::to_vec(&manifest).unwrap());
-            std::fs::write(&path, &broken).unwrap();
-            assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), broken);
+            assert_rejected_save(&path, &bytes, &manifest);
         }
     }
 }

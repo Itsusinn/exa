@@ -244,54 +244,25 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_fixture::survival::{
+        advance, assert_rejected_save, request, solo_survivor, spawn_enemy,
+    };
 
-    fn fixture() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
-        let mut w = VoxelWorld::fixture(1);
-        w.mode = GameMode::Survival;
-        w.npcs.clear();
-        let (tx, rx) = mpsc::channel(2048);
-        w.register_profile(1, [1; 16], "Alice".into(), tx).unwrap();
-        (w, rx)
-    }
-
-    fn request(id: u64) -> NeedsRequest {
-        NeedsRequest {
-            player_id: 1,
-            generation: 1,
-            request_id: id,
-            revision: 0,
-            action: NeedsAction::Bandage {
-                part: LeftLeg,
+    fn bandage(id: u64, revision: u64, part: BodyPart) -> NeedsRequest {
+        request(
+            id,
+            revision,
+            NeedsAction::Bandage {
+                part,
                 slot: 8,
                 item_id: BANDAGE.into(),
             },
-        }
-    }
-
-    fn enemy(w: &mut VoxelWorld) {
-        let position = [28.5, 7., 31.2];
-        w.npcs.spawn((Npc {
-            uuid: [4; 16],
-            actor: Actor3d {
-                id: 1 << 31,
-                kind: 1,
-                position,
-                yaw: 0.,
-                hp: 30,
-                max_hp: 30,
-            },
-            body: Body {
-                position,
-                grounded: true,
-                ..Default::default()
-            },
-            attack_tick: 0,
-        },));
+        )
     }
 
     #[test]
     fn contact_rotates_and_accumulates_but_sandbox_and_metabolic_costs_never_wound() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         for source in [
             Damage::Cold,
@@ -335,7 +306,7 @@ mod tests {
         // modes. A survival roster here would cause the contact to be rejected.
         w.frontier.roster = None;
         let before = w.players[&1].character.injuries;
-        enemy(&mut w);
+        spawn_enemy(&mut w);
         w.tick = 29;
         w.tick();
         assert_eq!(w.players[&1].character.injuries, before);
@@ -345,32 +316,18 @@ mod tests {
 
     #[test]
     fn two_encounters_with_two_contacts_each_leave_room_for_self_rescue() {
-        let (mut w, _rx) = fixture();
-        w.needs_request(
-            1,
-            NeedsRequest {
-                action: NeedsAction::Claim,
-                ..request(1)
-            },
-        );
+        let (mut w, _rx) = solo_survivor(2048);
+        w.needs_request(1, request(1, 0, NeedsAction::Claim));
         for encounter in 0..2 {
-            enemy(&mut w);
-            for _ in 0..60 {
-                w.tick();
-            }
+            spawn_enemy(&mut w);
+            advance(&mut w, 60);
             w.npcs.clear();
             for (index, &part) in HIT_ORDER.iter().enumerate().skip(encounter * 2).take(2) {
                 let p = &w.players[&1];
                 assert_eq!(p.character.injuries.wounds[part as usize].bleeding, 1);
-                let mut r = request(index as u64 + 2);
-                r.revision = p.character.inventory.revision;
-                if let NeedsAction::Bandage { part: target, .. } = &mut r.action {
-                    *target = part;
-                }
+                let r = bandage(index as u64 + 2, p.character.inventory.revision, part);
                 w.needs_request(1, r);
-                for _ in 0..DRESSING_TICKS {
-                    w.tick();
-                }
+                advance(&mut w, DRESSING_TICKS.into());
             }
             let p = &w.players[&1];
             println!(
@@ -386,25 +343,21 @@ mod tests {
         assert!(w.players[&1].character.inventory.slots[8].is_none());
         w.players.get_mut(&1).unwrap().start_rest(10).unwrap();
         let hp = w.players[&1].character.hp;
-        for _ in 0..300 {
-            w.tick();
-        }
+        advance(&mut w, 300);
         assert_eq!(w.players[&1].character.hp, hp + 1);
     }
 
     #[test]
     fn bleed_can_kill_on_final_tick_once_and_new_life_rejects_old_action() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         p.character.injuries.hit();
         p.character.injuries.loss_units = 60;
         p.character.hp = 1;
-        w.needs_request(1, request(1));
-        for _ in 1..90 {
-            w.tick();
-        }
+        w.needs_request(1, bandage(1, 0, LeftLeg));
+        advance(&mut w, 90 - 1);
         assert_eq!(w.players[&1].character.hp, 1);
-        enemy(&mut w);
+        spawn_enemy(&mut w);
         w.tick();
         let p = &w.players[&1];
         assert_eq!(p.character.hp, 0);
@@ -412,15 +365,13 @@ mod tests {
         assert_eq!(p.character.injuries.next_hit, 1);
         assert_eq!(p.character.death_cause, Some(DeathCause::BloodLoss));
         let frozen = p.character.injuries;
-        for _ in 0..90 {
-            w.tick();
-        }
+        advance(&mut w, 90);
         assert_eq!(w.players[&1].character.injuries, frozen);
         let view = w.survival_view(&w.players[&1]).unwrap();
         assert_eq!(view.remains.len(), 1);
         assert_eq!(view.remains[0].stacks, 4);
         w.new_character(1, 1);
-        w.needs_request(1, request(99));
+        w.needs_request(1, bandage(99, 0, LeftLeg));
         let p = &w.players[&1];
         assert_eq!(p.character.injuries, Injuries::new(2));
         assert_eq!(p.actions.needs_reply.0, 0);
@@ -432,7 +383,7 @@ mod tests {
         for reason in [
             "enemy", "bag", "move", "attack", "spawn", "cancel", "success",
         ] {
-            let (mut w, _rx) = fixture();
+            let (mut w, _rx) = solo_survivor(2048);
             let p = w.players.get_mut(&1).unwrap();
             p.hurt(Damage::Enemy(GameMode::Survival));
             p.character.injuries.loss_units = 60;
@@ -443,23 +394,18 @@ mod tests {
             p.start_rest(1).unwrap();
             assert!(p.start_dressing(1, 0, LeftLeg, 8, BANDAGE).is_err());
             p.cancel_rest(1).unwrap();
-            w.needs_request(1, request(1));
+            w.needs_request(1, bandage(1, 0, LeftLeg));
             assert!(w.players.get_mut(&1).unwrap().start_rest(2).is_err());
             w.needs_request(
                 1,
-                NeedsRequest {
-                    action: NeedsAction::CancelBandage { action_id: 2 },
-                    ..request(2)
-                },
+                request(2, 0, NeedsAction::CancelBandage { action_id: 2 }),
             );
-            for _ in 1..90 {
-                w.tick();
-            }
+            advance(&mut w, 90 - 1);
             let p = &w.players[&1];
             assert_eq!(p.actions.dressing().unwrap().view.remaining, 1);
             assert_eq!(p.character.inventory.slots[8].as_ref().unwrap().quantity, 2);
             match reason {
-                "enemy" => enemy(&mut w),
+                "enemy" => spawn_enemy(&mut w),
                 "bag" => w.inventory_command(
                     1,
                     InventoryCommand::Move {
@@ -483,15 +429,12 @@ mod tests {
                 "spawn" => w.chat(1, "/spawn".into()).unwrap(),
                 "cancel" => w.needs_request(
                     1,
-                    NeedsRequest {
-                        action: NeedsAction::CancelBandage { action_id: 1 },
-                        ..request(3)
-                    },
+                    request(3, 0, NeedsAction::CancelBandage { action_id: 1 }),
                 ),
                 _ => (),
             }
             w.tick();
-            w.needs_request(1, request(1));
+            w.needs_request(1, bandage(1, 0, LeftLeg));
             let p = &w.players[&1];
             assert!(p.actions.dressing().is_none(), "{reason}");
             assert_eq!(p.character.hp, if reason == "enemy" { 91 } else { 95 });
@@ -523,7 +466,7 @@ mod tests {
 
     #[test]
     fn rest_heals_at_full_hp_but_not_while_bleeding_and_head_injury_slows_it() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         p.character.injuries.hit();
         p.start_rest(1).unwrap();
@@ -541,9 +484,7 @@ mod tests {
             bleeding: 0,
             bandaged: true,
         };
-        for _ in 1..300 {
-            w.tick();
-        }
+        advance(&mut w, 300 - 1);
         assert_eq!(w.players[&1].character.injuries.wounds[0].damage, 4);
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
@@ -552,9 +493,7 @@ mod tests {
             (100, 4)
         );
         p.character.hp = 99;
-        for _ in 0..150 {
-            w.tick();
-        }
+        advance(&mut w, 150);
         assert_eq!(w.players[&1].character.hp, 100);
         assert_eq!(
             w.players[&1].character.injuries.wounds,
@@ -564,11 +503,11 @@ mod tests {
 
     #[test]
     fn checkpoint_freezes_loss_and_hit_order_without_action_and_invalid_records_fail_closed() {
-        let (mut w, _rx) = fixture();
+        let (mut w, _rx) = solo_survivor(2048);
         let p = w.players.get_mut(&1).unwrap();
         p.hurt(Damage::Enemy(GameMode::Survival));
         p.character.injuries.loss_units = 148;
-        w.needs_request(1, request(1));
+        w.needs_request(1, bandage(1, 0, LeftLeg));
         w.tick();
         let original = w.players[&1].character.injuries;
         assert!(w.players[&1].actions.dressing().is_some());
@@ -576,9 +515,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(1024);
         w.register_profile(2, [2; 16], "Bob".into(), tx.clone())
             .unwrap();
-        for _ in 0..160 {
-            w.tick();
-        }
+        advance(&mut w, 160);
         let dir = crate::test_dir("injuries");
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
@@ -609,11 +546,7 @@ mod tests {
                     map.remove(&[1; 16]);
                 }
             }
-            let mut broken = bytes[..8].to_vec();
-            broken.extend(rmp_serde::to_vec(&save).unwrap());
-            std::fs::write(&path, &broken).unwrap();
-            assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), broken);
+            assert_rejected_save(&path, &bytes, &save);
         }
     }
 }

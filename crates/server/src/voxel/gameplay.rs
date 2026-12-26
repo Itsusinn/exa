@@ -340,6 +340,7 @@ impl GameplayRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_fixture::survival::{connect_first_profile, gather_at};
 
     #[test]
     fn defaults_parse_and_reject_unknown_fields_and_bad_slots() {
@@ -383,8 +384,7 @@ mod tests {
         w.gameplay = Arc::new(parse(source, w.registry).unwrap());
         w.mode = mode;
         w.npcs.clear();
-        let (tx, rx) = mpsc::channel(1024);
-        w.register_profile(1, [1; 16], "Player".into(), tx).unwrap();
+        let rx = connect_first_profile(&mut w, 1, "Player", 1024);
         (w, rx)
     }
 
@@ -458,10 +458,7 @@ mod tests {
         w.save(&path).unwrap();
 
         let mut loaded = VoxelWorld::load(&path).unwrap();
-        let (tx, _rx) = mpsc::channel(1024);
-        loaded
-            .register_profile(1, [1; 16], "Player".into(), tx)
-            .unwrap();
+        let _rx = connect_first_profile(&mut loaded, 1, "Player", 1024);
         assert_eq!(slot(&loaded, 5), (RATION, 7));
         assert!(loaded.players[&1].character.inventory.slots[1].is_none());
         assert_eq!(loaded.needs_view(&loaded.players[&1]).claim_in, 1799);
@@ -473,12 +470,7 @@ mod tests {
         let target = [28, 8, 30];
         w.terrain.set(target, LEAVES);
         w.players.get_mut(&1).unwrap().character.body.position = [28.5, 7., 32.5];
-        let gather = NeedsAction::Gather {
-            target,
-            expected: LEAVES,
-            yaw: 0.,
-            pitch: 0.,
-        };
+        let gather = gather_at(target, LEAVES, 0.);
         let picked = act(&mut w, 1, gather.clone());
         assert_eq!(picked.feedback, "采得2份口粮。");
         assert_eq!(picked.forage_in, 1);
