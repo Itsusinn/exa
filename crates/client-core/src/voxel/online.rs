@@ -141,6 +141,14 @@ impl Client3d {
             .map_or(self.items.as_slice(), |s| s.ground.rows())
     }
 
+    /// Query membership and occupancy using only the current published frame.
+    pub fn ground_view(&self) -> ground::GroundView<'_> {
+        match self.online() {
+            Some(state) => state.ground.view(),
+            None => ground::GroundView::unindexed(&self.items),
+        }
+    }
+
     /// Call instead of apply(Welcome3d) for each genuine online Welcome,
     /// including a repeated Welcome on the same transport. Allocate increasing
     /// local connection numbers at the source, never at dequeue time.

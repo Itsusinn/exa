@@ -243,7 +243,7 @@ impl Target {
                 let mut matches = drops.iter().filter(|d| {
                     count(m, &d.item) == d.before + 1
                         && entries(m, &d.message) > d.seen
-                        && !m.ground_items().iter().any(|live| live.id == d.id)
+                        && !m.ground_view().contains_id(d.id)
                 });
                 match (matches.next(), matches.next()) {
                     (Some(d), None) => Decision::Emit(Contact::Pickup {

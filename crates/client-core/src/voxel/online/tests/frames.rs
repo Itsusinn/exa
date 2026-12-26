@@ -9,8 +9,12 @@ fn legacy_ground_slice_and_new_session_have_disjoint_storage() {
     assert!(c.online().is_none());
     assert_eq!(c.ground_items().len(), 3);
     assert_eq!(c.ground_items().as_ptr(), c.items.as_ptr());
+    assert!(c.ground_view().contains_id(3));
+    assert!(c.ground_view().at_cell([2, 4, 6]));
     login(&mut c, SOURCE, Sandbox);
     assert!(c.items.is_empty() && c.ground_items().is_empty());
+    assert!(!c.ground_view().contains_id(3));
+    assert!(!c.ground_view().at_cell([2, 4, 6]));
     let mut next = Packet::new(3, 0).sandbox();
     next.world.items = ground_rows(1);
     next.frontier.clock.advance_tick();

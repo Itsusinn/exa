@@ -8,6 +8,10 @@ use exa_protocol::{
 };
 use std::collections::HashSet;
 
+mod view;
+pub use view::GroundView;
+use view::PagedIndex;
+
 #[cfg(test)]
 mod tests;
 
@@ -43,8 +47,7 @@ pub struct GroundCache {
     changed_at: Option<u64>,
     // Before first adoption this storage is private to the page assembler.
     rows: Vec<GroundItem3d>,
-    // Only large sets need a persistent membership index for Delta.
-    ids: HashSet<u32>,
+    index: PagedIndex,
 }
 
 impl GroundCache {
@@ -59,7 +62,7 @@ impl GroundCache {
             adopted: None,
             changed_at: None,
             rows: Vec::new(),
-            ids: HashSet::new(),
+            index: PagedIndex::default(),
         })
     }
 
@@ -127,14 +130,14 @@ impl GroundCache {
         // before changing either index or appending any rows.
         if self.staging.is_none() {
             self.rows.reserve_exact(expected.total);
-            self.ids.reserve(expected.total);
+            self.index.reserve(expected.total);
         }
         let batch = self.staging.get_or_insert_with(|| Staging {
             expected,
             uuids: HashSet::new(),
         });
         for row in page.rows() {
-            if self.ids.contains(&row.id) {
+            if self.index.contains(row.id) {
                 return Err(Error::Protocol(ProtocolError::DuplicateId));
             }
             if row
@@ -145,7 +148,7 @@ impl GroundCache {
             }
         }
         for row in page.into_rows() {
-            self.ids.insert(row.id);
+            self.index.insert(&row);
             if let Some(tool) = row.instance {
                 batch.uuids.insert(tool.uuid);
             }
@@ -225,7 +228,7 @@ impl GroundCache {
             GroundUpdate::Delta { removed, .. } if removed.is_empty() => Change::Keep,
             GroundUpdate::Delta { removed, .. } => {
                 for &id in removed {
-                    if !self.ids.contains(&id) {
+                    if !self.index.contains(id) {
                         return Err(Error::MissingRemoval(id));
                     }
                 }
@@ -261,20 +264,9 @@ impl Candidate<'_> {
                 Change::Keep => {}
                 Change::Inline(rows) => {
                     cache.rows = rows;
-                    cache.ids = HashSet::new();
+                    cache.index = PagedIndex::default();
                 }
-                Change::Remove(ids) => {
-                    // A delta contains at most 16 distinct IDs. Avoid hashing
-                    // every surviving row for the common single pickup.
-                    if let [id] = ids.as_slice() {
-                        cache.rows.retain(|row| row.id != *id);
-                    } else {
-                        cache.rows.retain(|row| !ids.contains(&row.id));
-                    }
-                    for id in ids {
-                        cache.ids.remove(&id);
-                    }
-                }
+                Change::Remove(ids) => cache.index.apply_removals(&mut cache.rows, &ids),
             }
         }
         cache.staging = None;

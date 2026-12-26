@@ -43,10 +43,7 @@ fn obstruction(m: &Model, cell: [i32; 3], block: u8) -> Option<Blocked> {
     {
         return Some(Blocked::Actor);
     }
-    m.ground_items()
-        .iter()
-        .any(|d| d.position.map(|v| v.floor() as i32) == cell)
-        .then_some(Blocked::Drop)
+    m.ground_view().at_cell(cell).then_some(Blocked::Drop)
 }
 
 /// Require a known floor, four two-block walls and standing room. Never infer walls from missing chunks.

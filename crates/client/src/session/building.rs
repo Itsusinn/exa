@@ -189,12 +189,7 @@ impl Session {
         {
             return "位置与角色重叠";
         }
-        if self
-            .model
-            .ground_items()
-            .iter()
-            .any(|item| footprint.contains(item.position.map(|p| p.floor() as i32)))
-        {
+        if self.model.ground_view().occupies(footprint) {
             return "请先拾取地面物品";
         }
         ""

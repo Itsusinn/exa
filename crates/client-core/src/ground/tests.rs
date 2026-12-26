@@ -7,6 +7,7 @@ use exa_protocol::{
 
 mod frames;
 mod pages;
+mod view;
 
 const ME: Recipient = Recipient {
     connection: 7,
