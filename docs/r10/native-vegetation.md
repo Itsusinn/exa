@@ -2,7 +2,7 @@
 
 桌面世界调用 [encode_world](../../crates/native-renderer/src/gpu/actors.rs) 时绘制 [11 种近景实例](../../crates/native-renderer/src/gpu/foliage.rs)。离线、单人和多人共享此路径。标题河谷独立。只调用 `encode` 的纯地形探针仍保留无实例的对照路径。
 
-- [近区生成器](../../crates/client/src/presentation/near/vegetation.rs) 根据可见树冠面、已知地表、邻水、净空和设备占位挑选锚点。渲染端保留整块树叶的碰撞和遮挡，不会把草丛、树冠细枝和地表碎石变成可采物。
+- [近区生成器](../../crates/client/src/presentation/near/vegetation.rs)与渲染器使用 `VegetationKind` 统一种类、组名和网格顺序。生成器决定每类上限和位置偏移，根据可见树冠面、已知地表、邻水、净空和设备占位挑选锚点。渲染器决定几何和弯曲幅度。渲染端保留整块树叶的碰撞和遮挡，不会把草丛、树冠细枝和地表碎石变成可采物。
 - [网格](../../crates/native-renderer/src/gpu/foliage/mesh.rs) 采用 [R7 的本地尺寸、折叶和颜色](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/vegetation_assets.gd)。宽叶、桦叶、松针、草、花、灌木、卵石、落叶、干草、灯心草和霜石共享一份静态顶点缓冲。顶点保存线性色和柔性。每个锚点的缩放、转角、相位和色差由世界坐标决定。
 - [显示选择](../../crates/native-renderer/src/gpu/foliage/selection.rs) 按四舍五入到整米的相机距离保留半径 47 米内的锚点。上限 512 批、每批 256 株、合计 16384 株，满载时优先近段。静止且票据、锚点修订均未变时不重选。每帧最多上传 6 批，从第 2 批开始检查 750 微秒预算。该预算不包括重选和 GPU 执行时间，也不能中断正在写入的一批。
 - 每个实例占 32 字节。设备预留 512 个定长槽位，实例缓冲共 4 MiB。网格票据变化、回退、设备遮挡刷新或会话退出会撤下失效批次。仅半径改变时可保留同票同修订旧批次直至替换。视锥裁剪使用向外扩 1 米的段边界。
@@ -17,6 +17,8 @@
 ## 复跑与实测
 
 依次按[远景离屏步骤](native-horizon.md#复跑)在两个全新目录运行，均将 `EXA_M10A_DIR` 换为 `EXA_M10I_DIR`。正交项使用 `gpu::foliage::tests::hardware::wind_and_fade`，去掉 `--release`，只做设备守卫，不启动单人服。生态项使用 Release 的 `gpu::horizon::vegetation::ecology_sites`，按原步骤检查端点和双锁。两项都要单独预编译、精确运行并检查设备和进程。
+
+在 Linux 上对照 `7c9dc576` 与 `03b692e7` 的锚点分组和实例生成，11 类植被的 2,580 组输入共得到 824,439 条记录。组名、顺序和实例浮点位均一致。用 AMD Ryzen 9 7900X 集成显卡（RADV，Mesa 26.3.3）复跑正交探针，16 张 PNG 和对应的 16 份深度数据逐字节一致。此次未复跑生态实景。
 
 Linux RX 7900 XTX Vulkan 回读通过。草丛两帧有 1284 个像素的覆盖发生变化。草丛在 40 米、松针在 42 米处，短程相位覆盖均为零，长程相位分别覆盖 103 和 245 个像素，再远 4 米均归零。卵石两帧掩码一致。
 

@@ -42,7 +42,7 @@ Esc 菜单的[按键绑定](crates/native-ui/src/menu/bindings.rs)复用本机�
 
 [背包与容器](crates/native-ui/src/inventory/grid/board.rs)在宽屏并排显示，窄窗按侧或行切换。快捷栏固定在底部，跨页保留来源和选取数量。[会话](crates/client/src/session.rs)直接返回发送结果。只有移动请求入队成功，界面才清空选择并等待同步。Linux [单人回环](crates/native-ui/src/inventory/tests/online/pages.rs)验证分半存入、重开后跨页取回和键盘快移，另检查 18 组尺寸与缩放下的全槽导航。[双人争用](crates/native-desktop/src/ui/world/tests/station/workshop/warehouse/aisle.rs)核对撬棍归属和双方提示。满箱与其他玩家随后存入的画面用合成快照，满箱回滚由服务端测试覆盖。
 
-[方块反馈](crates/native-client/src/controller/feedback.rs)复用本次[编辑请求](crates/client/src/session/building.rs)的射线命中结果，入队后最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。
+[编辑请求](crates/client/src/session/building.rs)未入队时，[控制器](crates/native-client/src/controller/commands.rs)根据失败原因提示重新瞄准、准备塔体设计或重试。入队后，[方块反馈](crates/native-client/src/controller/feedback.rs)复用本次射线命中结果，最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。
 
 [方块轮廓与近处照明](crates/native-renderer/README.md#方块轮廓与近处照明)在原生三维场景中显示选中表面和按朝向绘制的放置预览。Linux Vulkan 单人沙盒回环向下挖掘八次，核对站立放置被拒后背包不变、没有碎屑，起跳后放置成功。夜间画面用 20 时的天空参数，窄坑自救提示与三维场景分别回读。
 
