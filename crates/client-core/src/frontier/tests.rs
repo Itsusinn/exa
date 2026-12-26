@@ -6,6 +6,7 @@ use exa_protocol::{
     frontier::{MAX_RESIDENTS, MAX_VEHICLES},
     vehicle::{Driver, VehicleTarget},
     GameMode::{Sandbox, Survival},
+    WORLD_LIMIT,
 };
 use exa_simulation::vehicle::{drive, DRIVER_FLOOR, WIDTH};
 

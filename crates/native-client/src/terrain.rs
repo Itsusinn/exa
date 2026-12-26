@@ -147,32 +147,32 @@ impl Frame<'_> {
         self.scene.display.near().values()
     }
 
-    /// A previous 7x7 cut can still be present when the new position arrives.
+    /// A previous cut can still be present when the new position arrives.
     /// Check the full extent around the feet, not just the number of columns.
     pub fn destination_ready(&self) -> bool {
-        use exa_protocol::{column_at, CHUNK_EDGE, SECTIONS_PER_COLUMN, VIEW_RADIUS};
+        use exa_protocol::{NearColumns, CHUNK_EDGE, SECTIONS_PER_COLUMN, WORLD_SIZE};
         if !self.model.ready || self.work.near_pending != 0 || self.near_error.is_some() {
             return false;
         }
-        let (lo, side) = if self.demo {
-            ([0, 0], 4)
+        let [xs, zs] = if self.demo {
+            [0..WORLD_SIZE[0] / CHUNK_EDGE, 0..WORLD_SIZE[2] / CHUNK_EDGE]
         } else {
-            let feet = self.model.body.position;
-            if self.network.is_none() || !feet.into_iter().all(f32::is_finite) {
+            let Some(view) = NearColumns::at(self.model.body.position) else {
+                return false;
+            };
+            if self.network.is_none() {
                 return false;
             }
-            (
-                column_at(feet).map(|i| i - VIEW_RADIUS),
-                VIEW_RADIUS * 2 + 1,
-            )
+            view.ranges()
         };
-        let count = (side * side) as usize * SECTIONS_PER_COLUMN;
+        let columns = xs.len() * zs.len();
+        let count = columns * SECTIONS_PER_COLUMN;
         let display = &self.scene.display;
         let near = display.near();
         if near.len() != count
             || self.model.terrain.blocks.len() != count
             || display.near_targets().len() != count
-            || self.near_columns() != (side * side) as usize
+            || self.near_columns() != columns
             || !near.values().any(|r| r.vertices > 0)
         {
             return false;
@@ -180,8 +180,8 @@ impl Frame<'_> {
         // Unique aligned keys inside the full extent cover all eight heights.
         near.iter().all(|(&origin, r)| {
             let [x, y, z] = origin.map(|n| n.div_euclid(CHUNK_EDGE));
-            (lo[0]..lo[0] + side).contains(&x)
-                && (lo[1]..lo[1] + side).contains(&z)
+            xs.contains(&x)
+                && zs.contains(&z)
                 && (0..SECTIONS_PER_COLUMN as i32).contains(&y)
                 && origin.into_iter().all(|v| v.rem_euclid(CHUNK_EDGE) == 0)
                 && display.near_targets().get(&origin) == Some(&r.ticket)

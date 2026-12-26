@@ -358,7 +358,7 @@ impl Graphics {
             request => request,
         };
         let shot = shot.filter(|_| match flow {
-            Flow::World => scene.ready(demo),
+            Flow::World => terrain.destination_ready(),
             Flow::Home => true,
             _ => false,
         });

@@ -14,8 +14,9 @@ pub use exa_model::{
     SECTIONS_PER_COLUMN, WORLD_HEIGHT, WORLD_LIMIT, WORLD_SIZE,
 };
 
-pub const MAX_LOADED_SECTIONS: usize = 49 * SECTIONS_PER_COLUMN;
-pub const VIEW_RADIUS: i32 = 3;
+mod near;
+pub use near::{NearColumns, MAX_LOADED_COLUMNS, VIEW_RADIUS};
+pub const MAX_LOADED_SECTIONS: usize = MAX_LOADED_COLUMNS * SECTIONS_PER_COLUMN;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlockEdit {

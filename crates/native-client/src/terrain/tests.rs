@@ -219,6 +219,60 @@ fn destination_requires_matching_columns_and_current_content() {
 }
 
 #[test]
+fn destination_only_requires_in_world_columns_at_the_border() {
+    use exa_protocol::{valid_column, CHUNK_EDGE, SECTIONS_PER_COLUMN, VIEW_RADIUS, WORLD_LIMIT};
+
+    let edge = WORLD_LIMIT / CHUNK_EDGE;
+    for (center, expected) in [
+        ([-edge, edge - 1], 16),
+        ([edge - 1, -edge + 1], 20),
+        ([0, -edge], 28),
+    ] {
+        let (mut terrain, mut session) = fixture(center);
+        let [x, z] = center;
+        let feet = [
+            (x * CHUNK_EDGE) as f32 + 1.,
+            4.,
+            (z * CHUNK_EDGE) as f32 + 1.,
+        ];
+        session.model.body.position = feet;
+        for dx in -VIEW_RADIUS..=VIEW_RADIUS {
+            for dz in -VIEW_RADIUS..=VIEW_RADIUS {
+                if valid_column([x + dx, z + dz]) {
+                    column(&mut session.model, x + dx, z + dz);
+                }
+            }
+        }
+        let mut blocks = vec![AIR; 4096];
+        blocks[0] = STONE;
+        session.model.apply(ServerMessage::Chunk3d {
+            origin: [x * CHUNK_EDGE, 0, z * CHUNK_EDGE],
+            blocks,
+        });
+        drain(&mut terrain, &mut session);
+        let frame = terrain.update(&mut session, |_, _| unreachable!()).unwrap();
+        assert_eq!(frame.near_columns(), expected);
+        assert_eq!(frame.near_current(), expected * SECTIONS_PER_COLUMN);
+        assert!(frame.destination_ready(), "center {center:?}");
+
+        // No view can be complete for out-of-world feet or after losing one column.
+        session.model.body.position[0] = WORLD_LIMIT as f32;
+        assert!(!terrain
+            .update(&mut session, |_, _| unreachable!())
+            .unwrap()
+            .destination_ready());
+        session.model.body.position = feet;
+        session.model.apply(ServerMessage::UnloadColumn {
+            column: [x - x.signum(), z - z.signum()],
+        });
+        drain(&mut terrain, &mut session);
+        let partial = terrain.update(&mut session, |_, _| unreachable!()).unwrap();
+        assert_eq!(partial.near_current(), (expected - 1) * SECTIONS_PER_COLUMN);
+        assert!(!partial.destination_ready());
+    }
+}
+
+#[test]
 fn complete_negative_forest_uses_real_meshers() {
     let (mut t, mut s) = fixture([-12, 0]);
     for x in -15..=-9 {

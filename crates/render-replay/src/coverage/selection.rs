@@ -234,7 +234,8 @@ impl Display {
     /// Unlike area, checkpoints require current versions. A stale active
     /// resource can preserve continuity but never certify a completed edit.
     pub fn report(&self, work: Work) -> Report {
-        let near_total = square(self.center, VIEW_RADIUS).count() * SECTIONS_PER_COLUMN;
+        let near_total = exa_protocol::NearColumns::around(self.center)
+            .map_or(0, |view| view.column_count() * SECTIONS_PER_COLUMN);
         let near_current = self
             .targets
             .iter()

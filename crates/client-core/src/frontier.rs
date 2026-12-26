@@ -8,7 +8,7 @@ use exa_protocol::{
     frontier::{self, PublicScene},
     valid_column,
     vehicle::VehicleSnapshot,
-    Actor3d, GameMode, CHUNK_EDGE, VIEW_RADIUS, WORLD_HEIGHT, WORLD_LIMIT,
+    Actor3d, GameMode, NearColumns, CHUNK_EDGE, VIEW_RADIUS, WORLD_HEIGHT,
 };
 use exa_simulation::{
     equipment::CollisionBox,
@@ -82,7 +82,9 @@ impl PreparedScene {
         if actors.len() > PLAYERS + NPCS {
             return Err(Error::Capacity);
         }
-        rows.validate_for(position, actors).map_err(Error::Public)?;
+        let view = rows
+            .validate_view(position, actors)
+            .map_err(Error::Public)?;
         if mode == GameMode::Sandbox
             && (!rows.residents().is_empty() || rows.vehicles().iter().any(|v| v.driver.is_some()))
         {
@@ -90,7 +92,7 @@ impl PreparedScene {
         }
         let (players, zombies) =
             check_actors(mode, receiver, position, actors, rows.residents().len())?;
-        let near = near_bounds(position);
+        let near = near_bounds(view);
         let mut states = Vec::with_capacity(rows.vehicles().len());
         let mut drivers = BTreeMap::new();
         for (index, row) in rows.vehicles().iter().enumerate() {
@@ -267,12 +269,11 @@ fn check_actors(
 
 // All valid near columns form one clipped rectangle. CollisionBox::overlaps
 // requires positive volume on every axis, including at negative seams.
-fn near_bounds(position: Feet) -> CollisionBox {
-    let [x, z] = column_at(position);
-    let min = |c: i32| ((c - VIEW_RADIUS) * CHUNK_EDGE).max(-WORLD_LIMIT) as f32;
-    let max = |c: i32| ((c + VIEW_RADIUS + 1) * CHUNK_EDGE).min(WORLD_LIMIT) as f32;
+fn near_bounds(view: NearColumns) -> CollisionBox {
+    let [x, z] = view.ranges();
+    let block = |index: i32| (index * CHUNK_EDGE) as f32;
     CollisionBox {
-        min: [min(x), 0., min(z)],
-        max: [max(x), WORLD_HEIGHT as f32, max(z)],
+        min: [block(x.start), 0., block(z.start)],
+        max: [block(x.end), WORLD_HEIGHT as f32, block(z.end)],
     }
 }

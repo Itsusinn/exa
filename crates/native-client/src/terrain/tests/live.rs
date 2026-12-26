@@ -3,7 +3,7 @@ use super::*;
 use crate::{Command, Flow};
 use exa_protocol::GameMode;
 
-fn wait_world(host: &mut Host, destination: Option<[i32; 2]>) -> BTreeSet<Ticket> {
+fn wait_world(host: &mut Host, destination: Option<[i32; 2]>, columns: usize) -> BTreeSet<Ticket> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         host.tick(0., None);
@@ -17,12 +17,14 @@ fn wait_world(host: &mut Host, destination: Option<[i32; 2]>) -> BTreeSet<Ticket
         let frame = host.update_terrain(|_, _| true).unwrap();
         assert_eq!((frame.near_error, frame.far_error), (None, None));
         assert!(frame.attempts <= 2);
-        if frame.near_columns() == 49
+        if frame.near_columns() == columns
             && frame.work.near_pending == 0
+            && frame.destination_ready()
             && destination.is_none_or(|expected| center == expected)
         {
             let r = frame.coverage().unwrap();
-            assert_eq!(r.near_current, 392);
+            assert_eq!(r.near_current, columns * 8);
+            assert_eq!(r.near_total, r.near_current);
             assert_eq!(frame.network.unwrap().session, generation);
             if r.uploaded != 0 {
                 assert!(frame.visible().any(|r| r.vertices != 0));
@@ -45,13 +47,13 @@ fn isolated_login_teleport_disconnect_and_reconnect() {
         mode: GameMode::Sandbox,
     };
     host.enter(enter());
-    let _ = wait_world(&mut host, None);
+    let _ = wait_world(&mut host, None, 49);
     host.dispatch(
         host.frame().scope,
         Command::Chat("/tp -200.5 110 300.5".into()),
     )
     .unwrap();
-    let before = wait_world(&mut host, Some([-13, 18]));
+    let before = wait_world(&mut host, Some([-13, 18]), 49);
     host.disconnect();
     let frame = host.update_terrain(|_, _| unreachable!()).unwrap();
     assert!(before.is_subset(&frame.changes.released));
@@ -64,8 +66,16 @@ fn isolated_login_teleport_disconnect_and_reconnect() {
     }
     assert!(!host.frame().local_error);
     host.enter(enter());
-    let after = wait_world(&mut host, None);
+    let after = wait_world(&mut host, None, 49);
     assert!(before.is_disjoint(&after));
+    // At the world corner the authority can send only four columns per
+    // axis. The renderer must accept that exact cut after a full-size one.
+    host.dispatch(
+        host.frame().scope,
+        Command::Chat("/tp -32760 110 32760".into()),
+    )
+    .unwrap();
+    let _ = wait_world(&mut host, Some([-2048, 2047]), 16);
     host.request_exit();
     let end = Instant::now() + Duration::from_secs(30);
     while host.frame().flow != Flow::Exited {

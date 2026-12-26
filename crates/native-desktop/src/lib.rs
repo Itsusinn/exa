@@ -105,6 +105,8 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Fixed-size survey fixtures stay away from the world boundary.
+    /// Live captures use the terrain frame's position and current tickets.
     pub fn ready(self, demo: bool) -> bool {
         let expected = if demo { 16 } else { 49 };
         self.pending == 0 && self.columns == expected && self.current == 8 * expected

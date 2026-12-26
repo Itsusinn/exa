@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     vehicle::{Driver, VehicleTarget},
-    CHUNK_EDGE, WORLD_LIMIT,
+    CHUNK_EDGE, VIEW_RADIUS, WORLD_LIMIT,
 };
 use exa_model::{
     community::Faction::{self, RoadCrew, ValleyAid},

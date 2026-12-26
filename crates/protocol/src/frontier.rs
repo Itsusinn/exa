@@ -6,7 +6,8 @@
 //! frame order and private views belong to the enclosing world update.
 
 use crate::{
-    column_at, community::Resident, valid_column, vehicle::VehicleSnapshot, Actor3d, VIEW_RADIUS,
+    column_at, community::Resident, vehicle::VehicleSnapshot, Actor3d, NearColumns,
+    MAX_LOADED_COLUMNS,
 };
 use std::collections::BTreeMap;
 
@@ -22,7 +23,7 @@ pub mod world;
 /// Fleet capacity, including vehicles outside the receiver's near columns.
 pub const MAX_VEHICLES: usize = 4096;
 /// At most one resident per faction per home column.
-pub const MAX_RESIDENTS: usize = ((2 * VIEW_RADIUS + 1) as usize).pow(2) * 2;
+pub const MAX_RESIDENTS: usize = MAX_LOADED_COLUMNS * 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -119,18 +120,21 @@ impl PublicScene {
     /// A missing resident says nothing about ownership or access outside
     /// this frame. The authority checks global ID conflicts separately.
     pub fn validate_for(&self, position: [f32; 3], actors: &[Actor3d]) -> Result<(), Error> {
-        // Streaming depends on X/Z. A falling player can be below Y = 0
-        // before the authority resolves an out-of-world death.
-        let center = column_at(position);
-        if !position.into_iter().all(f32::is_finite) || !valid_column(center) {
-            return Err(Error::InvalidReceiver);
-        }
+        self.validate_view(position, actors).map(|_| ())
+    }
+
+    /// Return the same extent used to validate residents so the receiver can
+    /// check complete vehicle footprints against it.
+    pub fn validate_view(
+        &self,
+        position: [f32; 3],
+        actors: &[Actor3d],
+    ) -> Result<NearColumns, Error> {
+        let view = NearColumns::at(position).ok_or(Error::InvalidReceiver)?;
         let mut drivers = self.checked_drivers()?;
-        let [x, z] = center;
         for resident in &self.residents {
             // Resident::validate already binds the feet to the encoded home.
-            let [rx, rz] = column_at(resident.position);
-            if (rx - x).abs() > VIEW_RADIUS || (rz - z).abs() > VIEW_RADIUS {
+            if !view.contains(column_at(resident.position)) {
                 return Err(Error::DistantResident);
             }
         }
@@ -158,6 +162,6 @@ impl PublicScene {
         if drivers.values().any(|seen| !seen) {
             return Err(Error::MissingDriverActor);
         }
-        Ok(())
+        Ok(view)
     }
 }

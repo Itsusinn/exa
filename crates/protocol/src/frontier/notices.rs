@@ -9,7 +9,7 @@ use super::{
 use crate::{
     column_at,
     community::{self, Notice, Tracking},
-    valid_column, VIEW_RADIUS,
+    NearColumns,
 };
 use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 
@@ -83,11 +83,7 @@ impl Notices {
         elapsed_ticks: u64,
         private: Option<&PrivateSnapshot>,
     ) -> Result<(), Error> {
-        // Match PublicScene::validate_for, including falls below Y = 0.
-        let center = column_at(position);
-        if !position.into_iter().all(f32::is_finite) || !valid_column(center) {
-            return Err(Error::InvalidReceiver);
-        }
+        let view = NearColumns::at(position).ok_or(Error::InvalidReceiver)?;
         if elapsed_ticks > i64::MAX as u64
             || private.is_some_and(|p| p.elapsed_ticks != elapsed_ticks)
             || self
@@ -121,10 +117,7 @@ impl Notices {
 
         // Validated tracking feet belong to the resident's home column.
         // Only a distant claim may be absent from both public collections.
-        let nearby = |hint: &Tracking| {
-            let [x, z] = column_at(hint.position);
-            (x - center[0]).abs() <= VIEW_RADIUS && (z - center[1]).abs() <= VIEW_RADIUS
-        };
+        let nearby = |hint: &Tracking| view.contains(column_at(hint.position));
         let mut page = tracking.iter().peekable();
         for (row, resident) in self.rows.iter().zip(scene.residents()) {
             if row.id != resident.id {
