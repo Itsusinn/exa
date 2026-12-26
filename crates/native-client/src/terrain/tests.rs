@@ -635,7 +635,7 @@ fn fallback_reserves_the_second_attempt_for_an_interior_tile() {
 
 #[test]
 fn oversized_far_result_preserves_same_frame_near_install_and_release() {
-    use exa_render_replay::coverage::MAX_COARSE_VERTICES;
+    use exa_terrain_display::coverage::MAX_COARSE_VERTICES;
     let (mut t, mut s) = fixture([0, 0]);
     let origin = [0; 3];
     s.model.apply(ServerMessage::Chunk3d {

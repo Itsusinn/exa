@@ -6,9 +6,8 @@ mod selection;
 mod sync;
 mod upload;
 
-use crate::{CHUNK_EDGE, FAR_FINE_RADIUS};
-use exa_protocol::valid_column;
 pub use exa_protocol::DistantTileKey as Tile;
+use exa_protocol::{valid_column, CHUNK_EDGE, FAR_FINE_RADIUS};
 pub use selection::{Cut, Report, Work};
 use std::collections::{BTreeMap, BTreeSet};
 pub use upload::{StageError, Uploads};
@@ -24,7 +23,7 @@ pub const MAX_FALLBACK: usize = 96;
 pub const MAX_FALLBACK_VERTICES: usize = 300_000;
 pub const FALLBACK_MS: u64 = 3000;
 
-/// Session generation and **network** epoch, independent of Playback's local epoch.
+/// Session generation and network epoch, independent of the host's local clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Network {
     pub session: u64,

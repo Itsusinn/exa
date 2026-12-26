@@ -1,0 +1,9 @@
+[package]
+name = "exa-terrain-display"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exa-protocol = { path = "../protocol" }
+serde = { version = "1", features = ["derive"] }

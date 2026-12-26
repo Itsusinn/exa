@@ -148,12 +148,12 @@
 | --- | --- | --- |
 | 权威近区 | [选择器](crates/server/src/voxel/streaming/selection.rs)按当前脚点、已发列和剩余容量决定卸载、加载或等待，[流送](crates/server/src/voxel/streaming.rs)成功后才改订阅 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
 | 近区网格 | [Near](crates/client/src/presentation/near/scheduler.rs)按[局部快照](crates/client/src/presentation/neighborhood.rs)构建 CPU 网格或只重算植被。设备增删按占位外扩一格标记受影响段 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
-| 地形上传 | [帧预算](crates/native-client/src/terrain/upload.rs)允许首次尝试，已用时间小于 2 ms 时才允许第二次。每帧最多尝试一次远景上传。植被只更新原有近段，其余结果交给[显示层](crates/render-replay/src/coverage/upload.rs) | 满载时预检可否腾出空间，上传完成时才选定淘汰项。拒收时保留待传结果。空批次仍检查暂留期限。切换视图时按[快照](crates/render-replay/src/coverage/sync.rs)撤销或更换票据，校验失败保留原会话 |
+| 地形上传 | [帧预算](crates/native-client/src/terrain/upload.rs)允许首次尝试，已用时间小于 2 ms 时才允许第二次。每帧最多尝试一次远景上传。植被只更新原有近段，其余结果交给[显示层](crates/terrain-display/src/coverage/upload.rs) | 满载时预检可否腾出空间，上传完成时才选定淘汰项。拒收时保留待传结果。空批次仍检查暂留期限。切换视图时按[快照](crates/terrain-display/src/coverage/sync.rs)撤销或更换票据，校验失败保留原会话 |
 | 村庄储藏箱 | [权威列生成](crates/server/src/voxel/terrain/column.rs)只在整列未知时创建方块和[库存](crates/server/src/voxel/loot.rs)。打开和转移共用[箱子事务](crates/server/src/voxel/containers.rs)，检查世代、可达性及箱子和背包两个版本 | 搜空仍保存箱子，拆除后列仍已探索。同次服务端运行中保留已拆箱子的末次版本，原地重建从下一版开始。断线后旧会话请求失效 |
 | 远景生成 | [服务端调度](crates/server/src/network/distant.rs)持有批次和列占用记录。[选列](crates/server/src/voxel/distant/batch.rs)按玩家轮换并共享缓存补齐额度。[源列与瓦片缓存](crates/server/src/voxel/distant/cache.rs)各自按最近使用顺序、条数和字节预算淘汰 | 失败或部分返回都释放批次占用。地形编辑使源列和对应各级瓦片失效。临时预览不进入探索、碰撞和存档 |
 | 远景视图 | [服务端](crates/server/src/voxel/distant/dispatch.rs)按入队成功的视图和瓦片推进连接基线。[DistantCache](crates/client-core/src/distant.rs)只接受更新的有效视图，细瓦片进出目标集合时通知[近区遮蔽更新](crates/client-core/src/voxel/replication.rs) | 离开目标集合就停止取样。重新进入时即使原始数据仍在缓存，也须重新排队建网格 |
 | 远景网格 | [调度器](crates/client/src/distant.rs)通过单个 [MeshSlot](crates/client/src/distant/slot.rs) 执行 Idle → Building → Ready → Idle。[后台线程](crates/client/src/distant/worker.rs)只读任务数据并返回网格或取消回执 | 构建中失效先转 Cancelling 并等待回执。就绪后失效直接丢弃。会话代次、目标、数据修订和网格修订均有效时可跨视图复用。交付才清除待重建标记，空网格也可交付 |
-| 显示覆盖 | [覆盖选择](crates/render-replay/src/coverage/)与[显示缓存](crates/native-renderer/src/terrain.rs)区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。[计数](crates/render-replay/src/coverage/selection.rs)只认当前票据，包含空网格。无完整覆盖时单独报告比例 |
+| 显示覆盖 | [覆盖选择](crates/terrain-display/src/coverage/)与[显示缓存](crates/native-renderer/src/terrain.rs)区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。[计数](crates/terrain-display/src/coverage/selection.rs)只认当前票据，包含空网格。无完整覆盖时单独报告比例 |
 
 ## 调用方迁移
 

@@ -17,7 +17,7 @@
 | 物料与能量守恒、铺管事务 | process、server/src/voxel/industry | client/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
 | 首击捕获、失焦清键、UI 互斥、过期事件 | native-client/src、native-desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
 | 远景缓存、视图变更、网格取消与交付 | server/src/voxel/distant、client-core/src/distant、client/src/distant | [双端 QUIC](../../crates/client/tests/distant/stream.rs)让观察者保留待上传网格，另一人挖掘后检查旧结果丢弃、新结果交付、折返和重连。完整覆盖与重建另跑[原生专项](native-horizon.md#远景缓存重建与停服复读) |
-| 近远交接、负坐标接缝、几何与碰撞 | native-renderer、render-scene | render-capture 与 render-replay 验当前采集和重放，render-wgpu 专项验 Vulkan 像素 |
+| 近远交接、负坐标接缝、几何与碰撞 | [terrain-display](../../crates/terrain-display/)、native-client、native-renderer | render-capture 与 render-replay 核对录制和重放，render-scene 核验场景包，render-wgpu 单独回读固定场景 |
 | 脚本、打包与依赖层级 | scripts/ 下 Cargo script | 独立包和双窗口在目标桌面专项复核 |
 
 同一行为新增案例优先扩展主测数据表。仅当真实传输、窗口呈现或磁盘重开能发现独立故障时才复制流程。临时世界按用例隔离，跨进程验收保留编号、文件锁、身份与审计记录。禁止用提高超时或改成忽略测试掩盖默认路径失败。
@@ -151,7 +151,7 @@ Linux [补给与短休](../../crates/native-desktop/README.md#出生补给野果
 
 - 对照 `34ff2c1` 的原始选择器，取两侧世界边界、负坐标接缝和内部共 121 个中心，组合不同的已发列子集、过期列和九档容量，78,228 次选列结果一致。[近区回归](../../crates/server/src/voxel/streaming/selection.rs)保留逐列排序参考和等量换列反例。[远景回归](../../crates/server/src/voxel/distant/tests.rs)检查部分入队、连接换中心、轮换去重和共享缓存补齐额度。
 - [近区后台任务](../../crates/client/src/presentation/near/scheduler/tests.rs)与同步入口共用采样。以 `17c945a` 为基线，在 `9ee71b6` 上重跑 32 段完整网格和 32 次仅刷新植被的对照，覆盖负坐标、上下界、邻段缺失、跨列设备与细瓦片。包含 8,684 个锚点和 8 次设备影响的 10,437,788 字节记录一致。另检查设备跨越八段交点、段内平移及移除后的[刷新集合](../../crates/client/src/presentation/near/tests.rs)。
-- [显示层](../../crates/render-replay/tests/coverage.rs)分别在 `34ff2c1` 和 `0bf33cd` 跑两次会话、11 次中心设置和 99 步状态变化。切换、暂存、取消、重标记、迟到交接、覆盖与资源归属的 38,618,591 字节记录一致，安装 5,653 项，撤销后的迟到回调未安装任何一项。
+- [显示层](../../crates/terrain-display/tests/coverage.rs)分别在 `34ff2c1` 和 `0bf33cd` 跑两次会话、11 次中心设置和 99 步状态变化。切换、暂存、取消、重标记、迟到交接、覆盖与资源归属的 38,618,591 字节记录一致，安装 5,653 项，撤销后的迟到回调未安装任何一项。
 - 在同一台 Linux 主机交替执行新旧代码。独立选列探针以 `rustc -O` 编译，中心为 `[-7, -13]`，49 列已齐，队列余额 32，各测 10 轮，每轮 10 万次的耗时中位数从 128.97 ms 降至 11.03 ms。显示层使用开发构建，各 9 轮。300 次远景修订、300 次单段变更、392 次逐段确认的中位耗时分别从 191.42、195.80、135.32 ms 降至 90.04、110.98、73.82 ms。这些样本只计各自的 CPU 操作，不含网络和绘制。
 - 用 `9ee71b6` 的桌面端在 Linux Xvfb 下以虚拟输入和 Vulkan llvmpipe 回读。世界角落与离线漫游分别在第 108 和 65 帧完成，均为 16 列 128 段，见 `target/linux-r10/terrain-EgUQ0J7q/`。新建和重开同一沙盒分别在第 261 和 263 帧完成，均为 49 列 392 段，见 `target/linux-r10/terrain-VcXGV0Un/`。四次均无近区待传段，重开前后身份文件一致。新建和重开时覆盖 81/82,944 列，未测远景满覆盖、硬件显卡性能或 Windows 实机。
 - `9ee71b6` 通过工作区依赖基线、格式与严格 Clippy。工作区测试通过 2,529 项，原有 170 项继续忽略。逐名对照 `17c945a` 增加 25 项，无删除和新增忽略。脚本测试 21 项通过。独立重跑多人 QUIC 通过 32 项，4 项按原标记忽略。远景集成 4 项通过。Verus 验证 167 项，零错误，Vest 复用缓存通过。

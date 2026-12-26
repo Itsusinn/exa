@@ -67,10 +67,10 @@ RX 7900 XTX，Vulkan，驱动 32.0.31036.5004，Release。证据在本树 `targe
 
 ## 增量交接复验
 
-M10b 在相同视图内只重算受影响的 512 m 根。对照[覆盖与交接矩阵](test-matrix.md)，[显示缓存测试](../../crates/render-replay/tests/coverage.rs)覆盖父子到达组合、满槽替换、原始数据淘汰、等量卸载、回退容量及期限。[局部与全量对照](../../crates/render-replay/src/coverage/selection/incremental.rs)从相同的旧活动集合重算每步选择，检查负坐标、跨四根编辑、折返及第四子到达时的切换。仍需扫描驻留表，对外接口保留完整快照。
+M10b 在相同视图内只重算受影响的 512 m 根。对照[覆盖与交接矩阵](test-matrix.md)，[显示缓存测试](../../crates/terrain-display/tests/coverage.rs)覆盖父子到达组合、满槽替换、原始数据淘汰、等量卸载、回退容量及期限。[局部与全量对照](../../crates/terrain-display/src/coverage/selection/incremental.rs)从相同的旧活动集合重算每步选择，检查负坐标、跨四根编辑、折返及第四子到达时的切换。仍需扫描驻留表，对外接口保留完整快照。
 
 ```powershell
-cargo +stable test --offline --locked --jobs 2 -p exa-render-replay --release --test coverage streamed_forest_publishes_each_ticket_once_without_losing_area -- --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-terrain-display --release --test coverage streamed_forest_publishes_each_ticket_once_without_losing_area -- --exact --test-threads=1 --nocapture
 ```
 
 上面的 CPU 样例逐次增加森林的 581 块，穿插 392 个近段，统计 `sync` 和 `complete` 调用累计时间，排除快照克隆、网格构建和绘制。旧版一次为 67.30、48.83 ms，改后两次为 15.99、24.04 ms 和 15.48、23.78 ms。时间只作观察，不作通过条件。

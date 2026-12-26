@@ -32,6 +32,7 @@ enum Layer {
     View,
     Loopback,
     Desktop,
+    Replay,
     Capture,
     Scene,
     Comparison,
@@ -48,7 +49,7 @@ impl Layer {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
     layer: Layer,
@@ -187,8 +188,7 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
             }
         }
     }
-    // Walk resolved package IDs so registry patches and indirect paths cannot
-    // hide an authority behind an otherwise permitted dependency.
+    // Check resolved paths too, including build dependencies and registry patches.
     let graph: BTreeMap<_, _> = meta
         .resolve
         .nodes
@@ -197,7 +197,9 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
         .collect();
     for id in &meta.workspace_members {
         let name = &by_id[id].name;
-        let isolated = policy.get(name).is_some_and(|r| r.layer.client());
+        let source = policy.get(name).map(|r| r.layer);
+        let isolated = source.is_some_and(Layer::client);
+        let runtime = source.is_some_and(|l| l <= Layer::Desktop);
         let mut stack = vec![id];
         let mut visited = BTreeSet::new();
         while let Some(current) = stack.pop() {
@@ -215,7 +217,10 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
                 let layer = policy.get(&package.name).map(|r| r.layer);
                 let authority = matches!(package.name.as_str(), "exa-server" | "exa-local-server")
                     || matches!(layer, Some(Layer::Authority | Layer::Loopback));
-                if layer == Some(Layer::TestSupport) || (isolated && authority) {
+                if layer == Some(Layer::TestSupport)
+                    || (runtime && layer.is_some_and(|l| l > Layer::Desktop))
+                    || (isolated && authority)
+                {
                     errors.push(format!("{name}: production tree reaches {}", package.name));
                 }
             }
@@ -231,6 +236,33 @@ fn check(meta: &Metadata, policy: &Policy, base: Option<&Policy>) -> Vec<String>
         }
     }
     errors
+}
+
+// Before the split the controller used only the display portion of replay.
+// Translate that specific historical edge, never the policy under review.
+fn split_legacy_replay(base: &mut Policy) {
+    const REPLAY: &str = "exa-render-replay";
+    const DISPLAY: &str = "exa-terrain-display";
+    if base.contains_key(DISPLAY)
+        || !base.get(REPLAY).is_some_and(|r| {
+            r.layer == Layer::Rules && r.normal == ["exa-protocol"] && r.edges().count() == 1
+        })
+    {
+        return;
+    }
+    let Some(edge) = base
+        .get_mut("exa-native-client")
+        .filter(|r| r.layer == Layer::Controller)
+        .and_then(|r| r.normal.iter_mut().find(|dep| *dep == REPLAY))
+    else {
+        return;
+    };
+    *edge = DISPLAY.into();
+    let replay = base.get_mut(REPLAY).unwrap();
+    let display = replay.clone();
+    replay.layer = Layer::Replay;
+    replay.normal.push(DISPLAY.into());
+    base.insert(DISPLAY.into(), display);
 }
 
 fn base_policy(root: &Path, revision: &str) -> Result<Option<Policy>> {
@@ -250,7 +282,9 @@ fn base_policy(root: &Path, revision: &str) -> Result<Option<Policy>> {
         return Ok(None);
     }
     let data = git(&["show", &format!("{commit}:scripts/layers.json")])?;
-    Ok(Some(serde_json::from_slice(&data)?))
+    let mut base = serde_json::from_slice(&data)?;
+    split_legacy_replay(&mut base);
+    Ok(Some(base))
 }
 
 fn main() -> Result {
@@ -478,12 +512,21 @@ mod tests {
                 kind: Some("build".into()),
             }],
         });
-        assert_eq!(
-            check(&meta, &policy, None),
-            [
-                "exa-client: production tree reaches exa-fixture",
-                "exa-model: production tree reaches exa-fixture",
-            ]
-        );
+        for layer in [
+            Layer::TestSupport,
+            Layer::Replay,
+            Layer::Capture,
+            Layer::Scene,
+            Layer::Comparison,
+        ] {
+            policy.get_mut("exa-fixture").unwrap().layer = layer;
+            assert_eq!(
+                check(&meta, &policy, None),
+                [
+                    "exa-client: production tree reaches exa-fixture",
+                    "exa-model: production tree reaches exa-fixture",
+                ]
+            );
+        }
     }
 }

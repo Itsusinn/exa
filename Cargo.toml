@@ -11,6 +11,7 @@ members = [
     "crates/client",
     "crates/catalog",
     "crates/local-server",
+    "crates/terrain-display",
     "crates/native-client",
     "crates/native-ui",
     "crates/native-renderer",

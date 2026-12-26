@@ -1,6 +1,6 @@
-# exa-render-replay 地形显示与轨迹 v3
+# exa-render-replay 离线轨迹 v3
 
-[正式客户端](../native-client/src/terrain.rs)与[场景编译器](../render-scene/src/compiler/mod.rs)共用 [Display](src/coverage/mod.rs) 决定近远景覆盖、网格交接和资源退役。实时显示直接使用协议中的瓦片层级，不读取离线轨迹。GPU 资源由宿主管理。
+本包为离线工具提供轨迹和检查点。近远景覆盖与资源交接由 [terrain-display](../terrain-display/README.md) 实现。保留 `exa_render_replay::coverage` 与 `exa_render_replay::Coverage` 供原有工具使用。
 
 离线回放先按 [v3 录制格式](src/recording.rs)校验相机和世界事件，再由独立的 [Playback](src/playback.rs) 按步推进。录制格式固定视距、步幅和时钟频率，加载时检查它们与当前运行时是否匹配。
 
@@ -54,7 +54,7 @@ UTF-8 JSON 字段见 [Recording](src/recording.rs)，版本反例见[身份测�
 
 [R10-B2](../render-scene/README.md) 已将下述逐步调用集中到离线编译器。wgpu 读取场景包，按资源完成通知执行逐批交接。下文说明直接使用 B1 的接口，回放计划不能证明宿主已完成上传或显示。
 
-每个回放实例持有一份 [Display](src/coverage/mod.rs)、[A2 Scene 和 Mesher](../render-capture/README.md) 及按 `Ticket` 索引的资源表。宿主在每次 `Frame` 调用一次 `scene.advance(frame.tick)` 后，按事件顺序同步。检查点等待期间只处理任务、交接和计时。下列片段使用 A2 的类型，时间取本次运行的单调毫秒，地形坐标为段的米制原点。
+每个回放实例持有一份 [Display](../terrain-display/src/coverage/mod.rs)、[A2 Scene 和 Mesher](../render-capture/README.md) 及按 `Ticket` 索引的资源表。宿主在每次 `Frame` 调用一次 `scene.advance(frame.tick)` 后，按事件顺序同步。检查点等待期间只处理任务、交接和计时。下列片段使用 A2 的类型，时间取本次运行的单调毫秒，地形坐标为段的米制原点。
 
 ```rust
 use exa_render_replay::coverage::{Display, Network, Snapshot, Ticket, Version, Work};
@@ -113,12 +113,7 @@ let report = display.report(Work {
 - 当前细结果因满槽延期时，`batch.prioritize` 提示能接手的已收粗叶。A2 只公开 `take_distant`，可保留延后的 CPU 结果并继续有界领取，准备好粗叶后再次查 `uploads`。此提示不会改变生产网格器的派发顺序。粗块未完成时保持全部活动覆盖，不能提前回收。若缺少可进展的输入，超时报告部分结果。生产网格器的单就绪槽与宿主待传表分开统计。
 - `report.level` 为 `Some` 且达到当前要求后，宿主才能用该级别确认检查点。计入全部外部待处理任务，检查 `far.error()`，出错或超时停止该轮。完整面积可早于全量交接，`uploaded` 含仍驻留的旧版，`outdated` 统计已收到却缺少对应双修订的目标。活跃旧版可托底，退出可见集合后水位阻止复活。回退段不计完整面积。
 
-**验证范围。** [原生测试](tests/coverage.rs) 使用生产计划和可控的完成通知。运行 `cargo +stable test --locked -p exa-render-replay --jobs 2`。显示驻留最多 1536 块，展开顶点上限为细块 24576、粗块 4096、总计 1536 × 24576。回退最多 96 段、300000 顶点，超过 3000 ms 才过期。原始体积另按协议 1536 块、48 MiB 校验，库不持有体积字节。测试范围如下。
-
-- [快照同步](src/coverage/sync.rs)先校验视图、近段坐标、原始瓦片和总字节数。新会话通过校验才释放原会话。只有远景变化时，若视图相同、近段集合未变且无脏段，沿用近段票据。视图换代时仍检查全部待交接票据。
-- 视图换代时全树重选，视图内按新修订、近段撤换和本批交接涉及的 512 m 根局部重选。没有受影响的根仍检查回退过期时间。保留全表筛选和面积核算，未复刻脚本的紧凑轮询或引擎节点。[逐步对照](src/coverage/selection/incremental.rs)用每次变更前的可见集合全量重算，核对完整根、覆盖列、活动集合和驻留时间戳。[实测](../../docs/r10/native-horizon.md#增量交接复验)另列 CPU 样例和联网回读。
-- [上传确认](src/coverage/upload.rs)只接受与当前原始数据一致的新交接。瓦片退出原始缓存且不再驻留时，删除该瓦片的修订记录。已驻留结果可领先后到的较旧元数据。近段脏通知生成新票据，隐藏列等编辑完成才接手。越出新根集合的回退立即释放。
-- 满槽用多次合法移动填充，池满后同原点经近段重新交接再卸载。测试不验证 A2 实采工作负载、生产单槽调度耗时、GPU 绘制、资源物理释放或图像一致性。当前桌面入口需独立验收。
+显示预算、上传顺序和局部重选的对照测试见 [terrain-display](../terrain-display/README.md#验证)。
 
 ## 样例出处与实采缺口
 

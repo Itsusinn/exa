@@ -802,9 +802,9 @@ dependencies = [
  "exa-industry-fixtures",
  "exa-local-server",
  "exa-protocol",
- "exa-render-replay",
  "exa-simulation",
  "exa-snapshot-fixtures",
+ "exa-terrain-display",
  "serde",
  "serde_json",
 ]
@@ -896,6 +896,7 @@ name = "exa-render-replay"
 version = "0.1.0"
 dependencies = [
  "exa-protocol",
+ "exa-terrain-display",
  "serde",
  "serde_json",
 ]
@@ -973,6 +974,14 @@ name = "exa-snapshot-fixtures"
 version = "0.1.0"
 dependencies = [
  "exa-protocol",
+]
+
+[[package]]
+name = "exa-terrain-display"
+version = "0.1.0"
+dependencies = [
+ "exa-protocol",
+ "serde",
 ]
 
 [[package]]

@@ -1,4 +1,5 @@
-use exa_render_replay::{coverage::*, distant_plan, Coverage};
+use exa_protocol::distant_plan;
+use exa_terrain_display::{coverage::*, Coverage};
 use std::collections::BTreeSet;
 
 fn snapshot(center: [i32; 2], epoch: u64) -> Snapshot {

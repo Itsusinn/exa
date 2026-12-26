@@ -72,7 +72,7 @@ dev 最慢一轮比最快多 2.294 s，远段在 22.122–24.401 s 之间，dev2
 | 接纳远块 | 1,293 | 1,293 | 0 | 6,576,510 | 271,829,080 | 213,742,272 |
 | 重复远块 | 277 | 0 | 0 | 797,568 | 0 | 0 |
 
-实际远块交付 **1,570** 件、7,374,078 个展开顶点，481 件步幅变粗，其中 379 件形成新资源。无 stale、Mesher.discarded 或尾部轮询。每个重复结果都能在步前尚未释放的 ID 中找到同会话、同位置、同原步幅和两修订一致的远块，旧网络 epoch 早 2–9 代，有效步幅与顶点数也相同。[原始缓存](../../crates/client-core/src/distant.rs)会把重新进入计划的已有块标脏，因为显示端可能已淘汰它。[Display](../../crates/render-replay/src/coverage/upload.rs)保留了这批版本，在收到计算结果后拒绝重复暂存。保留了这一行为。不能据此直接跳过所有重入。
+实际远块交付 **1,570** 件、7,374,078 个展开顶点，481 件步幅变粗，其中 379 件形成新资源。无 stale、Mesher.discarded 或尾部轮询。每个重复结果都能在步前尚未释放的 ID 中找到同会话、同位置、同原步幅和两修订一致的远块，旧网络 epoch 早 2–9 代，有效步幅与顶点数也相同。[原始缓存](../../crates/client-core/src/distant.rs)会把重新进入计划的已有块标脏，因为显示端可能已淘汰它。[Display](../../crates/terrain-display/src/coverage/upload.rs)保留了这批版本，在收到计算结果后拒绝重复暂存。保留了这一行为。不能据此直接跳过所有重入。
 
 地形合计编码 730,074,056 B，追加 592,869,544 B。598 个非空新资源全部复用已编码表面，15 个部分复用。命中去重仍先编码和求摘要。工业另加 6 个资源、38 个表面、1,789,312 B。去重后有 2,350 个固体表面、433 个水体表面，连同工业共 2,821 个表面。
 
@@ -186,10 +186,10 @@ dev 最慢一轮比最快多 2.294 s，远段在 22.122–24.401 s 之间，dev2
 
 - [B2 编译器](../../crates/render-scene/src/compiler/mod.rs)在一个进程内从空 Planner 开始。全程使用同一游标、Playback、单槽 Mesher、Display、几何缓冲与表面缓存。每次启动重新解码、计算和写出。冷指进程内首次到达，不清 Windows 文件缓存，不固定频率、核或后台负载。复跑编号不表示继承前一轮网格。每步收完 CPU 网格再分批，不受实窗每帧调度预算约束。
 - 全部时间取 Instant 经过时间，包含抢占。保留旧微秒字段，按区间截断。新增纳秒字段表达单位，计时分辨率可更粗。计时调用、统计结构分配和索引记账有开销，未从读数扣除。各段之和与外层存在循环、校验、表操作、输出及取整差额。**以下子项嵌套于父项**。
-- `load_us` 含路径、目录和 A2、A3 读入验证。capture_ns 包含 [Dataset::load](../../crates/render-capture/src/dataset.rs) 逐文件读取、摘要与路线重建检查，gallery_load_ns 包括两次 sidecar 读取与画廊加载验证。没有拆出物理存储延迟。每步 `total_us` 起于 Scene::advance 前，包含 decode_us 的消息解码、应用、编辑前后与状态校验。sync_ns 包含重连重置、脏段提取、快照、[Display::sync](../../crates/render-replay/src/coverage/mod.rs)、优先级和释放。Playback 前进和相机组装在步外。
+- `load_us` 含路径、目录和 A2、A3 读入验证。capture_ns 包含 [Dataset::load](../../crates/render-capture/src/dataset.rs) 逐文件读取、摘要与路线重建检查，gallery_load_ns 包括两次 sidecar 读取与画廊加载验证。没有拆出物理存储延迟。每步 `total_us` 起于 Scene::advance 前，包含 decode_us 的消息解码、应用、编辑前后与状态校验。sync_ns 包含重连重置、脏段提取、快照、[Display::sync](../../crates/terrain-display/src/coverage/mod.rs)、优先级和释放。Playback 前进和相机组装在步外。
 - [jobs](../../crates/render-scene/src/compiler/timing.rs) 按实际收集顺序记录。近景 near_us 含待算列表、逐段 [terrain_chunk](../../crates/client/src/presentation.rs) 调用和暂存。远景 distant_us 从进入排空循环到退出校验。每项 delivery_ns 从本步远段起点或前一结果记账后到本次 take 返回后，含当前任务查找、投递、等待、取回和循环检查。polls.take_ns 累加所有 Scene::take_distant 调用，calls 包含成功项，None 才请求 sleep 200 µs，按调用前后实测累计 sleep_ns，另记次数与最长一次。尾部没有产出结果的轮询计入 tail。discarded 是 Mesher 自己的丢弃增量。两类 stage_ns 均计入 Display 暂存和 pending 插入或拒绝，远景含票据转换。outcome 区分 staged、duplicate、stale。
 - [生产 Mesher](../../crates/client/src/distant.rs) 的 worker 与上述主线程区间重叠。不能用 distant_us 减 sleep 或 take 推算 worker CPU，也不能把独立 build 加回编译墙钟。独立[忽略测试](../../crates/client/src/distant/r10.rs)在另一个新进程按同一 A2 步边界调用 Client3d::apply，逐步核对完整 dirty 集合，按实际交付顺序匹配 session、epoch、位置、步幅和两项修订，复用对应 blocks，直接计时私有 build（含超预算后的粗化重试），返回后校验键、有效步幅和展开顶点数。串行、无取消、无队列，计时不含消息应用、Arc 克隆、检查、结果网格释放和打印。没有比较逐顶点属性，执行线程、缓存和分配生命周期与后台流程不同。
-- `plan_pack_us` 含每批 admit_ns 的准入、排序与截断，publish_ns 的 [complete](../../crates/render-replay/src/coverage/upload.rs)、选层与释放，snapshot_ns 的可见、回退和覆盖快照，gallery_ns 的独立画廊装配，以及每步末 gate_report_ns。画廊专批的准入与发布字段置零。每个已交接地形任务的 [encoding.terrain_ns](../../crates/render-scene/src/compiler/geometry.rs) 含分水面、四角恢复、线性化、编码、表面哈希、去重、写入内存缓冲及原网格释放。surface_hash_ns 是其中一部分。encoded_bytes 是去重前编码量，new_bytes 是追加量。未接纳项 id 为空且无编码，空网格有 id 且照常交接。
+- `plan_pack_us` 含每批 admit_ns 的准入、排序与截断，publish_ns 的 [complete](../../crates/terrain-display/src/coverage/upload.rs)、选层与释放，snapshot_ns 的可见、回退和覆盖快照，gallery_ns 的独立画廊装配，以及每步末 gate_report_ns。画廊专批的准入与发布字段置零。每个已交接地形任务的 [encoding.terrain_ns](../../crates/render-scene/src/compiler/geometry.rs) 含分水面、四角恢复、线性化、编码、表面哈希、去重、写入内存缓冲及原网格释放。surface_hash_ns 是其中一部分。encoded_bytes 是去重前编码量，new_bytes 是追加量。未接纳项 id 为空且无编码，空网格有 id 且照常交接。
 - `through_write_us` 从编译开始至写完 geometry.bin 与 scene.json。另列 close、完整几何哈希、三角形统计、清单编码和两文件写入，geometry_write_ns 含释放缓冲，不保证持久落盘。之后才计算 scene_hash_ns、序列化并写 cpu.json、写摘要 sidecar，后两项耗时见 stdout。进程启动、自动重读核验与额外 verify 均在外。计时仅进 cpu.json 与日志。
 
 ## 给 E 的边界

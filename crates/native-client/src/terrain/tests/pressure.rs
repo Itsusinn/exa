@@ -1,5 +1,5 @@
 use super::*;
-use exa_render_replay::coverage::MAX_NODES;
+use exa_terrain_display::coverage::MAX_NODES;
 
 fn fine(x: i32, z: i32) -> Tile {
     Tile {

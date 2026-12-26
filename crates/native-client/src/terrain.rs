@@ -6,8 +6,8 @@ use exa_client::{
     presentation::near::{AnchorOcclusion, Near, Output, SolidFaces},
     session::{Model, Session},
 };
-use exa_render_replay::coverage::{Display, Snapshot, Version};
-pub use exa_render_replay::{
+use exa_terrain_display::coverage::{Display, Snapshot, Version};
+pub use exa_terrain_display::{
     coverage::{Changes, Network, Report, Resident, Section, Ticket, Work},
     Coverage,
 };
