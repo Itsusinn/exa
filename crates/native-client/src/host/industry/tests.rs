@@ -69,6 +69,23 @@ fn preview_follows_shared_rotation_and_configured_geometry() {
 }
 
 #[test]
+fn switching_from_tee_to_rack_keeps_only_raw_axis_two() {
+    let mut h = scene(Kind::Tee);
+    for raw in [1, 2, 5, 11] {
+        h.session.model.inventory.slots[0] = Some(stack(Kind::Tee, 1));
+        h.session.equipment_axis = raw;
+        assert_eq!(h.build_view(AIM).axis, raw);
+        h.session.model.inventory.slots[0] = Some(stack(Kind::PipeRack, 1));
+        let rack = h.build_view(AIM);
+        let expected = if raw == 2 { 2 } else { 0 };
+        assert_eq!(rack.axis, expected);
+        assert_eq!(rack.preview.unwrap().device.axis, expected);
+        rotate(&mut h.session);
+        assert_eq!(h.build_view(AIM).axis, 2 - expected);
+    }
+}
+
+#[test]
 fn actor_occlusion_hides_device_captions_without_changing_build_previews() {
     use crate::inventory::Target;
     let mut h = scene(Kind::Pipe);

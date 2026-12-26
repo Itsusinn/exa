@@ -86,20 +86,12 @@ fn tank(kind: Option<Kind>) -> bool {
     matches!(kind, Some(Kind::Tank | Kind::Vessel))
 }
 
-fn axis(kind: Kind, raw: u8) -> u8 {
-    if kind == Kind::PipeRack && raw != 2 {
-        0
-    } else {
-        raw % kind.axis_count()
-    }
-}
-
 fn rotate(session: &mut Session) {
     let Some(kind) = session.selected_equipment() else {
         return;
     };
     if kind.axis_count() > 1 {
-        let current = axis(kind, session.equipment_axis);
+        let current = session.placement_axis(kind);
         session.equipment_axis = if kind == Kind::PipeRack {
             2 - current
         } else {
@@ -224,7 +216,7 @@ impl Host {
                 column: s.column_design.clone(),
             },
             selected,
-            axis: selected.map_or(0, |kind| axis(kind, s.equipment_axis)),
+            axis: selected.map_or(0, |kind| s.placement_axis(kind)),
             quantity: m.inventory.slots[usize::from(slot)]
                 .as_ref()
                 .map_or(0, |entry| entry.quantity),
