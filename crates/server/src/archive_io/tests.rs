@@ -44,9 +44,61 @@ fn current_archive_layout_alignment_and_exclusive_creation() {
 }
 
 #[test]
-fn failed_writes_remove_only_the_new_file_and_allow_immediate_retry() {
-    use std::io::Write;
+fn small_checkpoint_files_reopen_together_and_zeroed_files_are_rejected() {
+    let dir = directory();
+    let files =
+        [(b"DNGREG01", 328), (b"DNGIND08", 304), (b"DNGFRT01", 228)].map(|(magic, length)| {
+            let path = dir.path().join(format!("{length}.rkyv"));
+            let payload: Vec<_> = (0..=255u8).cycle().take(length - HEADER).collect();
+            write_new(&path, magic, &payload).unwrap();
+            (path, magic, payload)
+        });
+    for (path, magic, payload) in files {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        check_direct_read(&path, magic, &payload);
+        assert_eq!(
+            MappedArchive::open(&path, magic).unwrap().payload(),
+            payload
+        );
+        let zeros = vec![0; HEADER + payload.len()];
+        fs::write(&path, &zeros).unwrap();
+        let err = MappedArchive::open(&path, magic).err().unwrap();
+        assert_eq!(err.to_string(), "invalid archive magic");
+        assert_eq!(fs::read(&path).unwrap(), zeros);
+    }
+}
 
+// A cached read succeeded even when the Linux NTFS driver returned zeros
+// for a direct read of the same small checkpoint after mmap flush and fsync.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn check_direct_read(path: &Path, magic: &[u8; 8], payload: &[u8]) {
+    use std::io::{ErrorKind, Read};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const O_DIRECT: i32 = 0o40000; // Linux x86-64
+    #[repr(align(4096))]
+    struct Block([u8; 4096]);
+
+    let mut block = Block([0; 4096]);
+    let read = File::options()
+        .read(true)
+        .custom_flags(O_DIRECT)
+        .open(path)
+        .and_then(|mut file| file.read(&mut block.0));
+    let n = match read {
+        Err(e) if matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {
+            eprintln!("Direct I/O unavailable on test filesystem: {e}");
+            return;
+        }
+        result => result.unwrap(),
+    };
+    assert_eq!(n, HEADER + payload.len());
+    archive::decode(&block.0[..n], magic).unwrap();
+    assert_eq!(&block.0[HEADER..n], payload);
+}
+
+#[test]
+fn failed_writes_remove_only_the_new_file_and_allow_immediate_retry() {
     let dir = directory();
     let sentinel = dir.path().join("previous.rkyv");
     fs::write(&sentinel, b"keep").unwrap();

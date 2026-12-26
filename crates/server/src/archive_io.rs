@@ -4,31 +4,17 @@ use exa_codec::archive::{self, Error, HEADER};
 use anyhow::{Context, Result};
 use std::{
     fs::{File, OpenOptions},
+    io::Write,
     path::Path,
 };
 
 pub(crate) fn write_new(path: &Path, magic: &[u8; 8], bytes: &[u8]) -> Result<()> {
-    /* Validate before creating a file and compute the checked size only once.
-     * Origin Rust:
-     * anyhow::ensure!(bytes.len() as u64 + HEADER as u64 <= MAX_BYTES, "archive too large");
-     */
-    let (header, length) = archive::encode(magic, bytes.len()).context("archive too large")?;
-    create_and_write(path, |file| {
-        /* Reuse the size checked by the encoder.
-         * Origin Rust: file.set_len((HEADER + bytes.len()) as u64)?;
-         */
-        file.set_len(length)?;
-        // Newly created exclusive file; no writer/map is retained by the caller.
-        let mut map = unsafe { memmap2::MmapOptions::new().map_mut(&file)? };
-        /* Copy only the Vest prefix before writing the payload directly to the map.
-         * Origin Rust:
-         * map[..8].copy_from_slice(magic);
-         * map[8..HEADER].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
-         */
-        map[..HEADER].copy_from_slice(&header);
-        map[HEADER..].copy_from_slice(bytes);
-        map.flush()?;
-        drop(map);
+    let (header, _) = archive::encode(magic, bytes.len()).context("archive too large")?;
+    create_and_write(path, |mut file| {
+        // Small NTFS files may be resident. Avoid relying on writable mmap
+        // writeback for their contents. Sync before publishing the manifest.
+        file.write_all(&header)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         Ok(())
     })
@@ -43,7 +29,7 @@ fn create_and_write(path: &Path, write: impl FnOnce(File) -> Result<()>) -> Resu
         options.share_mode(0);
     }
     let file = options.open(path)?;
-    // The writer drops its map and file before cleanup. Under the world lock
+    // The writer drops its file before cleanup. Under the world lock
     // this path is ours until a successful return hands it to the caller.
     write(file).inspect_err(|write_error| {
         if let Err(error) = std::fs::remove_file(path) {
