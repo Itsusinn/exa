@@ -46,7 +46,7 @@ cargo +stable clippy --locked --jobs 2 @render --all-targets --all-features -- -
 cargo +stable test --locked --jobs 2 @render --all-targets --all-features -- --test-threads=1
 ```
 
-检查每组 `test result`，重复项不累加。[依赖规则](../../AGENTS.md#依赖检查)要求三个分包即使开启全部特性也不引入 `exa-server` 或 `exa-local-server`，桌面应经 `exa-local-server` 引入同一权威服。独立服不依赖窗口或 GPU。核对[单人](../../crates/local-server/tests/singleplayer.rs)的取消、锁档、保存与重开，以及[多人](../../crates/client/tests/multiplayer.rs)的证书与旧协议拒绝。[形式化检查](../../verification/README.md) `just verus`、`just vest` 分别记账。
+检查每组 `test result`，重复项不累加。[依赖规则](../../AGENTS.md#依赖检查)要求三个分包即使开启全部特性也不引入 `exa-server` 或 `exa-local-server`，桌面应经 `exa-local-server` 引入同一权威服。独立服不依赖窗口或 GPU。核对[单人](../../crates/local-server/tests/singleplayer.rs)的取消、锁档、保存与重开，以及[多人](../../crates/client/tests/multiplayer/transport.rs)的证书与旧协议拒绝。[形式化检查](../../verification/README.md) `just verus`、`just vest` 分别记账。
 
 [发布工作流](../../.github/workflows/release.yml)检查原生构建、工作区测试、脚本、发布包及独立服启动保存。[验证工作流](../../.github/workflows/verus.yml)检查分层、分包构建、单人回环、Verus、Vest 和选定原生测试。整套 R10 特性、采集、GPU 和实窗仍需专项验收。
 

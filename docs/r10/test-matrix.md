@@ -29,7 +29,7 @@
 
 [工业夹具](../../crates/industry-fixtures/src/lib.rs)向求解器、权威服和 QUIC 测试提供相同的回流塔与工艺单元布局。设备编号、端口与偏移在夹具层验证，各调用方保留自己的求解、存档和网络断言。[原生夹具](../../crates/host-fixtures/src/lib.rs)负责为各测试创建独立目录，供双端测试共用回环服，并核对单次使用的供水存档。生产包通过开发依赖使用这两组夹具。
 
-[村镇容器争用](../../crates/client/tests/multiplayer.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
+[村镇容器争用](../../crates/client/tests/multiplayer/storage.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
 
 ### 专项入口
 
