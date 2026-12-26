@@ -32,6 +32,39 @@ fn world_in(mode: GameMode) -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     (w, rx)
 }
 
+fn reload(w: &VoxelWorld, dir: &Path) -> VoxelWorld {
+    let path = dir.join("world3d.bin");
+    w.save(&path).unwrap();
+    VoxelWorld::load(&path).unwrap()
+}
+
+fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
+    InventoryEntry {
+        item_id: item_id.into(),
+        instance: None,
+        quantity,
+    }
+}
+
+fn chest(position: [i32; 3], revision: u64, items: Vec<InventoryEntry>) -> ContainerSnapshot {
+    ContainerSnapshot {
+        position,
+        revision,
+        items,
+    }
+}
+
+#[track_caller]
+fn received_chunk(message: ServerMessage, expected_origin: [i32; 3], context: &str) -> Grid {
+    let ServerMessage::Chunk3d { origin, blocks } = message else {
+        panic!("{context}: {message:?}");
+    };
+    assert_eq!(origin, expected_origin);
+    let mut map = Grid::unknown();
+    assert!(map.apply_chunk(origin, &blocks));
+    map
+}
+
 fn command(w: &VoxelWorld, place: bool) -> BlockEdit {
     let p = &w.players[&1];
     let hit = target_block(&w.terrain, p.character.body.position, 0.0, 0.0).unwrap();
@@ -78,14 +111,7 @@ fn chest_removal_and_rebuild_only_publish_after_all_checks() {
     let pos = [10, 2, 7];
     let last = i64::MAX as u64;
     w.terrain.set(pos, CHEST);
-    w.containers.insert(
-        pos,
-        ContainerSnapshot {
-            position: pos,
-            revision: last - 1,
-            items: vec![],
-        },
-    );
+    w.containers.insert(pos, chest(pos, last - 1, vec![]));
     let (tx, _peers) = mpsc::channel(64);
     for id in [2, 3] {
         w.register_at(id, tx.clone(), [id as f32 + 8., 1., 9.])
@@ -130,8 +156,7 @@ fn chest_removal_and_rebuild_only_publish_after_all_checks() {
     assert!(w.dirty_chunks.contains(&Grid::origin(pos)));
     assert!(w.current_revision(LOCAL_TILE) > removed);
     assert!(!w.retired_chests.contains_key(&pos));
-    assert_eq!(w.containers[&pos].revision, last);
-    assert!(w.containers[&pos].items.is_empty());
+    assert_eq!(w.containers[&pos], chest(pos, last, vec![]));
 
     w.tick += 6;
     w.edit_block(1, command(&w, false));
@@ -165,25 +190,15 @@ fn placement_diagnostics_follow_admission_target_slot_ground_and_chest_order() {
     edit.slot = 0;
     reject_unchanged(&mut w, &edit, "当前快捷栏为空。");
 
-    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
-        item_id: w.registry.block_item_id(CHEST).unwrap().into(),
-        instance: None,
-        quantity: 2,
-    });
+    let item_id = w.registry.block_item_id(CHEST).unwrap();
+    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(stack(item_id, 2));
     w.ground.items_for_test_mut().push(GroundItem3d {
         id: 1,
         position: [10.5, 2., 8.5],
         item_id: FIELD_SUPPLIES.into(),
         instance: None,
     });
-    w.containers.insert(
-        pos,
-        ContainerSnapshot {
-            position: pos,
-            revision: 1,
-            items: vec![],
-        },
-    );
+    w.containers.insert(pos, chest(pos, 1, vec![]));
     reject_unchanged(&mut w, &edit, "请先拾取放置位置的物品。");
     w.ground.items_for_test_mut().clear();
     reject_unchanged(&mut w, &edit, "箱子位置冲突。");
@@ -191,9 +206,9 @@ fn placement_diagnostics_follow_admission_target_slot_ground_and_chest_order() {
     w.edit_block(1, edit);
     let p = &w.players[&1];
     assert!(p.actions.container_error.is_empty());
-    assert_eq!(p.character.inventory.slots[0].as_ref().unwrap().quantity, 1);
+    assert_eq!(p.character.inventory.slots[0], Some(stack(item_id, 1)));
     assert_eq!(p.pending_sounds(), 1);
-    assert_eq!(w.containers[&pos].revision, 1);
+    assert_eq!(w.containers[&pos], chest(pos, 1, vec![]));
 }
 
 #[test]
@@ -222,11 +237,7 @@ fn static_hit_behind_a_vehicle_cannot_authorize_or_expose_slot_errors() {
         support
     );
     reject_unchanged(&mut w, &edit, "目标太远或被遮挡。");
-    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
-        item_id: "exa:stone".into(),
-        instance: None,
-        quantity: 1,
-    });
+    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(stack("exa:stone", 1));
     reject_unchanged(&mut w, &edit, "目标太远或被遮挡。");
     edit.place = false;
     reject_unchanged(&mut w, &edit, "目标太远或被遮挡。");
@@ -239,20 +250,13 @@ fn static_hit_behind_a_vehicle_cannot_authorize_or_expose_slot_errors() {
 #[test]
 fn exhausted_edit_deadline_preserves_terrain_and_inventory_until_a_valid_retry() {
     let (mut w, _rx) = world();
-    let before = w.players[&1].character.inventory.clone();
-    let dirty = w.dirty_chunks.clone();
     let edit = command(&w, false);
-    let target = edit.target;
-    let block = edit.expected;
     w.tick = u64::MAX - 5;
-    w.edit_block(1, edit);
+    reject_unchanged(&mut w, &edit, "操作时间已耗尽。");
     let p = &w.players[&1];
-    assert_eq!(p.actions.container_error, "操作时间已耗尽。");
     assert_eq!(p.actions.edit_after, 0);
     assert_eq!(p.pending_sounds(), 0);
-    assert_eq!(p.character.inventory, before);
-    assert_eq!(w.terrain.get(target), block);
-    assert_eq!(w.dirty_chunks, dirty);
+    assert_eq!(w.terrain.get(edit.target), edit.expected);
 
     w.tick = u64::MAX - 6;
     w.edit_block(1, command(&w, false));
@@ -260,9 +264,9 @@ fn exhausted_edit_deadline_preserves_terrain_and_inventory_until_a_valid_retry()
     assert!(p.actions.container_error.is_empty());
     assert_eq!(p.actions.edit_after, u64::MAX);
     assert_eq!(p.pending_sounds(), 1);
-    assert_eq!(p.character.inventory.revision, before.revision + 1);
-    assert_eq!(w.terrain.get(target), AIR);
-    assert!(w.dirty_chunks.contains(&Grid::origin(target)));
+    assert_eq!(p.character.inventory.revision, edit.inventory_revision + 1);
+    assert_eq!(w.terrain.get(edit.target), AIR);
+    assert!(w.dirty_chunks.contains(&Grid::origin(edit.target)));
 }
 
 #[test]
@@ -334,15 +338,12 @@ fn negative_coordinate_edits_use_euclidean_chunk_ownership() {
     }
     w.apply_block_edit(1, command(&w, false)).unwrap();
     w.broadcast_terrain();
-    match rx.try_recv().unwrap() {
-        ServerMessage::Chunk3d { origin, blocks } => {
-            assert_eq!(origin, [-16, 16, 0]);
-            let mut map = Grid::unknown();
-            map.apply_chunk(origin, &blocks);
-            assert_eq!(map.get([-11, 21, 7]), AIR);
-        }
-        _ => panic!("expected negative section edit"),
-    }
+    let map = received_chunk(
+        rx.try_recv().unwrap(),
+        [-16, 16, 0],
+        "expected negative section edit",
+    );
+    assert_eq!(map.get([-11, 21, 7]), AIR);
     w.tick += 6;
     w.apply_block_edit(1, command(&w, true)).unwrap();
     assert_eq!(w.terrain.get([-11, 21, 7]), STONE);
@@ -364,11 +365,7 @@ fn place_and_collect_furniture_and_road_steps_at_cardinal_yaws() {
             let p = w.players.get_mut(&1).unwrap();
             p.character.body.position = std::array::from_fn(|i| center[i] + normal[i] as f32 * 2.);
             let block = rotate_block(base, turn as u8);
-            let item = InventoryEntry {
-                instance: None,
-                quantity: 1,
-                item_id: w.registry.block_item_id(block).unwrap().into(),
-            };
+            let item = stack(w.registry.block_item_id(block).unwrap(), 1);
             p.character.inventory.slots[0] = Some(item.clone());
             let place = BlockEdit {
                 target: [24, 0, 24],
@@ -423,12 +420,10 @@ fn every_new_block_can_be_collected_placed_and_saved_above_old_ceiling() {
         w.tick += 6;
         w.apply_block_edit(1, command(&w, false)).unwrap();
         assert_eq!(w.terrain.get([10, 66, 7]), AIR);
+        let item_id = w.registry.block_item_id(block).unwrap();
         assert_eq!(
-            w.players[&1].character.inventory.slots[0]
-                .as_ref()
-                .unwrap()
-                .item_id,
-            w.registry.block_item_id(block).unwrap()
+            w.players[&1].character.inventory.slots[0],
+            Some(stack(item_id, 1))
         );
         w.tick += 6;
         w.apply_block_edit(1, command(&w, true)).unwrap();
@@ -437,9 +432,7 @@ fn every_new_block_can_be_collected_placed_and_saved_above_old_ceiling() {
         w.terrain.set([block as i32, 100, 12], block);
     }
     let dir = crate::test_dir("ecology-edit");
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    assert_eq!(VoxelWorld::load(&path).unwrap().terrain, w.terrain);
+    assert_eq!(reload(&w, dir.path()).terrain, w.terrain);
 }
 #[test]
 fn committed_edits_attract_a_hidden_listener_once_per_transaction() {
@@ -473,23 +466,12 @@ fn break_place_conserve_inventory_broadcast_and_persist() {
     assert_eq!(w.terrain.get([10, 2, 7]), AIR);
     assert_eq!(
         w.players[&1].character.inventory.slots[0],
-        Some(InventoryEntry {
-            instance: None,
-            item_id: "exa:stone".into(),
-            quantity: 1
-        })
+        Some(stack("exa:stone", 1))
     );
     assert!(w.apply_block_edit(1, c.clone()).is_err());
     w.broadcast_terrain();
-    match rx.try_recv().unwrap() {
-        ServerMessage::Chunk3d { origin, blocks } => {
-            assert_eq!(origin, [0, 0, 0]);
-            let mut map = Grid::unknown();
-            assert!(map.apply_chunk(origin, &blocks));
-            assert_eq!(map.get([10, 2, 7]), AIR);
-        }
-        other => panic!("expected terrain update: {other:?}"),
-    }
+    let map = received_chunk(rx.try_recv().unwrap(), [0, 0, 0], "expected terrain update");
+    assert_eq!(map.get([10, 2, 7]), AIR);
     w.tick += 6;
     assert!(w.apply_block_edit(1, c).is_err()); // Stale inventory/target cannot duplicate drops.
     w.apply_block_edit(1, command(&w, true)).unwrap();
@@ -497,21 +479,16 @@ fn break_place_conserve_inventory_broadcast_and_persist() {
     assert!(w.players[&1].character.inventory.is_empty());
     w.tick += 6;
     w.apply_block_edit(1, command(&w, false)).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    let mut restored = VoxelWorld::load(&path).unwrap();
+    let dir = crate::test_dir("block-edit");
+    let mut restored = reload(&w, dir.path());
     assert_eq!(restored.terrain.get([10, 2, 7]), AIR);
     let (tx, _rx) = mpsc::channel(64);
     restored
         .register_profile(2, [1; 16], "Renamed".into(), tx)
         .unwrap();
     assert_eq!(
-        restored.players[&2].character.inventory.slots[0]
-            .as_ref()
-            .unwrap()
-            .quantity,
-        1
+        restored.players[&2].character.inventory.slots[0],
+        Some(stack("exa:stone", 1))
     );
 }
 #[test]
@@ -541,18 +518,9 @@ fn denied_edits_preserve_world_and_items() {
     w.players.get_mut(&1).unwrap().character.body.position[2] = 15.0;
     assert!(w.apply_block_edit(1, valid.clone()).is_err());
     w.players.get_mut(&1).unwrap().character.body.position[2] = 10.5;
-    w.players
-        .get_mut(&1)
-        .unwrap()
-        .character
-        .inventory
-        .slots
-        .fill(Some(InventoryEntry {
-            instance: None,
-            item_id: "exa:stone".into(),
-            quantity: 64,
-        }));
-    let before = w.players[&1].character.inventory.clone();
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+    bag.slots.fill(Some(stack("exa:stone", 64)));
+    let before = bag.clone();
     assert!(w.apply_block_edit(1, valid).is_err());
     assert_eq!(w.terrain.get([10, 2, 7]), STONE);
     assert_eq!(w.players[&1].character.inventory, before);
@@ -579,18 +547,8 @@ fn verify_storage_replacement(block: u8) {
     let (mut w, _rx) = world();
     let pos = [10, 2, 7];
     w.terrain.set(pos, block);
-    w.containers.insert(
-        pos,
-        ContainerSnapshot {
-            position: pos,
-            revision: 4,
-            items: vec![InventoryEntry {
-                instance: None,
-                item_id: "exa:supplies".into(),
-                quantity: 2,
-            }],
-        },
-    );
+    w.containers
+        .insert(pos, chest(pos, 4, vec![stack("exa:supplies", 2)]));
     assert!(w.apply_block_edit(1, command(&w, false)).is_err());
     assert_eq!(w.containers[&pos].items[0].quantity, 2);
     w.containers.get_mut(&pos).unwrap().items.clear();
@@ -605,15 +563,12 @@ fn verify_storage_replacement(block: u8) {
     assert_eq!(w.terrain.get(pos), block);
     w.ensure_column([0, 0]).unwrap();
     assert!(w.npcs.is_empty());
-    assert_eq!(w.containers[&pos].revision, 5);
+    let rebuilt = chest(pos, 5, vec![]);
+    assert_eq!(w.containers[&pos], rebuilt);
     // A delayed deposit may arrive after the observer reopens the new chest.
     let observer = w.players.get_mut(&2).unwrap();
     observer.character.body.position = [11.5, 1., 9.5];
-    observer.character.inventory.slots[0] = Some(InventoryEntry {
-        item_id: "exa:stone".into(),
-        quantity: 1,
-        instance: None,
-    });
+    observer.character.inventory.slots[0] = Some(stack("exa:stone", 1));
     let before = observer.character.inventory.clone();
     w.container_command(2, ContainerCommand::Open { position: pos });
     assert_eq!(w.players[&2].actions.open_container, Some(pos));
@@ -634,12 +589,9 @@ fn verify_storage_replacement(block: u8) {
         "Missing storage replacement warning"
     );
     assert_eq!(w.players[&2].character.inventory, before);
-    assert!(w.containers[&pos].items.is_empty());
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
-    let dir = tempfile::tempdir_in(root).unwrap();
-    let path = dir.path().join("world3d.bin");
-    w.save(&path).unwrap();
-    let loaded = VoxelWorld::load(&path).unwrap();
+    assert_eq!(w.containers[&pos], rebuilt);
+    let dir = crate::test_dir("storage-edit");
+    let loaded = reload(&w, dir.path());
     assert_eq!(loaded.terrain.get(pos), block);
     assert_eq!(loaded.containers[&pos], w.containers[&pos]);
 }
