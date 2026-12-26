@@ -208,6 +208,36 @@ fn check(d: &mut Driver, clock: WorldClock) {
 
 #[test]
 #[ignore = "requires a system CJK font"]
+fn narrow_shortcuts_keep_full_names_and_cost() {
+    let mut d = Driver::new();
+    theme::fonts::install_for_test(&d.ctx).unwrap();
+    d.pixels = [430, 370];
+    d.settings.scale = UiScale::Percent125;
+    d.world.survival.as_mut().unwrap().needs.near_spawn = true;
+    let _ = d.layout(vec![], None, |out| {
+        visible(out, "首击不采集");
+        visible(out, "Esc 释放鼠标");
+    });
+    for edge in [Edge::Press, Edge::Release] {
+        let _ = d
+            .game
+            .event(input::Event::Button(Button::Left, edge), false);
+    }
+    d.block = Some(exa_native_client::industry::BlockHint {
+        collect: Some(exa_protocol::BIRCH_WOOD),
+        place: Some(exa_protocol::BIRCH_LEAVES),
+    });
+    for dpi in [1., 1.25] {
+        d.dpi = dpi;
+        let _ = d.layout(vec![], None, |out| {
+            let rect = visible(out, "左键采集白桦原木");
+            assert_eq!(rect, visible(out, "右键放置白桦树叶（消耗 1）"));
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires a system CJK font"]
 fn survival_overlay() {
     let mut clock = WorldClock::default();
     for _ in 0..(20 * 1440 + 15 * 60 + 59) * 1800 {

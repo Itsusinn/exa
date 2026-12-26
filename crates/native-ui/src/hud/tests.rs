@@ -35,6 +35,7 @@ struct Driver {
     dpi: f32,
     redraw: bool,
     panel: Panel,
+    block: Option<exa_native_client::industry::BlockHint>,
     content: Option<Rect>,
     labels: String,
 }
@@ -117,6 +118,7 @@ impl Driver {
             dpi: 1.,
             redraw: false,
             panel: Panel::None,
+            block: None,
             content: None,
             labels: String::new(),
         };
@@ -154,6 +156,9 @@ impl Driver {
             .native_pixels_per_point = Some(ratio);
         let f = frame(&self.game, &self.world, self.demo, self.generation);
         let mut view = View::new(&self.game, self.panel, &self.settings);
+        if let Some(block) = self.block {
+            view.block = Some(block);
+        }
         if let Some((hint, utility)) = preview {
             view.hint = Some(hint);
             view.utility = utility;
@@ -226,6 +231,84 @@ impl Driver {
         assert!(self.button(index, true).request.is_none());
         self.button(index, false)
     }
+}
+
+#[test]
+fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
+    let mut d = Driver::new();
+    d.block = Some(exa_native_client::industry::BlockHint {
+        collect: Some(exa_protocol::BIRCH_WOOD),
+        place: Some(exa_protocol::PLANK),
+    });
+    d.idle();
+    assert!(d.labels.contains("首击不采集") && d.labels.contains("Esc 释放鼠标"));
+    assert!(!d.labels.contains("左键采集"));
+    for edge in [Edge::Press, Edge::Release] {
+        let _ = d
+            .game
+            .event(input::Event::Button(Button::Left, edge), false);
+    }
+    assert_eq!(d.game.capture(), Capture::Captured);
+    assert!(
+        d.game.block_hint().is_none(),
+        "Offline controller offered an edit"
+    );
+    d.idle();
+    assert!(d.labels.contains("左键采集白桦原木") && d.labels.contains("右键放置木板（消耗 1）"));
+    for text in [
+        "铺管 · 右键选起点",
+        "储罐 · 位置被占用",
+        "V 检查车辆",
+        "E 查看泵 #5",
+    ] {
+        let hint = Hint {
+            text,
+            invalid: text.contains("占用"),
+        };
+        let _ = d.layout(vec![], Some((hint, None)), |_| {});
+        assert!(d.labels.contains(text));
+        assert!(!d.labels.contains("左键采集") && !d.labels.contains("右键放置"));
+    }
+    d.panel = Panel::Inventory;
+    d.idle();
+    assert!(!d.labels.contains("右键放置"));
+    d.panel = Panel::None;
+    d.focused = false;
+    d.idle();
+    assert!(!d.labels.contains("左键采集"));
+    d.focused = true;
+    d.demo = true;
+    d.idle();
+    assert!(!d.labels.contains("左键采集") && !d.labels.contains("右键放置"));
+}
+
+#[test]
+fn container_and_supplies_use_actual_names_and_survival_state() {
+    let mut d = Driver::new();
+    let pos = [1, 2, 3];
+    assert!(d
+        .world
+        .terrain
+        .apply_chunk([0; 3], &[exa_protocol::AIR; 4096]));
+    d.world.terrain.set(pos, exa_protocol::CHEST);
+    let hint = |d: &Driver| {
+        let f = frame(&d.game, &d.world, false, 1);
+        let mut v = View::new(&d.game, d.panel, &d.settings);
+        v.target = Some(Target::Container(pos));
+        readings::interaction(&f, &v)
+    };
+    d.world.inventory.slots[0] = Some(InventoryEntry {
+        item_id: RATION.into(),
+        instance: None,
+        quantity: 1,
+    });
+    assert_eq!(hint(&d), "E 打开箱子    U 进食（口粮）");
+    d.world.survival.as_mut().unwrap().needs.food = 10_000;
+    assert_eq!(hint(&d), "E 打开箱子");
+    d.world.inventory.slots[0].as_mut().unwrap().item_id = "exa:drinking_water".into();
+    assert_eq!(hint(&d), "E 打开箱子    U 饮水（饮用水）");
+    d.world.calendar.as_mut().unwrap().0 = GameMode::Sandbox;
+    assert_eq!(hint(&d), "E 打开箱子");
 }
 
 #[test]

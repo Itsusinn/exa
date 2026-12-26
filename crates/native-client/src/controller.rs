@@ -240,6 +240,13 @@ impl Controller {
         self.host.block_target(view.yaw, view.pitch)
     }
 
+    pub fn block_hint(&self) -> Option<industry::BlockHint> {
+        if self.capture() != Capture::Captured || self.context.panel != Panel::None {
+            return None;
+        }
+        self.host.block_hint(self.input.view())
+    }
+
     pub fn capture(&self) -> Capture {
         self.input.capture()
     }

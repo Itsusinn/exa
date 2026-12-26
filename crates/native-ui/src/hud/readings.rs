@@ -238,6 +238,9 @@ pub(super) fn rest(hp: i32, n: &NeedsView) -> String {
 }
 
 pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
+    if frame.demo || !frame.connected {
+        return String::new();
+    }
     if let Some(hint) = &view.hint {
         return hint.text.into();
     }
@@ -249,26 +252,55 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     {
         return "驾驶中    W / S 前进或倒车    A / D 转向    V 停稳后下车".into();
     }
+    let name = |block| {
+        let id = m.item_registry.as_ref()?.block_item_id(block)?;
+        Some(exa_native_client::item_name(m, id))
+    };
+    let open;
+    let collect;
+    let place;
     let remains;
     let forage;
+    let consume;
     let mut parts = Vec::new();
     match view.target {
         Some(Target::Equipment { .. }) => parts.push("E 查看设备"),
-        Some(Target::Container(_)) => parts.push("E 打开容器"),
-        None => {}
+        Some(Target::Container(pos)) => {
+            open = format!("E 打开{}", name(m.terrain.get(pos)).unwrap_or("容器"));
+            parts.push(&open);
+        }
+        None => {
+            if let Some(item) = view.block.and_then(|b| b.collect).and_then(name) {
+                collect = format!("左键采集{item}");
+                parts.push(&collect);
+            }
+        }
     }
-    if let Some(s) = &m.survival {
+    let survival = m
+        .survival
+        .as_ref()
+        .filter(|_| matches!(m.calendar, Some((GameMode::Survival, _))));
+    if let Some(s) = survival {
         let n = &s.needs;
         if let Some(bag) = s.remains.iter().find(|bag| bag.reachable) {
             remains = format!("G 拾取遗物包 · {} 格", bag.stacks);
             parts.push(remains.as_str());
         }
-        match stack(frame, m.inventory.selected).and_then(|i| i.definition?.effect) {
-            Some(UseEffect::Food(_)) => parts.push("U 进食"),
-            Some(UseEffect::Water(_)) => parts.push("U 饮水"),
-            None => {}
+        if let Some(held) = stack(frame, m.inventory.selected)
+            .filter(|i| i.entry.quantity > 0 && i.entry.instance.is_none())
+        {
+            let action = match held.definition.and_then(|d| d.effect) {
+                Some(UseEffect::Food(_)) if n.food < 10_000 => Some("进食"),
+                Some(UseEffect::Water(_)) if n.water < 10_000 => Some("饮水"),
+                _ => None,
+            };
+            if let Some(action) = action {
+                consume = format!("U {action}（{}）", held.name);
+                parts.push(&consume);
+            }
         }
         match view.gather {
+            Some(Gather::Drink) if n.water >= 10_000 => {}
             Some(Gather::Drink) if view.target.is_none() => parts.push("水面 · H 饮水"),
             Some(Gather::Drink) => parts.push("H 饮水"),
             Some(Gather::Berries) if n.forage_in == 0 => parts.push("H 采野果"),
@@ -278,9 +310,13 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
             }
             None => {}
         }
-        if n.near_spawn && n.claim_in == 0 {
-            parts.push("K 领食水与绷带");
-        }
+    }
+    if let Some(item) = view.block.and_then(|b| b.place).and_then(name) {
+        place = format!("右键放置{item}（消耗 1）");
+        parts.push(&place);
+    }
+    if survival.is_some_and(|s| s.needs.near_spawn && s.needs.claim_in == 0) {
+        parts.push("K 领食水与绷带");
     }
     parts.join("    ")
 }

@@ -5,10 +5,12 @@ use crate::input::{Command as Key, Panel, View};
 use exa_client::{presentation, session::Session};
 use exa_protocol::{ColumnDesign, Equipment, EquipmentKind as Kind, TankSize};
 
+mod blocks;
 mod route;
 #[cfg(test)]
 mod tests;
 
+pub use blocks::BlockHint;
 pub use exa_client::presentation::{equipment_ports, process_capacity_m3};
 pub(super) use route::State;
 pub use route::{Anchor, Operation, Receipt, Request, Route};
@@ -136,6 +138,16 @@ impl Build<'_> {
 }
 
 impl Host {
+    pub(crate) fn block_hint(&self, view: View) -> Option<BlockHint> {
+        if !self.building_allowed()
+            || self.session.pipe_mode()
+            || self.session.pipe_pending().is_some()
+        {
+            return None;
+        }
+        BlockHint::read(&self.session.model, view)
+    }
+
     fn building_allowed(&self) -> bool {
         self.flow == Flow::World
             && self.session.connected()

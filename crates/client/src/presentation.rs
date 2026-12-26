@@ -7,6 +7,7 @@ pub use exa_simulation::equipment::{
     collision_boxes as equipment_collision_boxes, tank_nozzle_length_m,
 };
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
+pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
 
 /// Local captions are keyed by stable IDs. Keep server names for receipt matching
 /// and server definitions for quantities, effects, durability and measurements.

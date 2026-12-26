@@ -54,6 +54,7 @@ pub struct View<'a> {
     pub capture: Capture,
     pub target: Option<Target>,
     pub gather: Option<Gather>,
+    block: Option<exa_native_client::industry::BlockHint>,
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
     craft_pending: bool,
@@ -71,6 +72,7 @@ impl<'a> View<'a> {
             capture,
             target: items.as_ref().and_then(|i| i.target()),
             gather: items.as_ref().and_then(|i| i.gather_hint()),
+            block: items.as_ref().and_then(|_| game.block_hint()),
             hint: None,
             utility: None,
             craft_pending: game.frame().world.craft_view().is_some()

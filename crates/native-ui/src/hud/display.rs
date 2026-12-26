@@ -29,6 +29,25 @@ fn centered(rect: Rect, top: f32, width: f32, height: f32) -> Rect {
     Rect::from_center_size(pos2(rect.center().x, top + height * 0.5), size)
 }
 
+// Keep complete shortcuts on one line. Drop trailing suggestions before shrinking the main action.
+fn shortcut_line(ui: &Ui, rect: Rect, mut text: &str, color: Color32, ordinary: bool) {
+    let width = rect.width() - 6.;
+    loop {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.into(), egui::FontId::proportional(16.), color);
+        let size = (16. * width / galley.size().x).min(16.);
+        if ordinary && size < 13. {
+            if let Some((shorter, _)) = text.rsplit_once("    ") {
+                text = shorter;
+                continue;
+            }
+        }
+        line(ui, rect, text, color, size.max(11.));
+        break;
+    }
+}
+
 fn sight(ui: &Ui, expanded: bool, invalid: bool) {
     let c = ui.max_rect().center();
     let painter = ui.painter();
@@ -163,10 +182,12 @@ impl Pass<'_, '_> {
             "等待服务器确认座位…".into()
         } else if captured {
             readings::interaction(self.frame, &self.view)
-        } else if m.online().and_then(|o| o.private()).is_some() {
-            "左键开始控制视角    Tab 背包    V 车辆与居民".into()
+        } else if self.view.capture != Capture::Free {
+            String::new()
+        } else if self.frame.demo {
+            "左键开始控制视角    Esc 释放鼠标".into()
         } else {
-            "左键开始控制视角    Tab 背包".into()
+            "左键开始控制视角（首击不采集）    Esc 释放鼠标".into()
         };
         if captured {
             sight(ui, !hint.is_empty(), invalid);
@@ -176,10 +197,16 @@ impl Pass<'_, '_> {
                 centered(area, screen.center().y + 18. * unit, 548., 26. * unit)
             } else {
                 // Keep the aim point and nearby gauges clear when the pointer is free.
-                centered(area, bar.top() - 2. * pitch - 30. * unit, 360., 26. * unit)
+                centered(area, bar.top() - 2. * pitch - 30. * unit, 390., 26. * unit)
             };
             self.plate(ui, rect);
-            line(ui, rect, &hint, if invalid { DANGER } else { ACCENT }, 16.);
+            shortcut_line(
+                ui,
+                rect,
+                &hint,
+                if invalid { DANGER } else { ACCENT },
+                captured && self.view.hint.is_none(),
+            );
             if captured && !invalid && !self.frame.seat_pending {
                 if let Some(utility) = &self.view.utility {
                     let mut space = if wide { bar } else { area };
