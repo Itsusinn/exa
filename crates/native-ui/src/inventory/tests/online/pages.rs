@@ -69,7 +69,7 @@ fn route(mut d: Driver) {
     capture(
         &mut d,
         "drink",
-        &["随身物品", "饮用一份", "溢出", "已选 快捷栏 03"],
+        &["背包", "状态", "任务", "饮用一份", "溢出", "已选 快捷栏 03"],
     );
     d.choose(Control::Use(2), Primary);
     d.wait(|f| f.world.inventory.slots[2].as_ref().unwrap().quantity == 1);
