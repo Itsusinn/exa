@@ -33,12 +33,8 @@ impl Roster {
         {
             return Err(Error::InvalidPatrol);
         }
-        let greeting = entry.last_step == Some(simulation_tick) && entry.greeting;
         if entry.last_step.is_some_and(|last| last > simulation_tick)
-            || resident.faction != facts.identity.faction as u8
-            || resident.position != facts.position
-            || resident.yaw != facts.yaw
-            || resident.greeting != greeting
+            || *resident != entry.public(simulation_tick)
         {
             return Err(Error::Stale);
         }

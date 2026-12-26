@@ -2,7 +2,6 @@
 use crate::voxel::{fleet, survivors::roster::Roster, LifePhase, VoxelWorld};
 use anyhow::{ensure, Context, Result};
 use exa_protocol::{
-    community::Resident,
     frontier::PublicScene,
     vehicle::{Driver, VehicleSnapshot, VehicleTarget},
     Actor3d, GameMode, NearColumns,
@@ -52,18 +51,11 @@ impl VoxelWorld {
         let mut residents = Vec::new();
         if let Some(roster) = roster {
             for id in roster.nearby(near.columns()) {
-                let facts = roster.patrol(id).context("missing indexed patrol")?.facts();
-                ensure!(
-                    facts.identity.network_id == id,
-                    "resident index mismatch for {id}"
-                );
-                residents.push(Resident {
-                    id,
-                    faction: facts.identity.faction as u8,
-                    position: facts.position,
-                    yaw: facts.yaw,
-                    greeting: roster.greeting(id, self.tick),
-                });
+                let row = roster
+                    .public_resident(id, self.tick)
+                    .context("missing indexed patrol")?;
+                ensure!(row.id == id, "resident index mismatch for {id}");
+                residents.push(row);
             }
         }
         let scene = PublicScene::new(vehicles, residents)

@@ -130,6 +130,48 @@ fn create_rechecks_capacity_keys_lives_and_occupancy_before_publication() {
 }
 
 #[test]
+fn indexed_and_wide_occupancy_agree_with_all_published_bodies() {
+    let (roster, _, ids) = setup();
+    let bodies = ids.map(|id| actor_bounds(roster.patrol(id).unwrap().facts().position));
+    for (index, id) in ids.into_iter().enumerate() {
+        let row = roster.public_resident(id, 0).unwrap();
+        assert_eq!(row.id, id);
+        assert_eq!(row.greeting, roster.greeting(id, 0));
+        assert_eq!(actor_bounds(row.position), bodies[index]);
+    }
+    assert!(roster.public_resident(0, 0).is_none());
+    for x in [-48., -32., -16., -1., 0., 32., 48.] {
+        for width in [0.5, 4., 16., 64., 65_536.] {
+            for y in [0., bodies[0].max[1], 127.] {
+                let area = CollisionBox {
+                    min: [x - width, y, -32.],
+                    max: [x + width, y + 32., -16.],
+                };
+                assert_eq!(
+                    roster.occupied(area),
+                    bodies.iter().any(|b| area.overlaps(b))
+                );
+            }
+        }
+    }
+    for b in bodies {
+        let mut area = b;
+        area.min[0] = b.max[0];
+        area.max[0] += 0.125;
+        assert!(!roster.occupied(area));
+        area.min[0] = b.max[0].next_down();
+        assert!(roster.occupied(area));
+    }
+    let empty = Roster::from_current_lives(SEED, clock(0), &lives()).unwrap();
+    assert!(!empty.occupied(bodies[0]));
+    for x in [f32::NAN, f32::INFINITY, bodies[0].max[0]] {
+        let mut invalid = bodies[0];
+        invalid.min[0] = x;
+        assert!(empty.occupied(invalid));
+    }
+}
+
+#[test]
 fn sleep_keeps_index_and_full_patrol_without_invalidating_the_panel() {
     let (mut r, terrain, ids) = setup();
     let id = ids[0];

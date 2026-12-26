@@ -12,7 +12,9 @@ use exa_model::{
     population::ResidentId,
     relief::{self, Character, Relief, Standing},
 };
-use exa_protocol::{CharacterLife, WorldClock, CHUNK_EDGE, WORLD_LIMIT};
+use exa_protocol::{
+    community::Resident as PublicResident, CharacterLife, WorldClock, CHUNK_EDGE, WORLD_LIMIT,
+};
 use exa_simulation::equipment::CollisionBox;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -78,6 +80,23 @@ struct Resident {
     revision: u64,
     last_step: Option<u64>,
     greeting: bool,
+}
+
+impl Resident {
+    fn greeting(&self, tick: u64) -> bool {
+        self.last_step == Some(tick) && self.greeting
+    }
+
+    fn public(&self, tick: u64) -> PublicResident {
+        let facts = self.patrol.facts();
+        PublicResident {
+            id: facts.identity.network_id,
+            faction: facts.identity.faction as u8,
+            position: facts.position,
+            yaw: facts.yaw,
+            greeting: self.greeting(tick),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -201,6 +220,9 @@ impl Roster {
     /// Home never changes. B3a's two canonical keys per column are the
     /// spatial index; sleep does not remove either key. Sort across columns.
     pub fn nearby(&self, columns: impl IntoIterator<Item = [i32; 2]>) -> Vec<u32> {
+        if self.ids.is_empty() {
+            return Vec::new();
+        }
         let mut ids = BTreeSet::new();
         for home in columns {
             for faction in Faction::ALL {
@@ -224,21 +246,33 @@ impl Roster {
         }
         const HALF: i32 = WORLD_LIMIT / CHUNK_EDGE;
         let column = |v: f32| ((v / CHUNK_EDGE as f32).floor() as i32).clamp(-HALF, HALF - 1);
-        for x in column(area.min[0])..=column(area.max[0]) {
+        let intersects = |&handle: &hecs::Entity| {
+            let resident = self
+                .world
+                .get::<&Resident>(handle)
+                .expect("indexed resident");
+            area.overlaps(&actor_bounds(resident.patrol.facts().position))
+        };
+        let first = column(area.min[0]);
+        let last = column(area.max[0]);
+        // One ordered range per faction and X. A sparse settlement can have
+        // fewer residents than the number of ranges needed for a wide box.
+        if (last - first + 1) as usize * Faction::ALL.len() > self.ids.len() {
+            return self.ids.values().any(intersects);
+        }
+        let lo = column(area.min[2]);
+        let hi = column(area.max[2]);
+        for x in first..=last {
             for faction in Faction::ALL {
                 let key = |z| {
-                    ResidentId::for_home([x, column(z)], faction)
+                    ResidentId::for_home([x, z], faction)
                         .expect("clamped column")
                         .get()
                 };
                 if self
                     .ids
-                    .range(key(area.min[2])..=key(area.max[2]))
-                    .any(|(&id, _)| {
-                        area.overlaps(&actor_bounds(
-                            self.patrol(id).expect("indexed patrol").facts().position,
-                        ))
-                    })
+                    .range(key(lo)..=key(hi))
+                    .any(|(_, handle)| intersects(handle))
                 {
                     return true;
                 }
@@ -249,8 +283,12 @@ impl Roster {
 
     /// Presentation only. Pass the current simulation tick, never the relief clock.
     pub fn greeting(&self, id: u32, tick: u64) -> bool {
-        self.read(id)
-            .is_some_and(|entry| entry.last_step == Some(tick) && entry.greeting)
+        self.read(id).is_some_and(|entry| entry.greeting(tick))
+    }
+
+    pub(in crate::voxel) fn public_resident(&self, id: u32, tick: u64) -> Option<PublicResident> {
+        let handle = *self.ids.get(&id)?;
+        Some(self.world.get::<&Resident>(handle).ok()?.public(tick))
     }
 
     /// Visit active IDs once in order, rebuilding complete Local between
