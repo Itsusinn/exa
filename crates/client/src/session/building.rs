@@ -17,6 +17,24 @@ pub enum SubmittedEdit {
     Equipment,
 }
 
+/// Local edit rejections that the HUD can explain before the next snapshot.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EditFailure {
+    MissingDesign,
+    NoTarget,
+    Action(ActionFailure),
+}
+
+impl From<EditFailure> for ActionFailure {
+    fn from(reason: EditFailure) -> Self {
+        match reason {
+            EditFailure::MissingDesign => Self::NotSent("请按 J 准备塔体设计并用于建造。".into()),
+            EditFailure::NoTarget => Self::NotSent("未瞄准可操作的方块。".into()),
+            EditFailure::Action(error) => error,
+        }
+    }
+}
+
 impl Session {
     pub fn selected_equipment(&self) -> Option<EquipmentKind> {
         self.model
@@ -36,7 +54,7 @@ impl Session {
         }
     }
 
-    fn selected_placement(&self) -> Result<Option<Placement>, &'static str> {
+    fn selected_placement(&self) -> Result<Option<Placement>, EditFailure> {
         let Some(kind) = self.selected_equipment() else {
             return Ok(None);
         };
@@ -44,7 +62,7 @@ impl Session {
             Some(
                 self.column_design
                     .clone()
-                    .ok_or("请按 J 准备塔体设计并用于建造。")?,
+                    .ok_or(EditFailure::MissingDesign)?,
             )
         } else {
             None
@@ -73,20 +91,30 @@ impl Session {
         self.report_action(result);
     }
 
+    /// Use the same rejection messages as `edit_block`. For action-specific feedback use [`Self::try_edit`].
     pub fn send_edit(
         &mut self,
         yaw: f32,
         pitch: f32,
         place: bool,
     ) -> Result<SubmittedEdit, ActionFailure> {
+        self.try_edit(yaw, pitch, place).map_err(Into::into)
+    }
+
+    /// Preserve the reason for an unsent edit until the HUD chooses its feedback.
+    pub fn try_edit(
+        &mut self,
+        yaw: f32,
+        pitch: f32,
+        place: bool,
+    ) -> Result<SubmittedEdit, EditFailure> {
         let placement = if place {
-            self.selected_placement()
-                .map_err(|reason| ActionFailure::NotSent(reason.into()))?
+            self.selected_placement()?
         } else {
             None
         };
         if !self.model.ready || self.demo() {
-            return Err(ActionFailure::Unavailable);
+            return Err(EditFailure::Action(ActionFailure::Unavailable));
         }
         let hit = equipment::target(&self.model.terrain, self.model.body.position, yaw, pitch);
         if let Some(hit) = hit {
@@ -114,7 +142,7 @@ impl Session {
                     })
             };
             if let Some(command) = command {
-                self.send_equipment(command)?;
+                self.send_equipment(command).map_err(EditFailure::Action)?;
                 return Ok(SubmittedEdit::Equipment);
             }
         }
@@ -130,12 +158,10 @@ impl Session {
                     action_id: d.action_id,
                 });
             }
-            return Err(ActionFailure::NotSent(
-                match self.interrupt_craft_for_edit() {
-                    Ok(()) => "未瞄准可操作的方块。".into(),
-                    Err(error) => error.to_string(),
-                },
-            ));
+            return Err(match self.interrupt_craft_for_edit() {
+                Ok(()) => EditFailure::NoTarget,
+                Err(error) => EditFailure::Action(ActionFailure::NotSent(error.to_string())),
+            });
         };
         let target = hit.position;
         let command = BlockEdit {
@@ -147,7 +173,8 @@ impl Session {
             slot: self.model.inventory.selected,
             inventory_revision: self.model.inventory.revision,
         };
-        self.enqueue(ClientMessage::EditBlock(self.life_generation(), command))?;
+        self.enqueue(ClientMessage::EditBlock(self.life_generation(), command))
+            .map_err(EditFailure::Action)?;
         Ok(SubmittedEdit::Block {
             target,
             face: hit.normal,

@@ -3,10 +3,26 @@ use super::{
     feedback, input, ActionNotice, Capture, Controller, Effects, Gesture, Intent, Panel, Scope,
     Shortcut, View,
 };
-use crate::{Command, CommandError};
-use exa_client::session::SubmittedEdit;
+use crate::{host::DispatchFailure, Command, CommandError};
+use exa_client::session::{ActionFailure, EditFailure, SubmittedEdit};
 use input::Command as Key;
 use std::time::Instant;
+
+fn problem(error: &DispatchFailure, editing: bool) -> &'static str {
+    use DispatchFailure::{Command, Edit};
+    match error {
+        Edit(EditFailure::NoTarget) => "未发送 · 靠近并瞄准方块表面",
+        Edit(EditFailure::MissingDesign) => "未发送 · 按 J 准备塔体设计",
+        Command(CommandError::Unavailable)
+        | Edit(EditFailure::Action(ActionFailure::Unavailable))
+            if editing =>
+        {
+            "未发送 · 等快捷栏同步后再试"
+        }
+        Command(CommandError::Stale) => "未发送 · 目标或物品已变化，请重选",
+        _ => "未发送 · 检查连接，稍后重试",
+    }
+}
 
 impl Controller {
     pub fn dispatch(&mut self, scope: Scope, command: Command) -> Effects<'static> {
@@ -39,20 +55,11 @@ impl Controller {
         };
         let result = self.host.dispatch_with_edit(scope, command);
         let now = Instant::now();
-        match &result {
+        match result {
             Err(error) => {
-                let message = match error {
-                    CommandError::NotSent(e) if e.starts_with("未瞄准") => {
-                        "未发送 · 靠近并瞄准方块表面"
-                    }
-                    CommandError::NotSent(e) if e.starts_with("请按 J") => {
-                        "未发送 · 按 J 准备塔体设计"
-                    }
-                    CommandError::Unavailable if edit => "未发送 · 等快捷栏同步后再试",
-                    CommandError::Stale => "未发送 · 目标或物品已变化，请重选",
-                    _ => "未发送 · 检查连接，稍后重试",
-                };
-                self.observer.report(ActionNotice::Problem(message), now);
+                self.observer
+                    .report(ActionNotice::Problem(problem(&error, edit)), now);
+                return Err(error.into());
             }
             Ok(Some(SubmittedEdit::Block {
                 target,
@@ -63,10 +70,10 @@ impl Controller {
                 self.observer.observe(
                     &self.host.frame(),
                     feedback::Intent::Edit {
-                        target: *target,
-                        face: *face,
-                        place: *place,
-                        yaw: *yaw,
+                        target,
+                        face,
+                        place,
+                        yaw,
                     },
                     now,
                 );
@@ -78,7 +85,7 @@ impl Controller {
                 .observer
                 .report(ActionNotice::Waiting("行动已提交，等待确认…"), now),
         }
-        result.map(|_| ())
+        Ok(())
     }
 
     pub(super) fn consume<'a>(&mut self, out: input::Output<'a>) -> Effects<'a> {

@@ -375,11 +375,12 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     };
     assert!(matches!(
         game.dispatch(game.frame().scope, missed).dispatch,
-        Some(Err(CommandError::NotSent(_)))
+        Some(Err(CommandError::NotSent(s))) if s == "未瞄准可操作的方块。"
     ));
-    assert!(
-        matches!(game.action_notice(), Some((_, ActionNotice::Problem(s))) if s.contains("未发送"))
-    );
+    assert!(matches!(
+        game.action_notice(),
+        Some((_, ActionNotice::Problem("未发送 · 靠近并瞄准方块表面")))
+    ));
     assert_eq!(tap(&mut game, Key::Digit(2)).dispatch, Some(Ok(())));
     wait(&mut game, |f| f.world.inventory.selected == 1);
     assert_eq!(

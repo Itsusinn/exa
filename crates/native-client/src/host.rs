@@ -1,10 +1,7 @@
 use crate::terrain;
 use exa_client::{
     movement::Movement,
-    session::{
-        ActionFailure, FrontierEvents, Interaction, Model, PageTurn, Session, SubmitError,
-        SubmittedEdit, VehicleClick,
-    },
+    session::{FrontierEvents, Model, Session},
 };
 use exa_client_core::voxel::WorldPhase;
 use exa_protocol::{CharacterLife, GameMode, PlayerInput};
@@ -13,6 +10,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod commands;
+pub(crate) use commands::DispatchFailure;
+pub use commands::{Command, CommandError};
 pub mod crafting;
 pub mod design;
 pub mod industry;
@@ -112,38 +112,6 @@ impl std::fmt::Debug for Frame<'_> {
                 &self.world.craft_view().map(|view| view.request_id),
             )
             .finish_non_exhaustive()
-    }
-}
-
-pub enum Command {
-    Chat(String),
-    SelectSlot(u8),
-    Inventory(inventory::Action),
-    Craft(crafting::Action),
-    EditBlock { yaw: f32, pitch: f32, place: bool },
-    NewCharacter,
-    Vehicle(u64, VehicleClick),
-    Resident(u64, Interaction),
-    Page(u64, PageTurn),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CommandError {
-    Stale,
-    Unavailable,
-    InvalidRotation,
-    NotSent(String),
-    UnreadReply,
-    Craft(exa_client::session::CraftFailure),
-    Frontier(SubmitError),
-}
-
-impl From<ActionFailure> for CommandError {
-    fn from(error: ActionFailure) -> Self {
-        match error {
-            ActionFailure::Unavailable => Self::Unavailable,
-            ActionFailure::NotSent(reason) => Self::NotSent(reason),
-        }
     }
 }
 
@@ -445,81 +413,5 @@ impl Host {
 
     pub fn take_frontier_events(&mut self) -> FrontierEvents {
         std::mem::take(&mut self.events)
-    }
-
-    /// Indicates handoff to Session. Later frames publish authoritative outcomes.
-    pub fn dispatch(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
-        self.dispatch_with_edit(scope, command).map(|_| ())
-    }
-
-    pub(crate) fn dispatch_with_edit(
-        &mut self,
-        scope: Scope,
-        command: Command,
-    ) -> Result<Option<SubmittedEdit>, CommandError> {
-        use CommandError::*;
-        if self.scope != scope {
-            return Err(Stale);
-        }
-        if self.flow != Flow::World || !self.session.connected() || self.seat_pending() {
-            return Err(Unavailable);
-        }
-        self.cancel_preview();
-        self.session.flush_container_close().map_err(NotSent)?;
-        match command {
-            Command::NewCharacter => {
-                return self
-                    .session
-                    .new_character()
-                    .then_some(None)
-                    .ok_or(Unavailable)
-            }
-            _ if self.session.model.dead() => return Err(Unavailable),
-            Command::Inventory(action) => self.submit_inventory(action)?,
-            Command::Craft(action) => self.submit_craft(action)?,
-            Command::Chat(text) => self.session.chat(text),
-            Command::SelectSlot(slot) => self.select_slot(slot)?,
-            Command::EditBlock { yaw, pitch, place } => {
-                if self.session.pipe_mode()
-                    || !self.industry.selection_ready(&self.session)
-                    || self.session.model.hp <= 0
-                {
-                    return Err(Unavailable);
-                }
-                if !(PlayerInput {
-                    yaw,
-                    pitch,
-                    ..Default::default()
-                })
-                .valid()
-                {
-                    return Err(InvalidRotation);
-                }
-                let sent = self.session.send_edit(yaw, pitch, place);
-                self.crafting.refresh(&self.session);
-                return Ok(Some(sent?));
-            }
-            Command::Vehicle(..) if self.events.vehicle.is_some() => return Err(UnreadReply),
-            Command::Resident(..) if self.events.resident.is_some() => return Err(UnreadReply),
-            Command::Page(..) if self.events.page.is_some() => return Err(UnreadReply),
-            Command::Vehicle(source, click) => {
-                self.session
-                    .request_vehicle(source, click)
-                    .map_err(Frontier)?;
-                if self.seat_pending() {
-                    self.release_controls();
-                    self.movement.sync(&self.session);
-                }
-            }
-            Command::Resident(source, click) => {
-                self.session
-                    .request_resident(source, click)
-                    .map_err(Frontier)?;
-            }
-            Command::Page(source, turn) => {
-                self.session.request_page(source, turn).map_err(Frontier)?;
-            }
-        }
-        Ok(None)
     }
 }

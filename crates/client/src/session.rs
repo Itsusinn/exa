@@ -10,7 +10,7 @@ mod online;
 mod pipe;
 mod requests;
 mod utility;
-pub use building::SubmittedEdit;
+pub use building::{EditFailure, SubmittedEdit};
 pub use crafting::{CraftContext, CraftFailure, CraftPlan};
 pub use online::{FrontierEvents, Interaction, PageTurn, SubmitError, VehicleClick, VehicleEffect};
 pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, UtilityTarget};
