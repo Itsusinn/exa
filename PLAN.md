@@ -48,6 +48,8 @@ Linux 隔离实窗使用虚拟输入，覆盖首击控制、采放、开箱、�
 
 [共享射线查询](crates/simulation/src/targeting/frontier.rs)分别返回与建造、采集和角色可见性相关的命中信息。HUD 与渲染器复用同一视角下的查询结果。只显示最近可见丧尸的生命条和读数，其他玩家只遮挡，Shift 距离量到目标表面，近战仍由服务端判定。单人回环实测丧尸受击从 30/30 降到 20/30，移开准星后卡片消失。重叠、遮挡、死亡与最远距离由可控场景覆盖。
 
+[容器预览](crates/native-client/src/host/inventory/preview.rs)在按住 Shift 持续瞄准同一可达容器 300 毫秒后申请临时访问，显示当前占用、首组物品与剩余项数。普通瞄准只展示总容量，飞行时保持下降。[双人回环](crates/native-ui/src/inventory/tests/online/target/preview.rs)检查在医疗柜与箱子之间切换、他人取物、正式开箱与争用。Linux Vulkan 回读覆盖空箱、非空箱、等待访问和松键。
+
 Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/target.rs)检查瞄准、移开、失焦及两名玩家各自的按键。Vulkan 纯色背景回读覆盖 1280×800 原比例及 1.875 倍、430×370 的 1.25 倍，另以模拟伤势检查并发预警。未验证 Windows 或实体键鼠。
 
 ## 待验收

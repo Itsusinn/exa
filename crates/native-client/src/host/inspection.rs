@@ -246,6 +246,9 @@ impl Host {
         view: View,
         action: Action,
     ) -> Result<(), CommandError> {
+        self.session
+            .flush_container_close()
+            .map_err(CommandError::NotSent)?;
         let current = self.inspection(view).ok_or(CommandError::Unavailable)?;
         if !current.accepts(&action) {
             return Err(CommandError::Stale);

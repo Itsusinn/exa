@@ -1,6 +1,7 @@
 //! Real gameplay rays before opening a container or submitting an edit.
 use super::{pages::capture, *};
 use exa_native_client::industry::Harvest;
+mod preview;
 
 fn shift(d: &mut Driver, edge: Edge) {
     let key = Key::ShiftRight;
@@ -89,17 +90,31 @@ fn survival_target_pixels() {
     capture(
         &mut d,
         "chest",
-        &["箱子", "取空后可拆回 ×1", "Shift 详情", "E 打开"],
+        &[
+            "箱子",
+            "取空后可拆回 ×1",
+            "24 格 · 按住 Shift 预览",
+            "E 打开",
+        ],
     );
     shift(&mut d, Edge::Press);
     d.scale = 1.875;
-    capture(&mut d, "expanded", &["箱子", "随身", &coord, "E 打开"]);
+    capture(
+        &mut d,
+        "expanded",
+        &["箱子", "随身", &coord, "E 打开", "保持瞄准以预览"],
+    );
+    thread::sleep(Duration::from_millis(310));
+    let _ = d.game.tick(0.);
+    capture(&mut d, "request", &["请求预览中", &coord, "E 打开"]);
+    d.wait(|f| f.world.container.is_some());
+    capture(&mut d, "empty", &["空 · 0/24 格", &coord, "E 打开"]);
     d.pixels = [430, 370];
     d.scale = 1.25;
     capture(
         &mut d,
         "narrow",
-        &["箱子", &coord, "E 打开", "F1 收起", "晴"],
+        &["箱子", "空 · 0/24 格", &coord, "E 打开", "F1 收起", "晴"],
     );
     shift(&mut d, Edge::Release);
     ground(&mut d);

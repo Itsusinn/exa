@@ -249,6 +249,9 @@ impl Host {
     }
 
     pub(crate) fn industry_key(&mut self, view: View, key: Key<'_>) -> Result<(), CommandError> {
+        self.session
+            .flush_container_close()
+            .map_err(CommandError::NotSent)?;
         if !self.building_allowed() {
             return Err(CommandError::Unavailable);
         }

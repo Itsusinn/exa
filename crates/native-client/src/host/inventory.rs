@@ -9,10 +9,12 @@ use exa_protocol::{
 use std::time::{Duration, Instant};
 
 mod body;
+mod preview;
 mod slots;
 #[cfg(test)]
 mod tests;
 pub use body::{Body, Gather, Portion, Target};
+pub use preview::Preview;
 pub use slots::{Click, Drag, Slot, Stack};
 
 type Position = [i32; 3];
@@ -50,6 +52,7 @@ impl Access {
 #[derive(Default)]
 pub(super) struct State {
     access: Option<Access>,
+    watch: Option<preview::Watch>,
     held: Option<Drag>,
     cursor: Option<Slot>,
     part: usize,
@@ -244,11 +247,12 @@ impl Host {
     pub(super) fn refresh_inventory(&mut self) {
         let model = &self.session.model;
         if self.inventory.access.as_mut().is_some_and(|a| {
-            !a.update(
-                model.container.as_ref().map(|c| c.position),
-                model.online().and_then(|s| s.tick()),
-                Instant::now(),
-            )
+            self.session.container_denied()
+                || !a.update(
+                    model.container.as_ref().map(|c| c.position),
+                    model.online().and_then(|s| s.tick()),
+                    Instant::now(),
+                )
         }) {
             self.close_container();
         }

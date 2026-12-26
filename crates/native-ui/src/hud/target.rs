@@ -6,7 +6,8 @@ use crate::{
     vitals,
 };
 use egui::{pos2, vec2, Color32, Rect, Stroke, StrokeKind, Ui};
-use exa_native_client::industry::Harvest;
+use exa_native_client::{industry::Harvest, inventory::Preview};
+use exa_protocol::CONTAINER_SLOTS;
 
 enum Content<'a> {
     Block {
@@ -23,7 +24,41 @@ enum Content<'a> {
 pub(super) struct Card<'a> {
     name: &'a str,
     content: Content<'a>,
+    storage: Option<(String, Color32)>,
     detail: Option<String>,
+}
+
+fn storage(frame: &Frame<'_>, view: &View<'_>, cell: [i32; 3]) -> (String, Color32) {
+    let capacity = CONTAINER_SLOTS;
+    if frame.world.flying {
+        return (format!("{capacity} 格 · 飞行中 Shift 下降"), MUTED);
+    }
+    if view.target != Some(Target::Container(cell)) {
+        return (format!("{capacity} 格 · 靠近后按住 Shift 预览"), MUTED);
+    }
+    if !view.details {
+        return (format!("{capacity} 格 · 按住 Shift 预览"), ACCENT);
+    }
+    match view.preview {
+        Some(Preview::Contents {
+            position,
+            used,
+            first,
+        }) if position == cell => {
+            let Some((name, quantity)) = first else {
+                return (format!("空 · 0/{capacity} 格"), GOOD);
+            };
+            let mut label = format!("{used}/{capacity} 格 · {name} ×{quantity}");
+            if used > 1 {
+                label.push_str(&format!(" · 还有 {} 项", used - 1));
+            }
+            (label, GOOD)
+        }
+        Some(Preview::Requesting) => (format!("{capacity} 格 · 请求预览中…"), MUTED),
+        Some(Preview::Aiming) => (format!("{capacity} 格 · 保持瞄准以预览"), ACCENT),
+        Some(Preview::Failed) => (format!("{capacity} 格 · 访问失败，松开再试"), DANGER),
+        _ => (format!("{capacity} 格 · 松开再按 Shift 预览"), MUTED),
+    }
 }
 
 impl<'a> Card<'a> {
@@ -50,6 +85,7 @@ impl<'a> Card<'a> {
             };
             return Some(Self {
                 name: "丧尸",
+                storage: None,
                 content: Content::Zombie { hp, max_hp },
                 detail: view.details.then(|| format!("距目标表面 {distance:.2} 米")),
             });
@@ -78,6 +114,8 @@ impl<'a> Card<'a> {
         });
         Some(Self {
             name,
+            storage: matches!(hit.harvest, Some(Harvest::EmptyFirst { .. }))
+                .then(|| storage(frame, view, hit.cell)),
             content: Content::Block {
                 icon,
                 summary,
@@ -88,15 +126,21 @@ impl<'a> Card<'a> {
     }
 
     pub(super) fn paint(&self, ui: &Ui, area: Rect, compact: bool) -> Rect {
-        let rows = if compact { 1 } else { 2 } + usize::from(self.detail.is_some());
+        let rows = if compact { 1 } else { 2 }
+            + usize::from(self.detail.is_some())
+            + usize::from(self.storage.is_some());
         let height = match rows {
             1 => 30.,
             2 if compact => 40.,
             2 => 50.,
+            3 if compact => 58.,
+            4 => 90.,
             _ => 70.,
         };
         let width = if compact {
             320_f32.min(area.width())
+        } else if self.storage.is_some() {
+            282.
         } else {
             240.
         };
@@ -128,7 +172,7 @@ impl<'a> Card<'a> {
             Rect::from_min_size(text.min + vec2(0., i as f32 * h), vec2(text.width(), h))
         };
         let mut title = row(0);
-        if self.detail.is_none() {
+        if self.detail.is_none() && self.storage.is_none() {
             let mut hint = title;
             hint.min.x = hint.right() - 70.;
             title.max.x = hint.left();
@@ -160,6 +204,9 @@ impl<'a> Card<'a> {
                 p.rect_filled(fill, 2, DANGER);
                 reading(ui, value, &format!("{hp}/{max_hp}"), PAPER, 15.);
             }
+        }
+        if let Some((storage, tint)) = &self.storage {
+            reading(ui, row(if compact { 1 } else { 2 }), storage, *tint, 15.);
         }
         if let Some(detail) = &self.detail {
             reading(ui, row(rows - 1), detail, MUTED, 14.);

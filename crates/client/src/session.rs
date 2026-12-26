@@ -1,4 +1,5 @@
 mod connection;
+mod containers;
 mod crafting;
 #[cfg(test)]
 mod fixture;
@@ -30,6 +31,7 @@ struct PipePlanKey {
 pub struct Session {
     pub model: Client3d,
     connection: Connection,
+    containers: containers::Containers,
     launcher: Option<Launcher>,
     pub address: String,
     pub name: String,
@@ -72,6 +74,7 @@ impl Default for Session {
         Self {
             model: Client3d::default(),
             connection: Connection::Offline,
+            containers: Default::default(),
             launcher: None,
             address: "127.0.0.1:9876".into(),
             name: "Explorer".into(),
@@ -176,6 +179,7 @@ impl Session {
         self.stop_connection();
         self.model = Client3d::default();
         self.reset_world();
+        self.containers = Default::default();
         self.assembly_request = 0;
         self.needs_request = 0;
         self.craft.last = 0;
@@ -194,6 +198,7 @@ impl Session {
     // Also used when a new Welcome arrives on the same transport. Keep request
     // counters monotone until that transport is retired.
     fn reset_world(&mut self) {
+        self.reset_containers();
         self.frontier_events = FrontierEvents::default();
         self.provision_request = None;
         self.craft.reset_login();
@@ -232,6 +237,8 @@ impl Session {
                 self.status = "Connected / 3D world".into();
             }
         }
+        let _ = self.flush_container_close();
+        self.flush_container_marker();
         self.flush_distillation_cancel();
         self.distant_mesher.pump(&mut self.model, self.generation);
     }
@@ -704,13 +711,6 @@ impl Session {
         if let Some(t) = self.connection.transport() {
             if let Err(e) = t.send(ClientMessage::Chat3d { text }) {
                 self.status = e;
-            }
-        }
-    }
-    pub fn container(&mut self, command: ContainerCommand) {
-        if let Some(t) = self.connection.transport() {
-            if let Err(e) = t.send(ClientMessage::Container(self.life_generation(), command)) {
-                self.model.container_error = e;
             }
         }
     }

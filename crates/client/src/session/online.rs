@@ -112,6 +112,9 @@ impl Session {
             return Ok(());
         }
 
+        if let ServerMessage::Pong { seq } = message {
+            self.observe_container_marker(seq);
+        }
         let recipes = matches!(message, ServerMessage::RecipeCatalog(_));
         let previous = self.life_generation();
         let pending = self
@@ -134,6 +137,7 @@ impl Session {
             }
             return Ok(());
         };
+        self.publish_container();
         if effects.reset_interpolation {
             self.motion_revision = self.motion_revision.wrapping_add(1);
         }

@@ -47,6 +47,11 @@ impl Driver {
             })
             .find(|&p| m.terrain.get(p) == CHEST)
             .expect("spawn area chest");
+        self.aim_at(target);
+        target
+    }
+
+    fn aim_at(&mut self, target: [i32; 3]) {
         let camera = self.game.camera().unwrap();
         let [dx, dy, dz]: [f32; 3] =
             std::array::from_fn(|i| target[i] as f32 + 0.5 - camera.eye[i]);
@@ -57,7 +62,6 @@ impl Driver {
             },
             false,
         );
-        target
     }
 
     fn open_chest(&mut self) -> [i32; 3] {

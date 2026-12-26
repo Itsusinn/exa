@@ -253,6 +253,9 @@ impl Host {
 
     /// Success covers local confirmation or enqueue only. Read utility_status for the outcome.
     pub(crate) fn apply_utility(&mut self, view: View, action: Action) -> Result<(), CommandError> {
+        self.session
+            .flush_container_close()
+            .map_err(CommandError::NotSent)?;
         self.refresh_utility(view);
         // Preserve specific Session revalidation errors including expiry at 60 seconds. Stale clicks cannot overwrite them.
         if !self

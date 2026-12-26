@@ -315,6 +315,7 @@ impl Host {
 
     /// Release keys and capture on container entry while keeping the new access request.
     pub(crate) fn release_inputs(&mut self) {
+        self.cancel_preview();
         self.utility.close();
         self.cancel_route();
         self.crafting.clear();
@@ -453,6 +454,8 @@ impl Host {
         if self.flow != Flow::World || !self.session.connected() || self.seat_pending() {
             return Err(Unavailable);
         }
+        self.cancel_preview();
+        self.session.flush_container_close().map_err(NotSent)?;
         match command {
             Command::NewCharacter => {
                 return self

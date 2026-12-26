@@ -61,6 +61,7 @@ pub enum Gesture {
 
 pub struct Controller {
     crosshair: std::cell::OnceCell<Option<industry::Crosshair>>,
+    preview_suppressed: bool,
     gesture: Option<Gesture>,
     observer: feedback::Observer,
     host: Host,
@@ -268,6 +269,17 @@ impl Controller {
         self.input.shift_held()
     }
 
+    pub fn container_preview(&self) -> Option<crate::inventory::Preview<'_>> {
+        self.host.preview(self.crosshair()?, Instant::now())
+    }
+
+    fn update_preview(&mut self, tick_frame: bool) {
+        let aim = (self.input.shift_held() && !self.preview_suppressed && self.context.focused)
+            .then(|| self.crosshair())
+            .flatten();
+        self.host.update_preview(aim, Instant::now(), tick_frame);
+    }
+
     /// Consume at most one pose per frame. Pickup takes priority over a simultaneous attack.
     pub fn take_gesture(&mut self) -> Option<Gesture> {
         self.gesture
@@ -451,6 +463,7 @@ impl Controller {
         if self.host.frame().scope != scope && self.input.capture() != Capture::Free {
             effects.cursor = self.release().cursor;
         }
+        self.update_preview(true);
         effects
     }
 
@@ -541,6 +554,9 @@ impl Controller {
         use input::Command as Key;
         // Every input event and sync (including each tick) ends the shared HUD/renderer query.
         self.crosshair.take();
+        self.preview_suppressed = self.input.shift_held()
+            && (self.preview_suppressed || out.command.is_some() || self.frame().world.flying);
+        self.update_preview(false);
         if out.release_controls {
             self.gesture = None;
             self.observer = Default::default();
