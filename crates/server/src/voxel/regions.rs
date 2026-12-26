@@ -2,20 +2,20 @@
 //! the only commit point. The writer cache is never locked by the tick loop.
 mod dismount;
 mod sequence;
+mod write;
 use super::*;
 use crate::{
-    archive_io::{self, MappedArchive},
-    chunk_data::{self, ChunkArchive, RestoredChunks},
-    entity_data::{self, EntityArchive, EntityData},
+    archive_io::MappedArchive,
+    chunk_data::{self, RestoredChunks},
+    entity_data::EntityData,
     frontier_data as fd,
-    industry_data::{self, ExchangeLedger, IndustryArchive},
-    player_data::{self, PlayerArchive},
+    industry_data::ExchangeLedger,
+    player_data::PlayerArchive,
 };
 use exa_simulation::grid::Section;
 use rkyv::rancor::Error;
 use std::{
     fs,
-    io::Write,
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -370,22 +370,9 @@ impl VoxelWorld {
     }
 }
 
-// Only remove files our own create_new calls have successfully created.
-// Never enumerate the save directory or infer ownership from filename patterns.
-#[derive(Default)]
-struct Pending(Vec<PathBuf>);
-
 fn retire(path: &Path) {
     if let Err(error) = fs::remove_file(path) {
         tracing::warn!(?path, %error, "could not retire unused checkpoint file");
-    }
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        for file in &self.0 {
-            retire(file);
-        }
     }
 }
 
@@ -433,10 +420,10 @@ impl Checkpoint {
     }
 
     pub fn write(self) -> Result<()> {
-        let mut instances = self.external_instances()?;
+        let instances = self.external_instances()?;
         let path = &self.path;
-        let mut writer = self
-            .checkpoints
+        let checkpoints = self.checkpoints.clone();
+        let mut writer = checkpoints
             .committed
             .lock()
             .map_err(|_| anyhow::anyhow!("checkpoint writer poisoned"))?;
@@ -456,206 +443,14 @@ impl Checkpoint {
                 "world manifest changed outside session"
             );
         }
-        let generation = uuid::Uuid::new_v4().to_string();
-        let empty = BTreeMap::new();
-        let expected = fd::Checkpoint {
-            generation: &generation,
-            seed: self.seed,
-            world_tick: self.tick,
-            clock: self.clock,
-            mode: self.mode,
-            counts: self.frontier.counts()?,
-        };
-        fd::WorldFacts {
-            terrain: &self.terrain,
-            lives: self.survival.as_ref().map_or(&empty, |s| &s.lives),
-            entities: &self.entities,
-            instances: &mut instances,
-        }
-        .audit(
-            expected,
-            &self.frontier,
-            &self.players.players,
-            &self.walking,
-        )?;
-        let columns = self.terrain.columns();
-        let entities = EntityArchive::capture_columns(
-            self.entities,
-            self.seed,
-            generation.clone(),
-            self.tick,
-            columns.clone(),
-        )?;
-        let industry = IndustryArchive::capture(
-            &self.terrain,
-            self.seed,
-            self.tick,
-            generation.clone(),
-            self.industry_revision,
-            self.next_equipment_id,
-            self.ledger,
-        )?;
-        let mut partitions = BTreeMap::new();
-        for (origin, blocks) in self.terrain.blocks {
-            let key = region([origin[0].div_euclid(16), origin[2].div_euclid(16)]);
-            anyhow::ensure!(
-                valid_voxel(origin) && origin.iter().all(|v| v.rem_euclid(16) == 0),
-                "invalid section origin"
-            );
-            partitions
-                .entry(key)
-                .or_insert_with(RegionData::empty)
-                .terrain
-                .blocks
-                .insert(origin, blocks);
-        }
-        for (pos, container) in self.containers {
-            anyhow::ensure!(pos == container.position, "container key mismatch");
-            let key = region([pos[0].div_euclid(16), pos[2].div_euclid(16)]);
-            partitions
-                .get_mut(&key)
-                .context("container outside world")?
-                .containers
-                .insert(pos, container);
-        }
-        let mut ids = BTreeSet::new();
-        anyhow::ensure!(self.items.len() <= 100_000, "too many world items");
-        for item in self.items {
-            anyhow::ensure!(ids.insert(item.id), "duplicate ground item");
-            partitions
-                .get_mut(&region(column_at(item.position)))
-                .context("item outside world")?
-                .items
-                .push(item);
-        }
-
-        for extension in CHECKPOINT_ARCHIVES {
-            fs::create_dir_all(path.with_extension(extension))?;
-        }
-        let temp = path.with_extension("tmp");
-        let mut pending = Pending::default();
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .context("create checkpoint temporary manifest")?;
-        pending.0.push(temp.clone());
-        let mut regions = BTreeMap::new();
-        let mut cooling = Vec::new();
-        for (key, mut data) in partitions {
-            data.items.sort_by_key(|i| i.id);
-            let old = previous.and_then(|c| c.regions.get(&key));
-            let reference = if let Some(cached) = old.filter(|c| data.unchanged(&c.data)) {
-                cached.verify(path)?;
-                cached.reference.clone()
-            } else {
-                let reference = Reference {
-                    key,
-                    generation: generation.clone(),
-                    tick: self.tick,
-                };
-                let archive = ChunkArchive::capture(
-                    &data.terrain,
-                    &data.containers,
-                    &data.items,
-                    self.seed,
-                    generation.clone(),
-                    self.tick,
-                )?;
-                let dest = reference.path(path);
-                chunk_data::write_new(&dest, &archive)?;
-                pending.0.push(dest);
-                reference
-            };
-            for (&origin, section) in &mut data.terrain.blocks {
-                if section.is_compact() {
-                    continue;
-                }
-                let original = Arc::downgrade(section);
-                let cached = old
-                    .and_then(|c| c.data.terrain.blocks.get(&origin))
-                    .filter(|old| old.as_ref() == section.as_ref());
-                if let Some(packed) = cached {
-                    *section = Arc::clone(packed);
-                } else if let Some(packed) = section.compact() {
-                    *section = Arc::new(packed);
-                }
-                cooling.push(Replacement {
-                    origin,
-                    original,
-                    packed: Arc::clone(section),
-                });
-            }
-            regions.insert(key, CachedRegion::new(path, reference, data)?);
-        }
-        let index = Index {
-            seed: self.seed,
-            generation: generation.clone(),
-            tick: self.tick,
-            regions: regions.values().map(|r| r.reference.clone()).collect(),
-        };
-        let bytes = rkyv::to_bytes::<Error>(&index).context("serialize region index")?;
-        let chunks = archive_path(path, "chunks", &generation);
-        archive_io::write_new(&chunks, INDEX_MAGIC, &bytes)?;
-        pending.0.push(chunks);
-        let players = archive_path(path, "players", &generation);
-        player_data::write_new(&players, &self.players)?;
-        pending.0.push(players);
-        let actors = archive_path(path, "entities", &generation);
-        entity_data::write_new(&actors, &entities)?;
-        pending.0.push(actors);
-        let devices = archive_path(path, "industry", &generation);
-        industry_data::write_new(&devices, &industry)?;
-        pending.0.push(devices);
-
-        fs::create_dir_all(path.with_extension(FRONTIER)).context("create frontier directory")?;
-        let frontier = archive_path(path, FRONTIER, &generation);
-        fd::write_new(&frontier, expected, &self.frontier)?;
-        pending.0.push(frontier);
-
-        let saved = Save {
-            version: WORLD_VERSION,
-            frontier: Some(FrontierReference {
-                generation: generation.clone(),
-                counts: expected.counts,
-            }),
-            towns: Some(self.towns.archive(self.seed)),
-            survival: self.survival,
-            mode: Some(self.mode),
-            clock: Some(self.clock),
-            size: [0, WORLD_HEIGHT, 0],
-            generated_columns: Some(columns.into_iter().collect()),
-            seed: self.seed,
-            blocks: vec![],
-            containers: vec![],
-            chunk_archive: Some(generation.clone()),
-            entity_archive: Some(generation.clone()),
-            industry_archive: Some(generation.clone()),
-            player_archive: Some(generation.clone()),
-            items: None,
-        };
-        let mut manifest = b"DNG3D001".to_vec();
-        manifest.extend(rmp_serde::to_vec(&saved)?);
-        file.write_all(&manifest)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp, path).context("replace 3D save")?;
-        pending.0.clear();
-        let committed = Committed {
-            path: path.clone(),
-            generation,
-            manifest,
-            seed: self.seed,
-            regions,
-            sequence: self.sequence,
-        };
+        let (committed, cooling) = self.publish(previous, instances, uuid::Uuid::new_v4())?;
         if let Some(old) = previous {
             old.retire_obsolete(&committed);
         }
         *writer = Some(committed);
         // Publish only after the rename. Superseded work is discarded here on
         // the worker thread, never as an unbounded step of the simulation.
-        if let Ok(mut next) = self.checkpoints.cooling.lock() {
+        if let Ok(mut next) = checkpoints.cooling.lock() {
             let previous = std::mem::replace(&mut *next, cooling);
             drop(next);
             drop(previous);
