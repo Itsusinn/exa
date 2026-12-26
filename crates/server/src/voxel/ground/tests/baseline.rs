@@ -163,6 +163,10 @@ fn v29_reload_pages_the_restored_order_without_a_previous_record() {
     step(&mut w);
     receive(&w, &mut rx);
     assert_eq!(w.ground.removed(), [1026]);
+    // Source order favors the nearer tool in the lower X column. Restore
+    // orders by ID, putting the ordinary item across the seam first.
+    w.ground.items_for_test_mut()[0].position = [31.25, 7., 31.5];
+    w.ground.items_for_test_mut().last_mut().unwrap().position = [32.5, 7., 31.5];
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
@@ -188,4 +192,11 @@ fn v29_reload_pages_the_restored_order_without_a_previous_record() {
         frame.pages[0].rows().last().unwrap().instance.unwrap().uuid,
         [99; 16]
     );
+    loaded.players.get_mut(&2).unwrap().character.body.position = [31.5, 7., 31.5];
+    loaded.input(2, 1, pick()).unwrap();
+    step(&mut loaded);
+    let after = receive(&loaded, &mut peer);
+    assert_eq!(loaded.ground.removed(), [1]);
+    assert_eq!(after.items.len(), INLINE_LIMIT);
+    assert_eq!(after.items.last().unwrap().instance.unwrap().uuid, [99; 16]);
 }
