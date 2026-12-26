@@ -223,6 +223,7 @@ impl Status {
                 self.menu.ui().focus == Focus::Text
             } else {
                 matches!(self.world.ui.focus, Focus::Chat | Focus::Text)
+                    || self.world.searching_recipes()
                     || self.world.ui.panel == Panel::Build && self.world.build.editing
                     || self.world.ui.panel == Panel::Design && self.world.design.editing
             }

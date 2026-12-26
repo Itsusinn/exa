@@ -160,6 +160,7 @@ impl Driver {
     }
 
     fn draw(&mut self, events: Vec<Raw>) -> Output {
+        let editing = self.page.editing();
         let screen = Rect::from_min_size(Pos2::ZERO, self.size);
         let mut raw = RawInput {
             screen_rect: Some(screen),
@@ -196,7 +197,7 @@ impl Driver {
         } else {
             self.page.begin(&self.game, &mut raw, self.sound)
         };
-        assert!(!raw.events.iter().any(|e| matches!(e, Raw::Key { .. })));
+        assert!(editing || !raw.events.iter().any(|e| matches!(e, Raw::Key { .. })));
         let view = hud::View::new(&self.game, Panel::Craft, &self.settings);
         let mut overlay = self.hud.begin(&self.ctx, &frame, &mut raw, view);
         let mut body = Rect::NOTHING;
@@ -392,4 +393,49 @@ fn reused_or_older_receipt_is_not_the_watermark() {
         rejected.contains("行动已结束") && !rejected.contains("轮轴"),
         "Expired action leaked the recipe"
     );
+}
+
+#[test]
+fn search_handles_ime_confirmation_and_shortcuts_on_relayout() {
+    let mut d = Driver::new(&["--demo"]);
+    for _ in 0..12 {
+        let _ = d.key(Key::F6, false, egui::Key::F6);
+        if d.page.controls.focus == Some(Button::Search) {
+            break;
+        }
+    }
+    assert_eq!(d.page.controls.focus, Some(Button::Search));
+    let _ = d.key(Key::Enter, false, egui::Key::Enter);
+    d.idle();
+    assert!(d.page.editing());
+    let raw_key = |key| Raw::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let out = d.draw(vec![
+        Raw::Ime(egui::ImeEvent::Commit("工具".into())),
+        raw_key(egui::Key::Enter),
+    ]);
+    assert!(out.ui.is_none() && out.request.is_none() && d.page.editing());
+    assert_eq!(d.page.query, "工具");
+    for key in [Key::C, Key::Space, Key::Enter] {
+        let intent = tap(&mut d.game, key, false);
+        assert!(!d.page.intent(&intent));
+    }
+    let out = d.draw(vec![Raw::Text(" c/".into()), raw_key(egui::Key::Enter)]);
+    assert_eq!(d.page.query, "工具 c/");
+    assert!(!d.page.editing() && out.request.is_none() && out.ui.is_none() && out.slash.is_none());
+    d.idle();
+    assert!(!d
+        .page
+        .controls
+        .hits
+        .iter()
+        .any(|(key, _)| matches!(key, Button::Row(_))));
+    let _ = d.click(Button::Reset);
+    d.idle();
+    assert!(d.page.query.is_empty() && d.rect(Button::Row(0)).is_positive());
 }

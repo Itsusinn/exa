@@ -6,6 +6,8 @@ use egui::{
 #[derive(Default)]
 pub(super) struct Controls {
     pub focus: Option<Button>,
+    pub editing: bool,
+    pub search_requested: bool,
     pub list: bool,
     pub hits: Vec<(Button, Rect)>,
     pressed: Option<Button>,
@@ -13,11 +15,28 @@ pub(super) struct Controls {
     reveal: bool,
     pub offsets: [f32; 2],
     change: [Option<f32>; 2],
+    max_scroll: [f32; 2],
     height: f32,
     narrow: bool,
 }
 
 impl Controls {
+    pub fn pressing(&self) -> bool {
+        self.pressed.is_some()
+    }
+
+    pub fn navigation(&self) -> Self {
+        Self {
+            list: self.list,
+            offsets: self.offsets,
+            ..Default::default()
+        }
+    }
+
+    pub fn restore(&mut self) {
+        self.change = self.offsets.map(Some);
+    }
+
     pub fn cycle(&mut self, backwards: bool) {
         let n = self.hits.len();
         if n == 0 {
@@ -54,12 +73,16 @@ impl Controls {
         let list = if self.narrow {
             self.list
         } else {
-            matches!(self.focus, Some(Button::Row(_)))
+            matches!(
+                self.focus,
+                Some(Button::Row(_) | Button::Search | Button::Filter(_) | Button::Reset)
+            )
         };
         let i = usize::from(list);
         let step = (self.height - 36.).max(self.height * 0.6);
         let delta = if backwards { -step } else { step };
-        self.change[i] = Some((self.change[i].unwrap_or(self.offsets[i]) + delta).max(0.));
+        self.change[i] =
+            Some((self.change[i].unwrap_or(self.offsets[i]) + delta).clamp(0., self.max_scroll[i]));
         self.reveal = false;
     }
 
@@ -71,9 +94,14 @@ impl Controls {
     }
 
     pub fn input(&mut self, raw: &mut RawInput) {
-        // This page has no text fields. Controller already handles Enter and arrows.
+        // Only the search editor receives text and key events.
+        let ime = raw.events.iter().any(|e| matches!(e, Event::Ime(_)));
         raw.events.retain(|event| match event {
-            Event::Key { .. } | Event::Text(_) | Event::Ime(_) => false,
+            Event::Key {
+                key: egui::Key::Enter | egui::Key::Escape | egui::Key::Tab,
+                ..
+            } if ime => false,
+            Event::Key { .. } | Event::Text(_) | Event::Ime(_) => self.editing,
             Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
@@ -92,11 +120,21 @@ impl Controls {
     }
 
     pub fn finish(&mut self, draw: Drawing) -> Option<Button> {
+        self.editing = draw.editing;
+        self.search_requested = false;
+        if self.editing {
+            self.focus = Some(Button::Search);
+        }
         self.hits = draw.hits;
         self.offsets = draw.offsets;
         self.narrow = draw.narrow;
         self.height = draw.height;
-        self.change = [None; 2];
+        for (i, limit) in draw.max_scroll.into_iter().enumerate() {
+            if let Some(limit) = limit {
+                self.max_scroll[i] = limit;
+                self.change[i] = None;
+            }
+        }
         self.reveal = false;
         let mouse = draw.click.filter(|&b| self.pressed == Some(b));
         if draw.released || self.queued.is_some() {
@@ -111,11 +149,14 @@ impl Controls {
 
 #[derive(Default)]
 pub(super) struct Drawing {
+    max_scroll: [Option<f32>; 2],
+    pub query: String,
+    pub editing: bool,
     pub click: Option<Button>,
-    hits: Vec<(Button, Rect)>,
-    focus: Option<Button>,
-    reveal: bool,
-    released: bool,
+    pub(super) hits: Vec<(Button, Rect)>,
+    pub(super) focus: Option<Button>,
+    pub(super) reveal: bool,
+    pub released: bool,
     narrow: bool,
     height: f32,
     offsets: [f32; 2],
@@ -124,6 +165,7 @@ pub(super) struct Drawing {
 impl Drawing {
     pub fn new(page: &Crafting) -> Self {
         Self {
+            query: page.query.clone(),
             focus: page.controls.focus,
             reveal: page.controls.reveal,
             offsets: page.controls.offsets,
@@ -139,7 +181,7 @@ impl Drawing {
         selected: bool,
     ) -> egui::Response {
         let primary = matches!(key, Some(Button::Confirm(_) | Button::Prepare(_)));
-        let stop = matches!(key, Some(Button::Cancel(_)));
+        let stop = matches!(key, Some(Button::Cancel(_) | Button::Stop));
         let mut text = RichText::new(text);
         if primary || selected {
             text = text.color(theme::INK);
@@ -148,6 +190,8 @@ impl Drawing {
         }
         let width = if ui.layout().is_vertical() {
             ui.available_width()
+        } else if matches!(text.text(), "−" | "+") {
+            36.
         } else {
             0.
         };
@@ -204,10 +248,16 @@ impl Drawing {
         if self.narrow {
             self.status(ui, page, book);
         }
-        for (i, row) in book.rows.iter().enumerate() {
-            if Tab::of(row) != page.tab {
-                continue;
-            }
+        self.filters(ui, page);
+        let visible = page.visible(book);
+        if visible.is_empty() {
+            ui.colored_label(
+                theme::MUTED,
+                "没有匹配的配方。换个词，或点「重置」查看全部。",
+            );
+        }
+        for i in visible {
+            let row = &book.rows[i];
             let mut name = title(&book.frame, row);
             if row.reason.is_none() {
                 name.push_str("  ·  可准备");
@@ -275,6 +325,7 @@ impl Drawing {
                 self.details(ui, page, book);
             }
         });
+        self.max_scroll[i] = Some((output.content_size.y - output.inner_rect.height()).max(0.));
         self.offsets[i] = output.state.clamped_offset().y;
     }
 }

@@ -97,15 +97,15 @@ Linux Release 记录见 `target/linux-r10/aid-xizGotm0/first-aid.log`，一项�
 
 按制作、拆解和修理分类浏览本次登录的配方。宽窗可分别滚动目录和详情，窄窗选中配方后点「返回配方列表」换一项。F6 和 Shift + F6 前后切换焦点，也可使用方向键。PgUp / PgDn 翻动当前区域，Enter 或空格激活。修理和拆解先选随身格，再点「准备」核对目标、材料、工具磨损和耗时。可撤销准备，也可确认开始。只有完成才结算。移动、离地、攻击或受伤会打断行动。
 
-C 返回背包，Tab 或 Esc 收起，/ 转到行动记录输入指令。失焦或离开制作页会撤销本地准备，已开工的行动继续计时。重新进入可点「取消行动」。查看服务器回执时，同一编号可能先开工、再完成，也可能在较新的请求之后收到早先行动的结果。
+搜索框支持按名称、材料和工具筛选，Enter 或 Esc 结束输入。退出输入后，C 返回背包，Tab 或 Esc 收起，/ 转到行动记录输入指令。失焦或离开制作页会撤销本地准备，停止连续制作的后续步骤，已开工的行动继续计时。重新进入可点「取消行动」。查看服务器回执时，同一编号可能先开工、再完成，也可能在较新的请求之后收到早先行动的结果。
 
 制作、修理和拆解页会显示工具耐久和编号的末八位。把指针停在所需工具、候选目标或已选工具上可以核对完整的 32 位十六进制编号，暂时不可选的工具也能查看。
 
 ### 制作页接入顺序
 
 1. 每个控制器保留一个 `crafting::Crafting::default()`。背包输出 `Panel::Craft` 时用 `game.set_ui(Crafting::ui())` 进入，确保焦点为 `Focus::Control`。每次失焦、离页、断线或换代立即 `page.reset()`，同步控制器焦点和实际页面，丢弃旧输入。
-2. 制作页优先于背包处理本页的未消费意图。指针交给 egui，世界侧标为已消费。键盘经 `game.event` 后逐条调用 `page.intent(&intent)`。已处理的 `intent.inventory` 不重发。关闭当批的事件仍归本页。
-3. 仅在制作页调用 `let mut craft = page.begin(&game, &mut raw, settings.ui_sound);`，然后按上文调用 `hud.begin`。在同一个 `Menu::run_with` 的每遍世界回调中，若 `hud_pass.show(ui)` 返回 `Some(area)`，就调用 `craft.show(ui, area)`，保留顶部生命警告。
+2. 制作页优先于背包处理本页的未消费意图。指针交给 egui，世界侧标为已消费。`page.editing()` 为真时，搜索框独占键盘输入。其余键盘事件经 `game.event` 后逐条调用 `page.intent(&intent)`。已处理的 `intent.inventory` 不重发。关闭当批的事件仍归本页。
+3. 仅在制作页调用 `let mut craft = page.begin_with_tutorial(&game, &mut raw, settings.ui_sound, settings.survival_tutorial_complete);`，然后按上文调用 `hud.begin`。在同一个 `Menu::run_with` 的每遍世界回调中，若 `hud_pass.show(ui)` 返回 `Some(area)`，就调用 `craft.show(ui, area)`，保留顶部生命警告。
 4. 布局完成后只取一次 `let out = craft.finish(&ctx);`。菜单或 HUD 占用当帧时丢弃冲突操作。核对 `out.scope`，处理 `out.error`，用 `request.dispatch(&mut page, &mut game)` 消费一次 `out.request` 并检查返回的 Effects。同步非空 `out.ui`。若 `out.slash` 为 `Some(scope)`，在改变作用域前调用 `hud.open(&game.frame(), scope, hud::Open::Slash)` 并同步返回的 Ui。日志打开提示音由 HUD 发出，其余操作只播放一次 `out.cue`。
 
 ### 制作页定向验证
@@ -121,6 +121,10 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6d-" + [guid]::NewGu
 cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests:: -- --test-threads=1
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6d-" + [guid]::NewGuid())
 cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests::online::craft_confirmation_tracks_inventory_and_focus -- --exact --ignored --test-threads=1 --nocapture
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6d-" + [guid]::NewGuid())
+cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests::online::batch_uses_new_tickets_and_stops_at_shortage -- --exact --ignored --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6d-" + [guid]::NewGuid())
+cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests::online::browser_restore_and_batch_stop -- --exact --ignored --test-threads=1
 ```
 
 CPU 测试用虚拟输入和不可提交的长名称样本检查多遍布局、滚动与焦点。单独的 IPv4 TLS QUIC 回环从默认种子新生存档步行采松木，使用真实目录和控件核对选职、撤销、库存变化后松键失效、失焦后拒绝旧请求、重新提交、点击取消与斜杠转入行动记录。完成结算见 [Controller 制作回环](../native-client/src/host/crafting/tests/online.rs)。未覆盖实窗、中文字体观感、硬件输入与听感、成功修理和拆解、双端争抢或继任。

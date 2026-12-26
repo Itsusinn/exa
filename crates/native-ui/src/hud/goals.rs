@@ -24,6 +24,40 @@ pub(super) struct Goals {
     pub folded: bool,
 }
 
+fn supplies(frame: &Frame<'_>) -> (Supplies, bool) {
+    let world = frame.world;
+    let mut supplies = Supplies::default();
+    let mut knife = false;
+    for entry in world.inventory.iter().filter(|e| e.quantity > 0) {
+        match (entry.item_id.as_str(), entry.instance.is_some()) {
+            ("exa:craft/stone_knife", true) => knife = true,
+            ("exa:plank", false) => supplies.plank = true,
+            ("exa:stone", false) => supplies.stone = true,
+            ("exa:wood", false) => supplies.wood = Some("exa:wood"),
+            ("exa:birch_wood", false) => supplies.wood = Some("exa:birch_wood"),
+            ("exa:pine_wood", false) => supplies.wood = Some("exa:pine_wood"),
+            _ => {}
+        }
+    }
+    (supplies, knife)
+}
+
+pub(crate) fn opening_recipe(frame: &Frame<'_>) -> Option<&'static str> {
+    let (items, knife) = supplies(frame);
+    if knife {
+        return None;
+    }
+    if items.plank {
+        return items.stone.then_some("exa:craft_stone_knife");
+    }
+    match items.wood? {
+        "exa:wood" => Some("exa:plank_from_oak_log"),
+        "exa:birch_wood" => Some("exa:plank_from_birch_log"),
+        "exa:pine_wood" => Some("exa:plank_from_pine_log"),
+        _ => None,
+    }
+}
+
 impl Goals {
     pub fn observe(&mut self, frame: &Frame<'_>, panel: Panel, learned: bool) {
         if self.complete {
@@ -41,19 +75,7 @@ impl Goals {
         self.knife_action = active
             .filter(|a| a.recipe_id == "exa:craft_stone_knife")
             .map(|a| a.action_id);
-        let mut supplies = Supplies::default();
-        let mut knife = false;
-        for entry in world.inventory.iter().filter(|e| e.quantity > 0) {
-            match (entry.item_id.as_str(), entry.instance.is_some()) {
-                ("exa:craft/stone_knife", true) => knife = true,
-                ("exa:plank", false) => supplies.plank = true,
-                ("exa:stone", false) => supplies.stone = true,
-                ("exa:wood", false) => supplies.wood = Some("exa:wood"),
-                ("exa:birch_wood", false) => supplies.wood = Some("exa:birch_wood"),
-                ("exa:pine_wood", false) => supplies.wood = Some("exa:pine_wood"),
-                _ => {}
-            }
-        }
+        let (supplies, knife) = supplies(frame);
         if learned || knife || finished {
             self.complete = true;
             self.folded = true;
@@ -117,6 +139,8 @@ impl Pass<'_, '_> {
         let craft = world.craft_view();
         let tip = if self.view.craft_pending {
             "等待制作确认，先别移动".into()
+        } else if self.view.craft_prepared {
+            "核对材料和次数，确认开工或撤销准备".into()
         } else if craft.is_some_and(|v| v.active.is_some()) {
             "请站稳等候，移动或受伤会打断制作".into()
         } else if panel == Panel::None && !g.moved {
@@ -150,7 +174,7 @@ impl Pass<'_, '_> {
             let wood = item_name(world, g.supplies.wood?);
             match panel {
                 Panel::Inventory => format!("按 C 进入制作，选「木板 ×4 · {wood}」"),
-                Panel::Craft => format!("滚动列表选「木板 ×4 · {wood}」，点准备，再点开始"),
+                Panel::Craft => format!("选「木板 ×4 · {wood}」，点准备，再点开始"),
                 _ => format!("Tab → C 选「木板 ×4 · {wood}」，准备后开始"),
             }
         };

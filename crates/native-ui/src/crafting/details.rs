@@ -170,6 +170,34 @@ impl Drawing {
             ui.colored_label(DANGER, error.to_string());
         }
         let Some(owner) = v.owner else { return };
+        if let Some(batch) = &page.batch {
+            let run = batch.series;
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    ACCENT,
+                    format!("连续制作　第 {} / {} 次", run.submitted, run.total),
+                );
+                if run.submitted < run.total {
+                    self.button(ui, "停止后续", Some(Button::Stop), false);
+                }
+            });
+        } else if page.tab == Tab::Make
+            && owner.active.is_none()
+            && v.pending_id.is_none()
+            && v.selection.is_none()
+        {
+            if let Some((i, r, action)) = page.last_make.and_then(|i| {
+                let row = book.rows.get(i)?;
+                Some((i, row, row.prepare?))
+            }) {
+                self.button(
+                    ui,
+                    &format!("再做一次 · {}（先准备）", title(&book.frame, r)),
+                    Some(Button::Again(i, action)),
+                    false,
+                );
+            }
+        }
         if let Some(job) = &owner.active {
             let label = page.job.as_ref().map_or(&job.recipe_id, |(_, label)| label);
             let target = job.target_slot.map(slot).unwrap_or_default();
@@ -185,7 +213,7 @@ impl Drawing {
                 ui,
                 1. - f32::from(job.remaining_ticks) / f32::from(job.total_ticks.max(1)),
             );
-            ui.label("保持静止。收起背包后行动仍会继续。");
+            ui.label("保持静止。收起后仅继续当前行动。");
         }
         if let Some(id) = v.pending_id {
             ui.colored_label(ACCENT, format!("请求 #{id} 已提交，等待服务器确认…"));
@@ -213,7 +241,7 @@ impl Drawing {
         } else if let Some(row) = page.row.and_then(|i| book.rows.get(i)) {
             self.recipe(ui, page, book, row);
         } else {
-            ui.label("当前分类没有可查看的配方。");
+            ui.label("没有匹配的配方。试试其他名称，或重置筛选。");
         }
     }
 
@@ -321,12 +349,14 @@ impl Drawing {
                     ACCENT,
                     "已在本地准备，尚未开工。请核对材料与工具，完成时才结算。",
                 );
-                self.button(
-                    ui,
-                    &format!("开始{name}"),
-                    Some(Button::Confirm(selection.start)),
-                    false,
-                );
+                let confirm = if page.tab == Tab::Make && page.extra > 0 {
+                    let count = page.extra + 1;
+                    ui.colored_label(ACCENT, format!("连续制作 {count} 次，下方为每次用量和产物。逐次检查条件，离页、切换、失焦或中断即停止后续。"));
+                    format!("确认连续制作 {count} 次")
+                } else {
+                    format!("开始{name}")
+                };
+                self.button(ui, &confirm, Some(Button::Confirm(selection.start)), false);
             }
         }
         if let RecipeOperation::Craft { outputs } | RecipeOperation::Dismantle { outputs, .. } =
@@ -343,22 +373,30 @@ impl Drawing {
         }
         if !r.materials.is_empty() {
             ui.separator();
-            ui.colored_label(MUTED, "随身材料　已有 / 需要");
+            let multiple = page.tab == Tab::Make && page.extra > 0;
+            ui.colored_label(
+                MUTED,
+                if multiple {
+                    "随身材料　已有 / 每次需要"
+                } else {
+                    "随身材料　已有 / 需要"
+                },
+            );
             for m in &r.materials {
-                let text = format!(
+                let mut text = format!(
                     "{}　{} / {}",
                     item_name(f.world, &m.item_id),
                     m.have,
                     m.required
                 );
-                ui.colored_label(
-                    if m.have >= u64::from(m.required) {
-                        GOOD
-                    } else {
-                        DANGER
-                    },
-                    text,
-                );
+                let need = u64::from(m.required) * u64::from(page.extra + 1);
+                if multiple {
+                    text.push_str(&format!("　共需 {need}"));
+                    if m.have < need {
+                        text.push_str(" · 用料不足时停止");
+                    }
+                }
+                ui.colored_label(if m.have >= need { GOOD } else { DANGER }, text);
             }
         }
         for tool in &r.tools {
@@ -416,10 +454,27 @@ impl Drawing {
                     ui.colored_label(DANGER, reason);
                 }
             }
+            if page.tab == Tab::Make && r.prepare.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("次数");
+                    self.button(ui, "−", (page.extra > 0).then_some(Button::Less), false);
+                    ui.strong(format!("{} / {}", page.extra + 1, super::batch::LIMIT));
+                    self.button(
+                        ui,
+                        "+",
+                        (page.extra + 1 < super::batch::LIMIT).then_some(Button::More),
+                        false,
+                    );
+                });
+            }
             let choice = r.prepare.or(page.target.map(|(_, action)| action));
             self.button(
                 ui,
-                &format!("准备{name}"),
+                &if page.extra > 0 {
+                    format!("准备{name} {} 次", page.extra + 1)
+                } else {
+                    format!("准备{name}")
+                },
                 choice.map(Button::Prepare),
                 false,
             );

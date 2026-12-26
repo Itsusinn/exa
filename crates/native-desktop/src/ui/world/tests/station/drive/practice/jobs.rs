@@ -24,6 +24,20 @@ pub(super) enum Gate {
     Stored,
 }
 
+fn search(r: &mut Run) -> Result<()> {
+    use winit::event::{ElementState, MouseButton};
+    let hint = "搜索名称、材料或工具";
+    let center = r.frame()?.hit(hint).context("Missing recipe search")?;
+    r.point(center);
+    r.frame()?;
+    r.button(MouseButton::Left, ElementState::Pressed);
+    r.frame()?;
+    r.button(MouseButton::Left, ElementState::Released);
+    r.frame()?;
+    ensure!(r.c.ui.editing());
+    Ok(())
+}
+
 pub(super) fn shelf(r: &mut Run, gate: Gate) -> Result<()> {
     let (level, have, reason) = match gate {
         Gate::Skill => (0, 11, Some("技能等级不足")),
@@ -55,8 +69,17 @@ pub(super) fn shelf(r: &mut Run, gate: Gate) -> Result<()> {
             || (row.reason.is_none() && reason.is_none())
     );
     let w = g.frame().world;
-    let label = format!("{} ×1  ·  {}", w.item_label(SHELF), w.item_label(PLANK));
-    r.choose(&label, Some(300.))?;
+    let name = w.item_label(SHELF).to_string();
+    let label = format!("{name} ×1  ·  {}", w.item_label(PLANK));
+    // A restored scroll offset can put the shelf above or below the viewport.
+    r.choose("制作  ", None)?;
+    search(r)?;
+    r.command_key(Key::Other(41), Some(&name))?;
+    r.frame()?;
+    r.command_key(Key::Enter, None)?;
+    r.frame()?;
+    ensure!(!r.c.ui.editing() && r.c.ui.world.ui.panel == Panel::Craft);
+    r.choose(&label, None)?;
     let l = r.frame()?;
     ensure!(
         l.has(&format!("{have} / 8")) && reason.is_none_or(|expected| l.has(expected)),
@@ -84,6 +107,23 @@ impl Ledger {
             r.tap(Key::C)?;
         }
         ensure!(r.c.ui.world.ui.panel == Panel::Craft);
+        if self.xp == [0; 3] {
+            let page = r.frame()?;
+            ensure!(page.has("木板 ×4  ·  松木  ·  可准备") && page.has("准备制作"));
+            search(r)?;
+            r.command_key(Key::C, Some("c"))?;
+            r.command_key(Key::Slash, Some("/"))?;
+            r.command_key(Key::Space, Some(" "))?;
+            r.frame()?;
+            ensure!(
+                r.frame()?.has("没有匹配的配方")
+                    && r.c.ui.editing()
+                    && r.c.ui.world.ui.panel == Panel::Craft,
+                "Search input escaped to the panel"
+            );
+            r.command_key(Key::Escape, None)?;
+            ensure!(r.frame()?.has("没有匹配的配方") && !r.c.ui.editing());
+        }
         let source = if job.0 == TAKE_APART.0 {
             Some((slot(r, CHEST)? as u8, CHEST, 2))
         } else {
@@ -110,6 +150,13 @@ impl Ledger {
                 job.1 = 54;
             }
             self.craft_one(r, job)?;
+            if i == 0 {
+                let page = r.frame()?;
+                ensure!(
+                    page.has("石刀 ×1（新工具）  ·  可准备") && page.has("石块　3 / 1"),
+                    "Knife was not selected after first plank"
+                );
+            }
             if i == 2 {
                 self.craft_one(r, MALLET)?;
                 ensure!(r.c.ui.world.ui.panel == Panel::None);

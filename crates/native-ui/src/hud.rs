@@ -14,6 +14,7 @@ mod alerts;
 mod controls;
 mod display;
 mod goals;
+pub(crate) use goals::opening_recipe;
 mod readings;
 #[cfg(test)]
 mod tests;
@@ -24,7 +25,7 @@ use readings::Feedback;
 pub use utility::Utility;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Identity {
+pub(crate) struct Identity {
     session: u64,
     source: Option<u64>,
     player: u32,
@@ -32,7 +33,7 @@ struct Identity {
     dead: bool,
 }
 
-fn identity(frame: &Frame<'_>) -> Option<Identity> {
+pub(crate) fn identity(frame: &Frame<'_>) -> Option<Identity> {
     let m = frame.world;
     (frame.flow == Flow::World && m.ready && (frame.connected || frame.demo)).then(|| Identity {
         session: frame.generation,
@@ -59,6 +60,7 @@ pub struct View<'a> {
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
     craft_pending: bool,
+    craft_prepared: bool,
     action: Option<(std::time::Instant, &'a controller::ActionNotice)>,
 }
 
@@ -78,6 +80,7 @@ impl<'a> View<'a> {
             hint: None,
             utility: None,
             action: game.action_notice(),
+            craft_prepared: panel == Panel::Craft && game.craft_state().selection.is_some(),
             craft_pending: game.frame().world.craft_view().is_some()
                 && game.craft_state().pending_id.is_some(),
         }

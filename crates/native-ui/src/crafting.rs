@@ -11,11 +11,15 @@ use exa_native_client::{
 };
 use exa_protocol::{RecipeOperation, RecipeOutput};
 
+mod batch;
+mod browser;
 mod controls;
 mod details;
 #[cfg(test)]
 mod tests;
 
+use batch::{Batch, Series};
+use browser::Category;
 use controls::{Controls, Drawing};
 pub(crate) use details::{job_label, retry};
 
@@ -51,7 +55,14 @@ impl Tab {
 enum Button {
     Leave(Panel),
     Tab(Tab),
+    Search,
+    Filter(Category),
+    Reset,
     Row(usize),
+    More,
+    Less,
+    Again(usize, Action),
+    Stop,
     List,
     Target(u8, Action),
     Choose(Action),
@@ -65,6 +76,14 @@ enum Button {
 #[derive(Default)]
 pub struct Crafting {
     epoch: u64,
+    frame: u64,
+    owner: Option<crate::hud::Identity>,
+    goal: Option<&'static str>,
+    query: String,
+    category: Category,
+    extra: u8,
+    batch: Option<Batch>,
+    last_make: Option<usize>,
     scope: Option<Scope>,
     tab: Tab,
     row: Option<usize>,
@@ -90,6 +109,8 @@ pub struct Output {
 
 #[must_use]
 pub struct Request {
+    series: Option<Series>,
+    frame: u64,
     epoch: u64,
     scope: Scope,
     action: Action,
@@ -102,7 +123,8 @@ impl Request {
 
     /// Consume after run_with. Display specific rejection reasons on the next draw.
     pub fn dispatch(self, page: &mut Crafting, game: &mut Controller) -> Effects<'static> {
-        if page.epoch != self.epoch
+        if page.frame != self.frame
+            || page.epoch != self.epoch
             || page.scope != Some(self.scope)
             || game.frame().scope != self.scope
         {
@@ -111,7 +133,39 @@ impl Request {
                 ..Default::default()
             };
         }
-        let result = game.dispatch(self.scope, Command::Craft(self.action));
+        page.frame = page.frame.wrapping_add(1);
+        let mut result = game.dispatch(self.scope, Command::Craft(self.action));
+        if let Some(mut series) = self.series {
+            if series.submitted > 0 && matches!(result.dispatch, Some(Ok(()))) {
+                // Only the local Prepare has run. Read the newly issued Start ticket now.
+                let state = game.craft_state();
+                let selection = state.selection.filter(|s| {
+                    s.target_slot.is_none()
+                        && game
+                            .craft_catalog()
+                            .ok()
+                            .and_then(|rows| rows.get(series.row))
+                            .is_some_and(|row| {
+                                row.id == s.recipe_id && row.prepare == Some(self.action)
+                            })
+                });
+                if let Some(ticket) = selection {
+                    result = game.dispatch(self.scope, Command::Craft(ticket.start));
+                } else {
+                    result.dispatch = Some(Err(CommandError::Stale));
+                }
+            }
+            if matches!(result.dispatch, Some(Ok(()))) {
+                page.last_make = Some(series.row);
+                series.submitted += 1;
+                if series.total > 1 {
+                    page.batch = game
+                        .craft_state()
+                        .pending_id
+                        .map(|request| Batch { series, request });
+                }
+            }
+        }
         if let Some(Err(error)) = &result.dispatch {
             page.notice = match error {
                 CommandError::Craft(CraftFailure::Transport(_)) => {
@@ -150,9 +204,22 @@ impl Crafting {
         }
     }
 
+    pub fn editing(&self) -> bool {
+        self.controls.editing
+    }
+
+    /// Preserve navigation only. Never restore an action, a confirmation or a batch.
     pub fn reset(&mut self) {
         *self = Self {
             epoch: self.epoch.wrapping_add(1),
+            owner: self.owner,
+            goal: self.goal,
+            tab: self.tab,
+            row: self.row,
+            query: std::mem::take(&mut self.query),
+            category: self.category,
+            last_make: self.last_make,
+            controls: self.controls.navigation(),
             ..Default::default()
         };
     }
@@ -160,7 +227,7 @@ impl Crafting {
     /// Feed crafting events individually without replaying other panels or inventory-handled intents.
     pub fn intent(&mut self, intent: &Intent<'_>) -> bool {
         use input::Command as Key;
-        if intent.inventory.is_some() || self.scope != Some(intent.scope) {
+        if self.editing() || intent.inventory.is_some() || self.scope != Some(intent.scope) {
             return false;
         }
         let c = &mut self.controls;
@@ -186,9 +253,28 @@ impl Crafting {
         raw: &mut RawInput,
         ui_sound: bool,
     ) -> Pass<'a> {
+        self.begin_with_tutorial(game, raw, ui_sound, false)
+    }
+
+    pub fn begin_with_tutorial<'a>(
+        &'a mut self,
+        game: &'a Controller,
+        raw: &mut RawInput,
+        ui_sound: bool,
+        learned: bool,
+    ) -> Pass<'a> {
         let frame = game.frame();
         let state = game.craft_state();
         let rows = game.craft_catalog().unwrap_or_default();
+        let owner = crate::hud::identity(&frame);
+        if owner != self.owner {
+            *self = Self {
+                owner,
+                epoch: self.epoch.wrapping_add(1),
+                ..Default::default()
+            };
+        }
+        self.frame = self.frame.wrapping_add(1);
         let close = !raw.focused
             || frame.flow != Flow::World
             || !frame.connected
@@ -196,6 +282,8 @@ impl Crafting {
             || frame.seat_pending
             || state.owner.is_none()
             || self.scope.is_some_and(|s| s != frame.scope);
+        let book = Book { frame, state, rows };
+        let Book { frame, state, .. } = &book;
         if close {
             self.reset();
             raw.events.clear();
@@ -203,8 +291,7 @@ impl Crafting {
             let opening = self.scope.replace(frame.scope).is_none();
             if opening {
                 raw.events.clear();
-                self.controls.top(true);
-                self.controls.list = state.owner.is_some_and(|o| o.active.is_none());
+                self.controls.restore();
             }
             let ticket = state.selection.as_ref().map(|s| s.start);
             if self.prepared.is_some() && self.prepared != ticket {
@@ -223,11 +310,10 @@ impl Crafting {
             let active = state.owner.and_then(|o| o.active.as_ref());
             if let Some(job) = active {
                 if let Some(index) = rows.iter().position(|r| r.id == job.recipe_id) {
-                    if opening {
-                        self.tab = Tab::of(&rows[index]);
-                        self.row = Some(index);
+                    if opening && self.row.is_none() {
+                        self.browse(Tab::of(&rows[index]), Some(index));
                     }
-                    self.job = Some((job.action_id, details::title(&frame, &rows[index])));
+                    self.job = Some((job.action_id, details::title(frame, &rows[index])));
                 }
             }
             if self
@@ -237,8 +323,17 @@ impl Crafting {
                 self.profession = None;
                 self.expired();
             }
-            if self.row.is_none() {
-                self.row = rows.iter().position(|r| Tab::of(r) == self.tab);
+            if self.batch.is_none()
+                && state.pending_id.is_none()
+                && active.is_none()
+                && state.selection.is_none()
+                && !self.editing()
+            {
+                self.recommend(&book, learned);
+            }
+            if self.row.is_none() && self.tab != Tab::Skills {
+                self.row = self.visible(&book).first().copied();
+                self.controls.list = true;
             }
             if let Some((slot, action)) = self.target {
                 let valid = self.row.and_then(|i| rows.get(i)).is_some_and(|r| {
@@ -255,7 +350,7 @@ impl Crafting {
         }
         Pass {
             page: self,
-            book: Book { frame, state, rows },
+            book,
             sound: ui_sound,
             close,
             drawn: None,
@@ -276,9 +371,14 @@ impl Pass<'_> {
             return;
         }
         let mut draw = Drawing::new(self.page);
+        // The first pass consumes text and release events. Later passes redo layout only.
+        if let Some(first) = &self.drawn {
+            draw.query.clone_from(&first.query);
+        }
         draw.layout(ui, rect, self.page, &self.book);
         if let Some(first) = &self.drawn {
             draw.click = first.click;
+            draw.released |= first.released;
         }
         self.drawn = Some(draw);
     }
@@ -301,13 +401,30 @@ impl Pass<'_> {
         }
         let p = self.page;
         let Some(draw) = self.drawn else {
+            p.batch = None;
             p.controls = Controls::default();
             return out;
         };
-        let Some(button) = p.controls.finish(draw) else {
+        let changed = p.query != draw.query;
+        if changed {
+            p.query.clone_from(&draw.query);
+        }
+        let button = p.controls.finish(draw);
+        let button = if changed {
+            Button::Filter(p.category)
+        } else if let Some(button) = button {
+            out.cue = self.sound.then_some(Cue::Click);
+            button
+        } else {
+            if p.editing() {
+                p.batch = None;
+            } else if !p.controls.pressing() {
+                out.request = p.advance(&self.book);
+            }
             return out;
         };
-        out.cue = self.sound.then_some(Cue::Click);
+        p.batch = None;
+        let mut series = None;
         ctx.request_repaint();
         p.notice.clear();
         let clear = self.book.state.selection.as_ref().map(|s| s.clear);
@@ -326,22 +443,50 @@ impl Pass<'_> {
                 return out;
             }
             Button::Tab(tab) => {
-                p.tab = tab;
+                p.browse(tab, None);
+                clear
+            }
+            Button::Search => {
+                p.controls.search_requested = true;
+                None
+            }
+            Button::Reset => {
+                p.browse(p.tab, None);
+                clear
+            }
+            Button::Filter(category) => {
                 p.row = None;
+                p.category = category;
+                p.extra = 0;
                 p.target = None;
-                p.profession = None;
-                p.controls.list = tab != Tab::Skills;
                 p.controls.top(true);
                 clear
+            }
+            Button::More => {
+                p.extra = (p.extra + 1).min(batch::LIMIT - 1);
+                None
+            }
+            Button::Less => {
+                p.extra = p.extra.saturating_sub(1);
+                None
+            }
+            Button::Again(i, action) => {
+                p.browse(Tab::Make, Some(i));
+                Some(action)
+            }
+            Button::Stop => {
+                p.notice = "已停止后续制作，已提交的行动仍会继续。".into();
+                None
             }
             Button::List => {
                 p.controls.list = true;
                 p.target = None;
-                p.controls.top(true);
+                p.controls.top(false);
                 clear
             }
             Button::Row(i) => {
                 p.row = Some(i);
+                p.extra = 0;
                 p.target = None;
                 p.controls.list = false;
                 p.controls.top(false);
@@ -367,6 +512,21 @@ impl Pass<'_> {
             }
             Button::Clear(action) => Some(action),
             Button::Cancel(action) | Button::Confirm(action) => {
+                if let Some(i) = p.row.filter(|&i| {
+                    self.book.rows.get(i).is_some_and(|r| {
+                        Tab::of(r) == Tab::Make
+                            && self.book.state.selection.as_ref().is_some_and(|s| {
+                                s.start == action && s.recipe_id == r.id && s.target_slot.is_none()
+                            })
+                    })
+                }) {
+                    series = Some(Series {
+                        row: i,
+                        total: p.extra + 1,
+                        submitted: 0,
+                    });
+                }
+                p.extra = 0;
                 p.profession = None;
                 p.target = None;
                 p.controls.top(false);
@@ -375,6 +535,8 @@ impl Pass<'_> {
         };
         out.request = action.map(|action| Request {
             epoch: p.epoch,
+            frame: p.frame,
+            series,
             scope,
             action,
         });

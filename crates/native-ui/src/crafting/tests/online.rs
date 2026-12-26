@@ -70,6 +70,10 @@ fn harvest(g: &mut Controller) {
         let _ = g.event(event(Edge::Release), true);
     }
     let _ = g.tick(1. / TICKS_PER_SECOND as f32);
+    pine_log(g, 1);
+}
+
+fn pine_log(g: &mut Controller, n: u32) {
     let [x, eye, z] = g.camera().unwrap().eye;
     let (dx, dz) = (40.01 - x, 26.5 - z);
     let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
@@ -79,13 +83,13 @@ fn harvest(g: &mut Controller) {
         g.frame().scope,
         Command::EditBlock {
             yaw: dx.atan2(-dz),
-            pitch: (25.5 - eye).atan2(dx.hypot(dz)),
+            pitch: (24.5 + n as f32 - eye).atan2(dx.hypot(dz)),
             place: false,
         },
     );
     assert_eq!(result.dispatch, Some(Ok(())));
     wait(g, |g| {
-        count(g, PINE) == 1
+        count(g, PINE) == n
             && matches!(
                 g.action_notice(),
                 Some((_, controller::ActionNotice::Inventory(_)))
@@ -206,6 +210,9 @@ fn craft_confirmation_tracks_inventory_and_focus() {
     let rows = d.game.craft_catalog().unwrap();
     assert_eq!(rows.len(), 38);
     assert_eq!(rows.iter().filter(|r| Tab::of(r) == Tab::Make).count(), 28);
+    let pine = rows.iter().position(|r| r.id == SAW).unwrap();
+    assert_eq!(d.page.row, Some(pine));
+    assert!(d.rect(Button::Row(pine)).height() > 30.);
     let repair = rows
         .iter()
         .find(|r| r.id == "exa:repair_crowbar_small")
@@ -290,6 +297,12 @@ fn craft_confirmation_tracks_inventory_and_focus() {
     receipt(&mut d.game, id, Event::Interrupted);
     assert_eq!(count(&d.game, PINE), 1);
     d.idle();
+    let again = d.game.craft_catalog().unwrap()[pine].prepare.unwrap();
+    d.submit(Button::Again(pine, again));
+    let retried = d.game.craft_state().selection.unwrap();
+    assert_ne!(retried.start, start);
+    assert_eq!(retried.recipe_id, SAW);
+    d.submit(Button::Clear(retried.clear));
     let slash = d.key(Key::Slash, false, egui::Key::Slash);
     assert_eq!(slash.slash, Some(d.game.frame().scope));
     assert!(slash.cue.is_none() && slash.request.is_none());
@@ -299,6 +312,177 @@ fn craft_confirmation_tracks_inventory_and_focus() {
         .unwrap();
     assert_eq!(journal.panel, Panel::Journal);
     let _ = d.game.set_ui(journal);
+    let _ = d.game.request_exit();
+    wait(&mut d.game, |g| {
+        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
+    });
+}
+
+#[test]
+#[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
+fn batch_uses_new_tickets_and_stops_at_shortage() {
+    let mut d = survival();
+    harvest(&mut d.game);
+    pine_log(&mut d.game, 2);
+    d.open_craft();
+    let pine = d.page.row.unwrap();
+    let prepare = d.game.craft_catalog().unwrap()[pine].prepare.unwrap();
+    for _ in 1..batch::LIMIT {
+        let _ = d.click(Button::More);
+        d.idle();
+    }
+    assert_eq!(d.page.extra + 1, batch::LIMIT);
+    assert!(!d
+        .page
+        .controls
+        .hits
+        .iter()
+        .any(|(key, _)| *key == Button::More));
+    for _ in 3..batch::LIMIT {
+        let _ = d.click(Button::Less);
+        d.idle();
+    }
+    d.submit(Button::Prepare(prepare));
+    let start = d.game.craft_state().selection.unwrap().start;
+    assert!(d.page.batch.is_none() && d.game.craft_state().pending_id.is_none());
+    d.submit(Button::Confirm(start));
+    let first = d.game.craft_state().pending_id.unwrap();
+    assert_eq!(d.page.extra, 0);
+    let mut ticket = prepare;
+    for i in 0..2 {
+        let id = first + i;
+        receipt(&mut d.game, id, Event::Started);
+        d.idle();
+        d.idle();
+        assert_eq!(d.page.batch.as_ref().unwrap().request, id);
+        receipt(&mut d.game, id, Event::Completed);
+        assert_eq!(count(&d.game, "exa:plank"), (i as u32 + 1) * 4);
+        if i < 1 {
+            let next = d
+                .draw(vec![])
+                .request
+                .expect("Missing continuation after settlement");
+            assert_ne!(next.action(), ticket);
+            ticket = next.action();
+            assert_eq!(
+                next.dispatch(&mut d.page, &mut d.game).dispatch,
+                Some(Ok(()))
+            );
+            assert_eq!(d.game.craft_state().pending_id, Some(id + 1));
+        } else {
+            d.idle();
+            d.idle();
+            assert!(d.page.batch.is_none() && d.page.notice.contains("已完成 2 / 3 次"));
+            assert_eq!(d.game.craft_state().owner.unwrap().request_id, id);
+        }
+    }
+    let _ = d.game.request_exit();
+    wait(&mut d.game, |g| {
+        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
+    });
+}
+
+#[test]
+#[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
+fn browser_restore_and_batch_stop() {
+    let mut d = survival();
+    harvest(&mut d.game);
+    d.open_craft();
+    let pine = d.page.row.unwrap();
+    d.size = vec2(430., 370.);
+    d.idle();
+    assert!(d.rect(Button::Row(pine)).height() > 30.);
+    let _ = d.click(Button::Row(pine));
+    d.idle();
+    let _ = d.key(Key::PageDown, false, egui::Key::PageDown);
+    d.idle();
+    let prepare = d.game.craft_catalog().unwrap()[pine].prepare.unwrap();
+    assert!(d.rect(Button::Prepare(prepare)).height() >= 30.);
+    d.submit(Button::Prepare(prepare));
+    let clear = d.game.craft_state().selection.unwrap().clear;
+    d.submit(Button::Clear(clear));
+    let _ = d.click(Button::List);
+    d.size = vec2(1120., 850.);
+    d.idle();
+    let _ = d.click(Button::Filter(Category::Vehicles));
+    d.idle();
+    assert_eq!(
+        d.page
+            .controls
+            .hits
+            .iter()
+            .filter(|(b, _)| matches!(b, Button::Row(_)))
+            .count(),
+        5
+    );
+    let _ = d.click(Button::Reset);
+    d.idle();
+    let _ = d.key(Key::PageDown, false, egui::Key::PageDown);
+    d.idle();
+    let other = d
+        .page
+        .controls
+        .hits
+        .iter()
+        .find_map(|(b, r)| match b {
+            Button::Row(i) if *i != pine && r.height() >= 30. => Some(*i),
+            _ => None,
+        })
+        .unwrap();
+    let _ = d.click(Button::Row(other));
+    d.idle();
+    let y = d.page.controls.offsets[1];
+    assert!(y > 0.);
+    let close = d.key(Key::Tab, false, egui::Key::Tab).ui.unwrap();
+    let _ = d.game.set_ui(close);
+    d.open_craft();
+    assert_eq!(d.page.row, Some(other));
+    assert!((d.page.controls.offsets[1] - y).abs() < 1.);
+    let _ = d.click(Button::Row(other));
+    d.idle();
+    let _ = d.key(Key::PageUp, false, egui::Key::PageUp);
+    d.idle();
+    let _ = d.click(Button::Reset);
+    d.idle();
+    for stop in 0..4 {
+        let _ = d.click(Button::More);
+        d.idle();
+        let prepare = d.game.craft_catalog().unwrap()[pine].prepare.unwrap();
+        d.submit(Button::Prepare(prepare));
+        let start = d.game.craft_state().selection.unwrap().start;
+        d.submit(Button::Confirm(start));
+        assert!(d.page.batch.is_some());
+        match stop {
+            0 => {
+                let _ = d.click(Button::Stop);
+            }
+            1 => {
+                let _ = d.click(Button::Tab(Tab::Repair));
+            }
+            2 => {
+                let close = d.key(Key::Tab, false, egui::Key::Tab).ui.unwrap();
+                let _ = d.game.set_ui(close);
+                d.open_craft();
+            }
+            _ => {
+                let _ = d.game.focus(false);
+                d.page.reset();
+                let _ = d.game.set_ui(controller::Ui::default());
+                let _ = d.game.focus(true);
+                d.open_craft();
+            }
+        }
+        assert!(d.page.batch.is_none());
+        d.idle();
+        let cancel = d.game.craft_state().cancel.unwrap();
+        d.submit(Button::Cancel(cancel));
+        let id = d.game.craft_state().pending_id.unwrap();
+        receipt(&mut d.game, id, Event::Interrupted);
+        d.idle();
+        assert_eq!(count(&d.game, PINE), 1);
+        let _ = d.click(Button::Tab(Tab::Make));
+        d.idle();
+    }
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
@@ -346,8 +530,10 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         let mut inventory = crate::inventory::State::default();
         let mut bag =
             (panel == Panel::Inventory).then(|| inventory.begin(&d.game, panel, &mut raw, false));
-        let mut page = Crafting::default();
-        let mut craft = (panel == Panel::Craft).then(|| page.begin(&d.game, &mut raw, false));
+        if name == "risk-craft" {
+            d.page.reset();
+        }
+        let mut craft = (panel == Panel::Craft).then(|| d.page.begin(&d.game, &mut raw, false));
         let view = hud::View::new(&d.game, panel, &d.settings);
         let mut pass = d.hud.begin(&ctx, &frame, &mut raw, view);
         let mut output = d.menu.run_with(&ctx, raw, &frame, |ui| {
@@ -468,6 +654,32 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         "选「木板 ×4 · 松木」",
         None,
     )?;
+    capture(
+        &mut d,
+        Panel::Craft,
+        "recipe-small",
+        [430, 370],
+        "松木  ·  可准备",
+        None,
+    )?;
+    d.idle();
+    let _ = d.click(Button::More);
+    d.idle();
+    d.submit(Button::Prepare(
+        d.game.craft_catalog().unwrap()[d.page.row.unwrap()]
+            .prepare
+            .unwrap(),
+    ));
+    capture(
+        &mut d,
+        Panel::Craft,
+        "confirm-batch",
+        [1280, 800],
+        "确认连续制作 2 次",
+        None,
+    )?;
+    d.idle();
+    d.submit(Button::Clear(d.game.craft_state().selection.unwrap().clear));
     let start = d.prepare_plank();
     d.submit(Button::Confirm(start));
     let id = d.game.craft_state().pending_id.unwrap();

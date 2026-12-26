@@ -62,6 +62,10 @@ fn owns(panel: Panel) -> bool {
 }
 
 impl World {
+    pub(in crate::ui) fn searching_recipes(&self) -> bool {
+        self.ui.panel == Panel::Craft && self.panels.craft.editing()
+    }
+
     pub(super) fn panel_active(&self) -> bool {
         owns(self.ui.panel) || self.panels.queued
     }
@@ -112,9 +116,10 @@ impl Controls {
             && !ui.menu.visible()
             && !ui.world.hud.consumes(None)
             && !ui.world.panels.queued
+            && !ui.world.searching_recipes()
             && !(matches!(
                 ui.world.ui.panel,
-                Panel::Build | Panel::Inspection | Panel::Design
+                Panel::Build | Panel::Inspection | Panel::Design | Panel::Craft
             ) && ui.input.composing())
             && owns(ui.world.ui.panel);
         self.send(event, synthetic || consumed && !panel_key, pointer) || consumed
@@ -147,6 +152,9 @@ impl Status {
         }
         if panel == Panel::Frontier {
             self.world.frontier.intent(&intent);
+            return None;
+        }
+        if self.world.searching_recipes() {
             return None;
         }
         let panels = &mut self.world.panels;
@@ -224,8 +232,14 @@ impl Status {
         let early = panels.early_leave.take();
         let mut items = (available && (inventory::owns(panel) || queued && panel == Panel::None))
             .then(|| panels.items.begin(game, panel, &mut raw, sound));
-        let mut craft =
-            (available && panel == Panel::Craft).then(|| panels.craft.begin(game, &mut raw, sound));
+        let mut craft = (available && panel == Panel::Craft).then(|| {
+            panels.craft.begin_with_tutorial(
+                game,
+                &mut raw,
+                sound,
+                self.file.values.survival_tutorial_complete,
+            )
+        });
         let mut frontier = (available && panel == Panel::Frontier)
             .then(|| self.world.frontier.ui.begin(frame, &mut raw, sound));
         let mut build = (available && panel == Panel::Build)

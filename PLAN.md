@@ -28,6 +28,8 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 [准星提示](crates/native-client/src/host/industry/blocks.rs)依据已知地形和当前快捷格显示采放操作。[生存预警](crates/native-ui/src/hud/alerts.rs)优先显示致命倒计时和流血，身体页列出短休恢复条件。以上状态不写入世界存档。
 
+[制作页](crates/native-ui/README.md#随身制作与职业)优先列出可准备配方，支持教学定位、分类、中文搜索和同角色浏览恢复。[连续制作](crates/native-ui/src/crafting/batch.rs)逐件等待完工并重新预检。Linux 单人回环验证了两份松木做三次时产出八块木板后停止，以及主动停止、离页、换页和失焦。Vulkan 回读检查了松木定位、窄屏列表和连续制作确认页。
+
 [方块反馈](crates/native-client/src/controller/feedback.rs)在提交后最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。
 
 Linux 隔离实窗使用虚拟输入，覆盖首击控制、采放、开箱、漫游走跳与碰撞、背包、菜单和返回首页。[单人生存回环与 Vulkan 回读](crates/native-ui/src/crafting/tests/online.rs)覆盖松木制板、操作拒绝和背包变化。430×370 多风险画面采用合成状态，另用[急救回环](crates/native-ui/src/inventory/tests/online/aid.rs)检查实际包扎。Windows、实体键鼠与双客户端实窗仍待验收。
