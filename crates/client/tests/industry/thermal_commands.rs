@@ -1,5 +1,8 @@
-//! The two thermal operators issue only private slash commands, one at a time.
-use super::*;
+//! Thermal controls and tick-based pacing for private slash commands.
+use super::{equipment::item_count, peer::Peer};
+use exa_client_core::voxel::Client3d;
+use exa_protocol::*;
+use exa_server::voxel::VoxelWorld;
 
 fn ready_for_command(tick: u64, previous: u64) -> bool {
     // Matches VoxelWorld::execute_command, including the first eligible tick.
@@ -7,13 +10,28 @@ fn ready_for_command(tick: u64, previous: u64) -> bool {
 }
 
 fn tanks(bag: &PlayerInventory) -> u32 {
-    bag.iter()
-        .filter(|i| i.item_id == TANK_ITEM)
-        .map(|i| i.quantity)
-        .sum()
+    item_count(bag, TANK_ITEM)
 }
 
 impl Peer {
+    pub(super) async fn configure_thermal(&mut self, id: u64, settings: ThermalSettings) {
+        let device = self.device(id).await;
+        let (yaw, pitch) = self.point_at(&device).await;
+        self.send(ClientMessage::Equipment(
+            0,
+            EquipmentCommand::ConfigureThermal {
+                id,
+                revision: device.revision,
+                yaw,
+                pitch,
+                settings,
+            },
+        ))
+        .await;
+        self.wait(|m| m.terrain.equipment[&id].revision > device.revision)
+            .await;
+    }
+
     pub(super) async fn thermal_command(&mut self, text: &str, done: impl Fn(&Client3d) -> bool) {
         let previous = self.model.lock().await.log.last().map(|entry| entry.turn);
         if let Some(turn) = previous {

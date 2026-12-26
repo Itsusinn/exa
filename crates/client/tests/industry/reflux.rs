@@ -1,6 +1,13 @@
 //! Preserve the completed planning loop and verify only the four requested additions.
-use super::*;
-use std::fs;
+use super::{
+    checkpoint::{self, facts},
+    circuit,
+    geometry::aim,
+    peer::{reopen, start_pair},
+};
+use exa_protocol::*;
+use exa_server::voxel::VoxelWorld;
+use std::{fs, time::Duration};
 
 fn directory() -> std::path::PathBuf {
     circuit::directory("EXA_REFLUX_RUN", "reflux")
@@ -197,8 +204,7 @@ async fn reflux_equipment_and_complete_loop() {
         drop(b);
         server.shutdown().await;
 
-        let (address, cert, server) = loopback::Server::start(Arc::new(Mutex::new(restored)));
-        let mut reopened = Peer::connect(address, cert, 111).await;
+        let (server, mut reopened) = reopen(restored, 111).await;
         reopened.teleport([1.5, 81.0, 13.5]).await;
         assert_eq!(
             reopened.inspect(1, 1).await.status,

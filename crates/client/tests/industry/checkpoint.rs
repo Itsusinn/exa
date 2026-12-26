@@ -1,7 +1,16 @@
 //! Reopen every checkpoint. Create the second, mutable copy only for a native run.
-use super::{facts, Equipment, EquipmentKind, VoxelWorld, STONE};
+use super::geometry::construction_pad;
+use exa_protocol::{Equipment, EquipmentKind, STONE};
 use exa_server::industry_data::{ExchangeLedger, IndustryArchive};
+use exa_server::voxel::VoxelWorld;
 use std::{fs, io::Write, path::Path};
+
+pub(super) fn facts(device: &Equipment) -> Equipment {
+    let mut value = device.clone();
+    value.reading = None;
+    value
+}
+
 pub(super) enum Scenario {
     Assembly,
     Valve,
@@ -116,7 +125,7 @@ pub(super) fn seed_devices(
     ledger: Option<ExchangeLedger>,
     supported_tanks: bool,
 ) -> VoxelWorld {
-    let mut world = super::construction_pad(-32..64, -32..64, 110);
+    let mut world = construction_pad(-32..64, -32..64, 110);
     let occupied: std::collections::BTreeSet<_> = devices
         .values()
         .flat_map(exa_simulation::equipment::occupied_cells)

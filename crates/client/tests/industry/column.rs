@@ -1,6 +1,12 @@
 //! Check construction, report invalidation and the saved column design.
-use super::*;
-use std::fs;
+use super::{
+    checkpoint::{self, facts},
+    circuit,
+    geometry::{aim, construction_pad},
+    peer::{reopen, start_pair, Peer},
+};
+use exa_protocol::*;
+use std::{fs, time::Duration};
 
 fn directory() -> std::path::PathBuf {
     circuit::directory("EXA_COLUMN_RUN", "column")
@@ -129,16 +135,7 @@ async fn column_scenario(native: Option<&std::path::Path>) {
             a.quantity(COLUMN_ITEM).await + b.quantity(COLUMN_ITEM).await,
             before + second_before - 1
         );
-        let column = a
-            .model
-            .lock()
-            .await
-            .terrain
-            .equipment
-            .values()
-            .find(|e| e.kind == EquipmentKind::Column)
-            .unwrap()
-            .clone();
+        let column = a.device_of_kind(EquipmentKind::Column).await;
         assert_eq!(column.column_design, Some(design.clone()));
         assert_eq!(column.size(), [2, 6, 2]);
         assert_eq!(
@@ -182,17 +179,7 @@ async fn column_scenario(native: Option<&std::path::Path>) {
         let other = b.inspect(column.id, 1).await;
         assert_eq!(report, other);
         a.teleport([-4.5, 84.0, 13.5]).await;
-        let (yaw, pitch) = aim(a.model.lock().await.body.position, [-4.0, 85.4, 17.0]);
-        a.send(ClientMessage::Input3d {
-            generation: 0,
-            seq: 1,
-            input: PlayerInput {
-                yaw,
-                pitch,
-                ..Default::default()
-            },
-        })
-        .await;
+        a.look_at([-4.0, 85.4, 17.0]).await;
         tokio::time::sleep(Duration::from_millis(550)).await;
         a.chat(&format!("/industry charge {feed} 20 20 330")).await;
         a.wait(|m| !m.terrain.equipment[&feed].contents.is_empty())
@@ -253,8 +240,7 @@ async fn column_scenario(native: Option<&std::path::Path>) {
         drop(b);
         server.shutdown().await;
 
-        let (address, cert, server) = loopback::Server::start(Arc::new(Mutex::new(restored)));
-        let reopened = Peer::connect(address, cert, 101).await;
+        let (server, reopened) = reopen(restored, 101).await;
         reopened
             .wait(|m| m.terrain.equipment.contains_key(&column.id))
             .await;

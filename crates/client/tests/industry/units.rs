@@ -1,6 +1,13 @@
 //! Independent component and energy audit of the native unit-control scenario.
-use super::*;
-use std::fs;
+use super::{
+    checkpoint::{self, facts},
+    circuit,
+    geometry::aim,
+    peer::{start_pair_with_timeout, Peer},
+};
+use exa_protocol::*;
+use exa_server::{industry_data::ExchangeLedger, process, voxel::VoxelWorld};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 fn directory() -> std::path::PathBuf {
     circuit::directory("EXA_UNITS_RUN", "units")
@@ -101,8 +108,6 @@ fn stopped() {
     verify(&before, &after);
 }
 
-use exa_server::{industry_data::ExchangeLedger, process};
-use std::{collections::BTreeMap, path::Path};
 impl Peer {
     async fn toggle(&mut self, id: u64, enabled: bool, request_id: u64) -> ClientMessage {
         let (stance, target) = match id {
@@ -203,12 +208,8 @@ async fn industrial_units_conserve_and_sync() {
             moles(&world.terrain.equipment[&22]),
             moles(&world.terrain.equipment[&23]),
         ];
-        let manager = Arc::new(Mutex::new(world));
-
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut a =
-            Peer::connect_with_timeout(address, cert.clone(), 197, Duration::from_secs(30)).await;
-        let mut b = Peer::connect_with_timeout(address, cert, 198, Duration::from_secs(30)).await;
+        let (manager, server, mut a, mut b) =
+            start_pair_with_timeout(world, [197, 198], Duration::from_secs(30)).await;
         a.teleport([1.5, 81.0, 13.5]).await;
         b.teleport([2.5, 81.0, 13.5]).await;
         a.wait(|m| m.terrain.equipment.contains_key(&21)).await;
