@@ -40,10 +40,10 @@ try {
 
 ## 增量交接复验
 
-相同视图内仅重算受影响的 512 m 根。[显示缓存测试](../../crates/terrain-display/tests/coverage.rs)与[局部全量对照](../../crates/terrain-display/src/coverage/selection/incremental.rs)覆盖父子到达组合、满槽替换、原始数据淘汰、跨四根编辑、折返及回退期限。可单独复跑森林流送交接：
+相同视图内仅重算受影响的 512 m 根。[显示缓存测试](../../crates/client-runtime/src/terrain/coverage/tests.rs)与[局部全量对照](../../crates/client-runtime/src/terrain/coverage/selection/incremental.rs)覆盖父子到达组合、满槽替换、原始数据淘汰、跨四根编辑、折返及回退期限。可单独复跑森林流送交接：
 
 ```powershell
-cargo +stable test --offline --locked --jobs 2 -p exa-terrain-display --release --test coverage streamed_forest_publishes_each_ticket_once_without_losing_area -- --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client-runtime --release --lib terrain::coverage::tests::streamed_forest_publishes_each_ticket_once_without_losing_area -- --exact --test-threads=1 --nocapture
 ```
 
 ## 地形大气对照

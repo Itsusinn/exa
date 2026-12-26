@@ -17,7 +17,7 @@
 | 物料与能量守恒、铺管事务 | industry、server/src/voxel/industry | client-session/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
 | 首击捕获、失焦清键、UI 互斥、过期事件 | client-runtime/src、desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
 | 远景缓存、视图变更、网格取消与交付 | server/src/voxel/distant、client-state/src/distant、client-session/src/distant | [双端 QUIC](../../crates/client-session/tests/distant/stream.rs)检查挖掘后旧结果丢弃、新结果交付、折返和重连。完整覆盖与重建另跑[原生专项](native-horizon.md#远景缓存重建与停服复读) |
-| 近远交接、负坐标接缝、几何与碰撞 | [terrain-display](../../crates/terrain-display/)、client-runtime、renderer | [MCP](local-mcp.md) 检查实际呈现帧和 PNG，原生渲染器负责 Vulkan 回读 |
+| 近远交接、负坐标接缝、几何与碰撞 | [client-runtime 的地形覆盖模块](../../crates/client-runtime/src/terrain/coverage.rs)、renderer | [MCP](local-mcp.md) 检查实际呈现帧和 PNG，原生渲染器负责 Vulkan 回读 |
 | 脚本、打包与依赖层级 | scripts/ 下 Cargo script | 独立包和双窗口在目标桌面专项复核 |
 
 同一行为新增案例优先扩展主测数据表，仅当真实传输、窗口呈现或磁盘重开能发现独立故障时才跨层复验。临时世界按用例隔离，跨进程验收保留编号、文件锁、身份与审计记录；禁止用提高超时或改成忽略测试掩盖默认路径失败。

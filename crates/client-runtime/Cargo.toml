@@ -8,7 +8,6 @@ license.workspace = true
 exa-client-session = { path = "../client-session" }
 exa-client-state = { path = "../client-state" }
 exa-protocol = { path = "../protocol" }
-exa-terrain-display = { path = "../terrain-display" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 

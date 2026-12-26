@@ -1,7 +1,7 @@
 //! Per-frame upload decisions. Only unconfirmed geometry survives into the next frame.
 use super::*;
+use coverage::StageError;
 use exa_client_session::distant::ReadyMesh;
-use exa_terrain_display::coverage::StageError;
 use std::time::Duration;
 
 pub(super) const BUDGET: Duration = Duration::from_millis(2);

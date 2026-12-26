@@ -1,27 +1,37 @@
 //! Terrain selection and display ownership for the native client.
 //! The host owns the meshes, renderer, clock and network.
-//! See the crate README for the boundary between staging and publishing a resource.
+//! Staged meshes become eligible for display when the host confirms their upload.
 
 mod selection;
 mod sync;
+#[cfg(test)]
+mod tests;
 mod upload;
 
-pub use exa_protocol::DistantTileKey as Tile;
-use exa_protocol::{valid_column, CHUNK_EDGE, FAR_FINE_RADIUS};
-pub use selection::{Cut, Report, Work};
+use exa_protocol::{valid_column, DistantTileKey as Tile, CHUNK_EDGE, FAR_FINE_RADIUS};
+use selection::Cut;
+pub use selection::{Report, Work};
 use std::collections::{BTreeMap, BTreeSet};
-pub use upload::{StageError, Uploads};
+pub(super) use upload::StageError;
 
 pub type Section = [i32; 3];
 
+/// Ordered readiness levels for the current terrain view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Coverage {
+    Near,
+    Guard,
+    Full,
+}
+
 // Display budgets. The similarly sized protocol cache holds raw blocks independently.
-pub const MAX_NODES: usize = 1536;
-pub const MAX_FINE_VERTICES: usize = 24_576;
-pub const MAX_COARSE_VERTICES: usize = 4096;
-pub const MAX_VERTICES: usize = MAX_NODES * MAX_FINE_VERTICES;
-pub const MAX_FALLBACK: usize = 96;
-pub const MAX_FALLBACK_VERTICES: usize = 300_000;
-pub const FALLBACK_MS: u64 = 3000;
+pub(super) const MAX_NODES: usize = 1536;
+const MAX_FINE_VERTICES: usize = 24_576;
+pub(super) const MAX_COARSE_VERTICES: usize = 4096;
+const MAX_VERTICES: usize = MAX_NODES * MAX_FINE_VERTICES;
+const MAX_FALLBACK: usize = 96;
+const MAX_FALLBACK_VERTICES: usize = 300_000;
+const FALLBACK_MS: u64 = 3000;
 
 /// Session generation and network epoch, independent of the host's local clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,7 +49,7 @@ pub struct Version {
 /// One ordered model snapshot after applying all events of a step.
 /// Only dirty sections still present in the grid need new near tickets.
 #[derive(Clone, Debug, Default)]
-pub struct Snapshot {
+pub(super) struct Snapshot {
     pub network: Network,
     pub center: [i32; 2],
     pub world_ready: bool,
@@ -87,7 +97,7 @@ pub struct Changes {
 }
 
 #[derive(Default)]
-pub struct Display {
+pub(super) struct Display {
     network: Network,
     center: [i32; 2],
     world_ready: bool,
@@ -131,20 +141,8 @@ fn ancestor(key: Tile, stride: u8) -> Tile {
 }
 
 impl Display {
-    pub fn roots(&self) -> &BTreeSet<Tile> {
-        &self.roots
-    }
-    pub fn wanted(&self) -> &BTreeSet<Tile> {
-        &self.wanted
-    }
-    pub fn leaves(&self) -> &BTreeSet<Tile> {
-        &self.leaves
-    }
     pub fn raw(&self) -> &BTreeMap<Tile, Version> {
         &self.raw
-    }
-    pub fn watermarks(&self) -> &BTreeMap<Tile, Version> {
-        &self.known
     }
     pub fn near_targets(&self) -> &BTreeMap<Section, Ticket> {
         &self.targets
@@ -162,6 +160,7 @@ impl Display {
     pub fn near(&self) -> &BTreeMap<Section, Resident> {
         &self.near
     }
+    #[cfg(test)]
     pub fn far(&self) -> &BTreeMap<Tile, Resident> {
         &self.far
     }

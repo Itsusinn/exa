@@ -52,7 +52,7 @@ cargo +stable test --locked --jobs 2 -p exa-local-server --test singleplayer
 地形选择由工作区测试覆盖，森林生成吞吐单独测量。分开记录 dev 和 release 的输入、日志与统计，各项耗时独立报告。
 
 - **服务端森林生成与调度**　运行 `cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::forest -- --exact --ignored --nocapture --test-threads=1`（按需加 `--release`），检查 `R10_CPU_PASS` 及本树 `target/r10-d2c1-<UUID>` 输出目录。
-- **近远景交接**　运行 `cargo +stable test --locked --jobs 2 -p exa-terrain-display` 检查覆盖、上传和旧网格退役。实际安装和绘制通过 [MCP](local-mcp.md) 及原生渲染器回读验证。
+- **近远景交接**　运行 `cargo +stable test --locked --jobs 2 -p exa-client-runtime --lib terrain::coverage::` 检查覆盖、上传和旧网格退役。实际安装和绘制通过 [MCP](local-mcp.md) 及原生渲染器回读验证。
 
 ## 实窗与回读
 

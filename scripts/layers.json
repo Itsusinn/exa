@@ -5,7 +5,6 @@
   "exa-industry": { "layer": "Data", "normal": ["exa-model"] },
   "exa-protocol": { "layer": "Protocol", "normal": ["exa-codec", "exa-model"] },
   "exa-simulation": { "layer": "Rules", "normal": ["exa-model"] },
-  "exa-terrain-display": { "layer": "Rules", "normal": ["exa-protocol"] },
   "exa-server": {
     "layer": "Authority",
     "normal": ["exa-item-catalog", "exa-codec", "exa-model", "exa-industry", "exa-protocol", "exa-simulation"]
@@ -17,7 +16,7 @@
   },
   "exa-client-runtime": {
     "layer": "Controller",
-    "normal": ["exa-client-session", "exa-client-state", "exa-protocol", "exa-terrain-display"]
+    "normal": ["exa-client-session", "exa-client-state", "exa-protocol"]
   },
   "exa-ui": { "layer": "View", "normal": ["exa-client-runtime", "exa-protocol"] },
   "exa-renderer": { "layer": "View", "normal": ["exa-client-session", "exa-client-runtime", "exa-protocol"] },

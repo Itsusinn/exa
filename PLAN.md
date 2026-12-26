@@ -28,7 +28,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | [desktop](crates/desktop/src/main.rs) | 唯一正式入口 `exa`，启用 `desktop`。负责 Windows 和 Linux 窗口、事件、音频设备、菜单装配和退出。 |
-| [client-runtime](crates/client-runtime/src/host.rs) | Controller 协调启动、焦点和虚拟输入，Host 持有会话并调度固定步、插值和场景切换。 |
+| [client-runtime](crates/client-runtime/src/host.rs) | Controller 协调启动、焦点和虚拟输入，Host 持有会话并调度固定步、插值和场景切换。[地形模块](crates/client-runtime/src/terrain.rs)协调网格生成与上传。 |
 | [ui](crates/ui/src/lib.rs)、[renderer](crates/renderer/src/lib.rs) | 分别生成 egui 界面与 wgpu 场景，主线程管理 GPU 资源。 |
 | [client-state](crates/client-state/)、[client-session](crates/client-session/) | 前者负责状态、预测和重放，后者负责会话、Quinn/QUIC、输入提交、插值和 CPU 网格。网络与磁盘工作在后台执行。 |
 | [simulation](crates/simulation/) | 共享 Rapier 运动、体素与实体碰撞、射线、铺管、接罐与水源判定，以及随身制作、装料和领取的预检与结算。只从模型层取得工作区领域数据。 |
@@ -38,7 +38,6 @@
 | [server](crates/server/) | `serve_world` 独占权威世界，处理命令、hecs 实体、战斗、制作计时与提交、生成、同步、工业调度、供电与库存记账和保存。单人通过回环 QUIC 使用同一服务端逻辑。 |
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [item-catalog](crates/item-catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
-| [terrain-display](crates/terrain-display/) | [正式客户端](crates/client-runtime/src/terrain.rs)使用 [Display](crates/terrain-display/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。 |
 | [本地 MCP](crates/desktop/src/mcp.rs) | [Linux 验收脚本](scripts/acceptance.rs)通过标准输入输出驱动实际桌面客户端。Windows [启动器](crates/desktop/examples/acceptance.rs)负责非输入桌面、进程回收和结果复核。发布包只在外部验证。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。快照夹具只依赖协议，连接、时钟推进和断言由各层负责。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
@@ -49,7 +48,7 @@
 
 ### 世界流送、设备与空间查询
 
-- **近远景地形**：世界 X/Z 范围 `[-32768, 32768)`、高度 128，按 16³ 分段。[近区范围](crates/protocol/src/voxel/near.rs)最多 49 列 / 392 段，按世界边界裁剪，供目的地就绪、居民公告、委托追踪和车辆覆盖共用。2 公里远景只读复用同一地形生成器逐方块归约，不写探索事实或扩大交互范围；[terrain-display](crates/terrain-display/) 统一管理父子覆盖、上传票据和回退退役。
+- **近远景地形**：世界 X/Z 范围 `[-32768, 32768)`、高度 128，按 16³ 分段。[近区范围](crates/protocol/src/voxel/near.rs)最多 49 列 / 392 段，按世界边界裁剪，供目的地就绪、居民公告、委托追踪和车辆覆盖共用。2 公里远景只读复用同一地形生成器逐方块归约，不写探索事实或扩大交互范围。[地形覆盖模块](crates/client-runtime/src/terrain/coverage.rs)管理父子瓦片的可见性、上传票据和旧网格退役。
 - **设备几何与管路**：建造预览、放置、地面物品遮挡与跨段可见性共用[整数占地](crates/simulation/src/equipment/footprint.rs)，角色碰撞仍取实际形状；客户端在任一相交区块段驻留时保留设备，几何变更才触发待确认输入重放。两点自动铺管保留 32 段和 8,192 次搜索上限，装配检查与流量审计共用服务端安装规格基线。
 - **局部空间索引**：丧尸按 4 米水平格索引，依存活玩家距离分 ≤16 m（30 Hz）、16–32 m（5 Hz）与休眠三档调度，仅同步 X/Z ±48 m 内目标。[聚落角色编号](crates/model/src/population.rs)以高 8 位 `0x81` / `0x82` / `0x83` 区分室内丧尸、河谷救援队与道路工程队居民，低 24 位编码归属列。车队按相交列与编号双路径查询，地面物品超过 1,024 件时启用 4 米立方格空间索引与按模型批绘。
 

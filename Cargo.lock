@@ -698,7 +698,6 @@ dependencies = [
  "exa-protocol",
  "exa-simulation",
  "exa-snapshot-fixtures",
- "exa-terrain-display",
  "serde",
  "serde_json",
 ]
@@ -894,13 +893,6 @@ dependencies = [
 
 [[package]]
 name = "exa-snapshot-fixtures"
-version = "0.1.0"
-dependencies = [
- "exa-protocol",
-]
-
-[[package]]
-name = "exa-terrain-display"
 version = "0.1.0"
 dependencies = [
  "exa-protocol",

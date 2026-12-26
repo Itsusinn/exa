@@ -43,10 +43,9 @@
 | `crates/simulation/` | 客户端与服务端共用的固定步长运动、体素和实体碰撞、网格查询、制作试算、供水与视线规则。保持纯 Rust，工作区生产依赖限于 `exa-model`。 |
 | `crates/client-state/` | 状态、输入队列、预测、权威快照协调和未确认输入重放；不依赖窗口、GPU 或 Tokio。 |
 | `crates/client-session/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期。只持有单人启动接口与非阻塞控制句柄。 |
-| `crates/client-runtime/` | 控制器与宿主，负责输入和焦点、固定步调度、场景切换与渲染视图。 |
+| `crates/client-runtime/` | 控制器与宿主，负责输入和焦点、固定步调度、场景切换与渲染视图。[地形覆盖](crates/client-runtime/src/terrain/coverage.rs)只用协议类型和标准库选择近远景，管理上传票据、驻留与回退。宿主管理网格和 GPU 资源。 |
 | `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
 | `crates/desktop/`、`crates/renderer/`、`crates/ui/` | 正式桌面入口、wgpu 渲染器与 egui 界面。 |
-| [terrain-display](crates/terrain-display/) | 为[原生客户端](crates/client-runtime/src/terrain.rs)选择近远景，管理上传票据、驻留与回退。只直接依赖 `exa-protocol`，网格与 GPU 资源由宿主管理。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 只作开发依赖。分别提供工业布局和设计报告样本、客户端协议快照、原生回环服和隔离存档。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
 | `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
@@ -56,7 +55,7 @@
 ### 依赖检查
 
 - [层级规则](scripts/layers.json)按 Cargo 包名列出允许的工作区直接依赖。新成员须归层，依赖只能指向[检查器](scripts/check_layers.rs)中排在前面的层。普通、可选、构建、可选构建依赖分别用 `normal`、`optional`、`build`、`optional_build`。所有平台的声明都要检查，开发依赖只用于测试等开发目标。
-- `just layers` 使用 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。检查器先按改名表对齐基线中的包名及其依赖，再比较仍在工作区的包。若基线早于地形显示拆分，检查器沿用控制器原有的地形依赖许可。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
+- `just layers` 使用 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。检查器先按改名表对齐基线中的包名及其依赖，再比较仍在工作区的包。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
 - `State`、`Session`、`Controller` 和 `View` 各层的生产依赖树均须与权威服和单人适配层隔离。共享测试包归入 `TestSupport` 层，其他包只能在 `[dev-dependencies]` 中引用，检查器同时检查间接依赖与构建依赖。
 - `cargo tree --locked -p exa-simulation -e normal` 列出的工作区依赖应只有 `exa-model`。共享模拟使用模型定义，禁止经直接或间接生产依赖引入 `exa-protocol`。
 - `exa-client-state`、`exa-client-session`、`exa-client-runtime`、`exa-ui`、`exa-renderer` 的生产依赖树均不得引入 `exa-server` 或 `exa-local-server`。真实单人服测试用开发依赖。正式桌面启用 `desktop`，由 [main](crates/desktop/src/main.rs) 装配。分包验证命令见[原生回归](docs/r10/acceptance.md#原生回归)。

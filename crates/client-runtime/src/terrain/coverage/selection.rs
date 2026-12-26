@@ -1,5 +1,4 @@
 use super::*;
-use crate::Coverage;
 use exa_protocol::SECTIONS_PER_COLUMN;
 
 #[cfg(test)]

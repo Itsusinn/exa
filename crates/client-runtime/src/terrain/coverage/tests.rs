@@ -1,6 +1,5 @@
+use super::*;
 use exa_protocol::distant_plan;
-use exa_terrain_display::{coverage::*, Coverage};
-use std::collections::BTreeSet;
 
 fn snapshot(center: [i32; 2], epoch: u64) -> Snapshot {
     Snapshot {
@@ -77,11 +76,11 @@ fn r6_forest_exact_cut_and_checkpoint() {
     s.sections = near.iter().copied().flat_map(column).collect();
     let _ = sync(&mut d, &s);
     assert_eq!(
-        (d.roots().len(), d.wanted().len(), s.sections.len()),
+        (d.roots.len(), d.wanted.len(), s.sections.len()),
         (81, 581, 392)
     );
-    assert_eq!(d.roots(), &roots);
-    assert_eq!(d.wanted(), &targets);
+    assert_eq!(d.roots, roots);
+    assert_eq!(d.wanted, targets);
     let r = report(&d);
     assert_eq!(
         (r.received, r.uploaded, r.covered_columns, r.level),
@@ -168,7 +167,7 @@ fn r6_forest_exact_cut_and_checkpoint() {
     assert_eq!(report(&d).level, None);
     let released = d.close().released;
     assert_eq!(released.len(), 973);
-    assert!(d.far().is_empty() && d.near().is_empty() && d.watermarks().is_empty());
+    assert!(d.far().is_empty() && d.near().is_empty() && d.known.is_empty());
     assert_eq!(d.cut(), &Cut::default());
 }
 
@@ -338,7 +337,7 @@ fn watermarks_outlive_raw_eviction_but_not_reconnect() {
     assert!(distant_plan(s.center).leaves.contains(&parent));
     s.raw.clear();
     let _ = sync(&mut d, &s);
-    assert_eq!(d.watermarks()[&parent], version(stamp + 1));
+    assert_eq!(d.known[&parent], version(stamp + 1));
     assert_eq!(d.cut().far, expected);
     s.raw.insert(parent, version(stamp));
     let _ = sync(&mut d, &s);
@@ -349,14 +348,14 @@ fn watermarks_outlive_raw_eviction_but_not_reconnect() {
     s.raw.insert(parent, version(stamp + 1));
     let _ = sync(&mut d, &s);
     assert_eq!(d.cut().far, BTreeSet::from([parent, unknown]));
-    assert_eq!(d.watermarks()[&parent], version(stamp + 2));
+    assert_eq!(d.known[&parent], version(stamp + 2));
     s.network = Network {
         session: 2,
         epoch: 1,
     };
     s.raw.insert(parent, version(1));
     assert_eq!(sync(&mut d, &s).released.len(), 6);
-    assert_eq!(d.watermarks(), &s.raw);
+    assert_eq!(d.known, s.raw);
     let _ = publish(&mut d, [far(&s, parent)], 0);
     assert_eq!(d.cut().far, BTreeSet::from([parent]));
 }
@@ -396,7 +395,7 @@ fn obsolete_jobs_cannot_publish_across_edits_a_b_a_or_repeated_sessions() {
     s = snapshot([500, 500], 3);
     assert_eq!(sync(&mut d, &s).released, BTreeSet::from(next));
     assert!(d.sync(a.clone(), 2).is_err());
-    assert!(d.watermarks().is_empty());
+    assert!(d.known.is_empty());
     s = a;
     s.network.epoch = 4;
     let _ = sync(&mut d, &s);
@@ -547,7 +546,7 @@ fn full_cache_defers_fine_then_replaces_256_and_retries() {
     let (mut d, mut s) = filled_display(MAX_NODES);
     // One child still has raw data when its displayed mesh is evicted.
     let retained = tile(1024, 1024, 1);
-    s.raw.insert(retained, d.watermarks()[&retained]);
+    s.raw.insert(retained, d.known[&retained]);
     let _ = sync(&mut d, &s);
     assert_eq!(d.reclaimable().count(), 0);
     let coarse = tile(1024, 1024, 16);
@@ -589,11 +588,11 @@ fn full_cache_defers_fine_then_replaces_256_and_retries() {
         let Ticket::Far { tile, .. } = ticket else {
             unreachable!()
         };
-        assert_eq!(d.watermarks().get(tile), s.raw.get(tile));
+        assert_eq!(d.known.get(tile), s.raw.get(tile));
     }
     s.raw.remove(&retained);
     let _ = sync(&mut d, &s);
-    assert!(!d.watermarks().contains_key(&retained));
+    assert!(!d.known.contains_key(&retained));
     assert_eq!(d.far().len(), 1281);
     assert_eq!(d.cut().covered_columns, 1536);
     assert!(d.cut().far.contains(&coarse));
@@ -624,7 +623,7 @@ fn inactive_eviction_preserves_selection_and_resident_replacement_at_capacity() 
     let victim = d.far()[&first].ticket;
     let delta = publish(&mut d, [far(&s, fine)], 6);
     assert_eq!(delta.released, BTreeSet::from([victim]));
-    assert!(!d.far().contains_key(&first) && !d.watermarks().contains_key(&first));
+    assert!(!d.far().contains_key(&first) && !d.known.contains_key(&first));
     assert_eq!(d.far().len(), MAX_NODES);
     assert_eq!(d.cut().covered_columns, before.covered_columns + 1);
     assert_eq!(&d.cut().far - &BTreeSet::from([fine]), before.far);

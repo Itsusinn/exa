@@ -176,6 +176,16 @@ cargo +stable test --offline --locked --jobs 2 -p exa-client-runtime --lib host:
 
 用 `near_current()`、`near_columns()`、`work` 和两个工作线程的错误字段观察进度。按需调用 `coverage()` 区分当前近景、精细守卫和完整覆盖。旧覆盖可维持画面，不能据此认定编辑已完成。只有 `Coverage::Full` 表示全部目标已就绪。测试中的 81 根、581 目标使用固定负坐标体积夹具和真实 CPU 网格。[隔离单人测试](src/terrain/tests/live.rs)另行检查 TLS QUIC 登录、392 段、重连及传送到世界角落后的 128 段，只要求部分远景交接。两者都不验证 GPU 或实窗。
 
+### 覆盖选择与驻留
+
+[Display](src/terrain/coverage.rs) 只跟踪票据、修订和顶点数。宿主持有实际网格，[渲染器](../renderer/README.md)管理 GPU 资源。远景最多驻留 1536 块，细瓦片与粗瓦片分别限制为 24576 和 4096 个展开顶点，总上限为 1536 × 24576。[原始体积缓存](../protocol/src/distant.rs)另计，最多 1536 块、48 MiB。
+
+- [同步](src/terrain/coverage/sync.rs)先校验完整快照，再替换旧会话。视图换代时复核所有待交接票据，只有远景变化时沿用未变的近段票据。断开后调用 `close` 释放资源，下一次连接使用更高的会话号。
+- [上传](src/terrain/coverage/upload.rs)用 `stage` 登记网格，按 `uploads` 排序，资源可绘制后才交给 `complete`。空批次也会检查暂留期限。瓦片同时离开原始缓存和驻留集合后，删除其修订记录。
+- [覆盖选择](src/terrain/coverage/selection.rs)在视图换代时遍历全树，视图内只重选受修订、撤换和本批交接影响的 512 m 根。超出新根集合的暂留网格立即释放。
+
+运行 `cargo +stable test --locked --jobs 2 -p exa-client-runtime --lib terrain::coverage::` 可复查[满槽替换和过期边界](src/terrain/coverage/tests.rs)，以及[增量选择与全量重算的逐步对照](src/terrain/coverage/selection/incremental.rs)。[远景验收](../../docs/r10/native-horizon.md#增量交接复验)另列森林流送与联网回读。
+
 ## 失败后重连与存档保护
 
 将 `EXA_HOST_TEST_DIR` 指向本树 `target` 下的全新隔离目录。独占本机回环，运行 `cargo +stable test --offline --locked --jobs 2 -p exa-client-runtime --test host_quic -- --test-threads=1`。测试保留自建世界和身份文件，不访问用户存档。

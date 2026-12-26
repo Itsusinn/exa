@@ -1,21 +1,19 @@
 //! Update live terrain after the session step each frame. The window retains resources by ticket.
 //! Upload callbacks synchronously acknowledge only drawable resources. Return false on delay, cancellation or device error.
 //! Retain no borrows or stale callbacks. Submission does not imply GPU completion.
+pub use coverage::{Changes, Coverage, Network, Report, Resident, Section, Ticket, Version, Work};
+use coverage::{Display, Snapshot};
 use exa_client_session::{
     mesh::{Mesh, TerrainMesh},
     presentation::near::{AnchorOcclusion, Near, Output, SolidFaces},
     session::{Model, Session},
-};
-use exa_terrain_display::coverage::{Display, Snapshot, Version};
-pub use exa_terrain_display::{
-    coverage::{Changes, Network, Report, Resident, Section, Ticket, Work},
-    Coverage,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
 };
 
+mod coverage;
 mod sync;
 #[cfg(test)]
 mod tests;

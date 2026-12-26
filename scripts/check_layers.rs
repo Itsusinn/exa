@@ -293,23 +293,6 @@ fn parse_base(data: &[u8], policy: &Policy) -> Result<Policy> {
             base.insert(name.clone(), rule);
         }
     }
-
-    // Before the terrain split, the controller used a retired protocol-only rules package.
-    const DISPLAY: &str = "exa-terrain-display";
-    if !base.contains_key(DISPLAY)
-        && let Some(controller) = base.get_mut("exa-client-runtime")
-        && controller.layer == Layer::Controller
-    {
-        let rules = serde_json::json!({"layer":"Rules", "normal":["exa-protocol"]});
-        if let Some(dep) = controller
-            .normal
-            .iter_mut()
-            .find(|name| previous.get(*name) == Some(&rules))
-        {
-            *dep = DISPLAY.into();
-            base.insert(DISPLAY.into(), serde_json::from_value(rules)?);
-        }
-    }
     Ok(base)
 }
 
