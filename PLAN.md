@@ -117,7 +117,11 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [近区范围](crates/protocol/src/voxel/near.rs)用有符号列坐标表示。公共居民、委托追踪、车辆覆盖、回放计数和[目的地就绪判断](crates/native-client/src/terrain.rs)共用按世界边界裁剪的范围。地形截图与间接光初始化都要求脚下目的地的当前上传票据齐全。角落只有 16 列，漏一列仍不能就绪。见[边界回归](docs/r10/test-matrix.md#2026-12-26-近区订阅与世界边界)。
 
+[近区选择](crates/server/src/voxel/streaming/selection.rs)按当前位置先找应卸载的列，再查预排的距离顺序。[权威服](crates/server/src/voxel/streaming.rs)预留整列队列容量后才生成地形，发送成功后记入订阅。[远景视图](crates/server/src/voxel/distant/dispatch.rs)只用已入队的中心汇总需求。[预览批次](crates/server/src/voxel/distant/batch.rs)轮换玩家、排除重复列，完成缓存补齐后才复制已探索列。
+
 [客户端消息处理](crates/client-core/src/voxel/replication.rs)和[服务端读档](crates/server/src/chunk_data.rs)将已解码的区块段交给[网格](crates/simulation/src/grid.rs)，与借用输入共用校验，通过后复用已有缓冲区。整列卸载一次标记受影响的邻域。远景细瓦片只影响近区遮蔽，设备清单通过整批校验后才更新内容与碰撞几何。
+
+[近景任务](crates/client/src/presentation/near.rs)持有[本段和邻段共至多 27 段的共享引用](crates/client/src/presentation/neighborhood.rs)、缺段处可用的细瓦片，以及落在本段或周围一格内的设备占位。设备增删后，用同一[边界规则](crates/simulation/src/equipment/footprint.rs)反查需刷新植被的段。仅刷新植被时跳过实体面和水面生成。[原生上传](crates/native-client/src/terrain/upload.rs)在每帧内汇总成功回执，[显示层](crates/render-replay/src/coverage/sync.rs)负责票据、视图切换和暂留网格的交接。
 
 服务端按连接已排队的近区列确定[可见设备](crates/server/src/voxel/industry/subscription.rs)。列集合变化会替换整份清单。仅工业修订变化时，比较设备全部内容，包含原地变化的控制量和派生读数。远处工厂运行不会让本地重复接收同一份清单。
 
