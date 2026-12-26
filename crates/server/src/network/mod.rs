@@ -1,17 +1,16 @@
 use exa_codec::frame;
 
 use anyhow::{Context, Result};
-use quinn::{Connection, Endpoint, RecvStream, SendStream, ServerConfig};
+use quinn::{Endpoint, RecvStream, SendStream, ServerConfig};
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use tracing::{debug, error, info, instrument, span, warn, Level};
-use tracing_futures::Instrument;
+use tracing::{error, info, instrument, warn};
 
-use exa_protocol::{ClientMessage, ServerMessage};
+use exa_protocol::ServerMessage;
 
-use crate::voxel::{ProfileRejection, VoxelWorld};
+use crate::voxel::VoxelWorld;
 mod checkpoint;
 mod commands;
 mod distant;
@@ -20,8 +19,9 @@ mod distillation;
 mod expedition;
 #[cfg(test)]
 mod frame_tests;
+mod peer;
 use crate::voxel::industrial_runtime::{Input, Output, Runtime};
-use commands::{Commands, Login, World};
+use commands::World;
 use distillation::DesignService;
 type IndustryJob = tokio::task::JoinHandle<Vec<Output>>;
 
@@ -167,25 +167,7 @@ async fn serve_loop(
             incoming = endpoint.accept() => {
                 match incoming {
                     Some(incoming) => {
-                        let commands = commands.clone();
-                        let peer = incoming.remote_address();
-                        connections.spawn(
-                            async move {
-                                match incoming.await {
-                                    Ok(connection) => {
-                                        let addr = connection.remote_address();
-                                        info!(%addr, "New QUIC connection");
-                                        if let Err(e) = handle_connection(connection, commands).await {
-                                            error!(%addr, error = %e, "Connection error");
-                                        }
-                                    }
-                                    Err(e) => {
-                                        error!(%peer, error = %e, "Incoming connection accept failed");
-                                    }
-                                }
-                            }
-                            .instrument(span!(Level::INFO, "accept_conn", %peer)),
-                        );
+                        connections.spawn(peer::accept(incoming, commands.clone()));
                     }
                     None => {
                         warn!("Endpoint closed, stopping server");
@@ -220,128 +202,6 @@ async fn serve_loop(
         let _ = job.await;
     }
     Ok(())
-}
-
-// Keep localized feedback on the wire and the original error in server diagnostics.
-fn login_rejection(error: &anyhow::Error) -> ServerMessage {
-    let text = match error.downcast_ref::<ProfileRejection>() {
-        Some(ProfileRejection::InvalidUuid) => "无效玩家 UUID。".into(),
-        Some(ProfileRejection::InvalidName) => "无效玩家昵称。".into(),
-        Some(ProfileRejection::AlreadyOnline) => {
-            "该玩家 UUID 已在线，请关闭另一个客户端或使用不同身份文件。".into()
-        }
-        None => error.to_string(),
-    };
-    ServerMessage::Error { code: 409, text }
-}
-
-#[instrument(level = "debug", skip(connection, commands), fields(addr = %connection.remote_address()))]
-async fn handle_connection(connection: Connection, commands: Commands) -> Result<()> {
-    let (send, recv) =
-        tokio::time::timeout(std::time::Duration::from_secs(10), connection.accept_bi()).await??;
-    let (mut send, mut recv) = (send, recv);
-
-    // Read login message
-    let frame =
-        tokio::time::timeout(std::time::Duration::from_secs(10), read_frame(&mut recv)).await??;
-    let msg: ClientMessage = rmp_serde::from_slice(&frame).context("deserialize login")?;
-
-    let ClientMessage::Login {
-        version,
-        player_name,
-        player_uuid,
-    } = msg
-    else {
-        anyhow::bail!("expected login message");
-    };
-    anyhow::ensure!(
-        version == exa_protocol::PROTOCOL_VERSION,
-        "protocol version mismatch"
-    );
-    anyhow::ensure!(player_name.len() <= 128, "player name too long");
-    let Login {
-        id,
-        initial,
-        mut live,
-        mut distant,
-        terrain_budget,
-        mut disconnected,
-    } = match commands.login(player_name.clone(), player_uuid).await {
-        Ok(login) => login,
-        Err(e) => {
-            write_frame(&mut send, &rmp_serde::to_vec(&login_rejection(&e))?).await?;
-            let _ = send.finish();
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), send.stopped()).await;
-            return Err(e);
-        }
-    };
-
-    // The reader and sole writer live for the whole session. Only termination
-    // cancels an in-progress frame, including a blocked initial catalog write.
-    let session = async {
-        for message in initial {
-            write_frame(&mut send, &rmp_serde::to_vec(&message)?).await?;
-        }
-        info!(player_id = id, %player_name, "Player logged in");
-        let writer = async {
-            let mut in_snapshot = false;
-            loop {
-                // The writer may run between two sends from the same reservation.
-                // Keep the clock/pages contiguous through the matching World3d.
-                let msg = tokio::select! {
-                    biased;
-                    msg = live.recv() => msg,
-                    msg = distant.recv(), if !in_snapshot => msg,
-                };
-                let Some(msg) = msg else {
-                    return Ok(());
-                };
-                in_snapshot = matches!(
-                    msg,
-                    ServerMessage::ClockSync { .. } | ServerMessage::GroundPage(_)
-                );
-                let data = rmp_serde::to_vec(&msg).context("serialize server message")?;
-                write_frame(&mut send, &data).await?;
-                if matches!(msg, ServerMessage::World3d(_)) {
-                    let stats = connection.stats().path;
-                    terrain_budget.on_snapshot(stats.cwnd, stats.rtt);
-                }
-            }
-        };
-        let reader = async {
-            while let Ok(frame) = read_frame(&mut recv).await {
-                let msg: ClientMessage = match rmp_serde::from_slice(&frame) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        warn!(error = %e, "Deserialize client message failed");
-                        continue;
-                    }
-                };
-                match msg {
-                    ClientMessage::Logout => break,
-                    ClientMessage::Login { .. } => debug!("Ignoring repeated login"),
-                    command => commands.player(id, command).await?,
-                }
-            }
-            Ok(())
-        };
-        tokio::select! {
-            result = writer => result,
-            result = reader => result,
-        }
-    };
-    let result: Result<()> = tokio::select! {
-        biased;
-        _ = &mut disconnected => {
-            connection.close(0u32.into(), b"server stream ended");
-            Ok(())
-        }
-        result = session => result,
-    };
-    let cleanup = commands.player(id, ClientMessage::Logout).await;
-    info!(player_id = id, "Player disconnected");
-    connection.close(0u32.into(), b"bye");
-    result.and(cleanup)
 }
 
 #[instrument(level = "trace")]

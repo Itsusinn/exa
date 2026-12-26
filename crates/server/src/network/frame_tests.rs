@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 #[test]
 fn login_rejections_keep_feedback_out_of_server_diagnostics() -> anyhow::Result<()> {
-    use super::{login_rejection, ServerMessage, VoxelWorld};
+    use super::{peer::login_rejection, ServerMessage, VoxelWorld};
     let mut world = VoxelWorld::new(12345)?;
     let (tx, _rx) = tokio::sync::mpsc::channel(64);
     world.register_profile(1, [1; 16], "Alice".into(), tx.clone())?;
