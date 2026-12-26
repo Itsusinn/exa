@@ -1,12 +1,14 @@
 //! Authoritative equipment transactions and atomic publication of background fluid results.
 use super::subsystems::IndustryState;
 use super::*;
+mod exchange;
 pub(super) mod power;
 use exa_simulation::{
     equipment::{collision_boxes, occupied_cells, placement_origin_configured, WorldHit},
     inventory::insert,
     HEIGHT, RADIUS,
 };
+pub(super) use exchange::Exchange;
 
 impl VoxelWorld {
     // Only after the live crosshair missed. The static comparison can
@@ -420,133 +422,6 @@ impl VoxelWorld {
         self.industry.ledger_ref()
     }
 
-    pub(super) fn exchange_thermal(
-        &mut self,
-        player: u32,
-        id: u64,
-        charge: Option<([f64; 2], f64)>,
-        heat: Option<f64>,
-    ) -> Result<()> {
-        let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(
-            p.character.hp > 0 && p.actions.open_container.is_none(),
-            "当前无法操作设备。"
-        );
-        anyhow::ensure!(
-            self.equipment_target(player, p, p.character.yaw, p.character.pitch)
-                .is_some_and(|hit| hit.equipment == Some(id)),
-            "请在近处瞄准密闭容器。"
-        );
-        let mut changed = self
-            .terrain
-            .equipment
-            .get(&id)
-            .context("设备不存在。")?
-            .clone();
-        anyhow::ensure!(
-            matches!(
-                changed.kind,
-                EquipmentKind::Vessel | EquipmentKind::Reboiler
-            ),
-            "此指令需要密闭罐或再沸器。"
-        );
-        let mut ledger = self.industry.ledger();
-        if let Some((amounts, t)) = charge {
-            let energy =
-                crate::process::charge(&mut changed, amounts, t).map_err(anyhow::Error::msg)?;
-            for (total, n) in ledger.hydro_injected_moles.iter_mut().zip(amounts) {
-                *total += n;
-            }
-            ledger.hydro_injected_energy_j += energy;
-        } else if let Some(j) = heat {
-            crate::process::heat(&mut changed, j).map_err(anyhow::Error::msg)?;
-            if j >= 0.0 {
-                ledger.heat_added_j += j;
-            } else {
-                ledger.heat_removed_j -= j;
-            }
-        } else {
-            let amounts = crate::thermo::amounts_from_materials(&changed.contents)
-                .map_err(anyhow::Error::msg)?;
-            for (total, n) in ledger.hydro_drained_moles.iter_mut().zip(amounts) {
-                *total += n;
-            }
-            ledger.hydro_drained_energy_j += crate::process::stored_energy_j(&changed);
-            changed.contents.clear();
-            changed.internal_energy_j = 0.0;
-        }
-        anyhow::ensure!(
-            ledger.valid() && changed.valid(),
-            "物料或能量交换超出范围。"
-        );
-        let revision = inventory::next_revision(self.industry.revision())?;
-        changed.revision = revision;
-        changed.reading = None;
-        self.industry.commit_device_ledger(
-            &mut self.terrain.equipment,
-            changed,
-            revision,
-            Some(ledger),
-        )?;
-        Ok(())
-    }
-
-    pub(super) fn exchange_water(
-        &mut self,
-        player: u32,
-        id: u64,
-        fill: Option<(f64, f64)>,
-    ) -> Result<()> {
-        if fill.is_none()
-            && self
-                .terrain
-                .equipment
-                .get(&id)
-                .is_some_and(|e| matches!(e.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler))
-        {
-            return self.exchange_thermal(player, id, None, None);
-        }
-        let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(
-            p.character.hp > 0 && p.actions.open_container.is_none(),
-            "当前无法操作设备。"
-        );
-        anyhow::ensure!(
-            self.equipment_target(player, p, p.character.yaw, p.character.pitch)
-                .is_some_and(|hit| hit.equipment == Some(id)),
-            "请在近处瞄准要注排的储罐。"
-        );
-        let mut changed = self
-            .terrain
-            .equipment
-            .get(&id)
-            .context("设备不存在。")?
-            .clone();
-        let mut ledger = self.industry.ledger();
-        if let Some((liters, temperature)) = fill {
-            let (moles, energy) = crate::process::fill_water(&mut changed, liters, temperature)
-                .map_err(anyhow::Error::msg)?;
-            ledger.injected_moles += moles;
-            ledger.injected_energy_j += energy;
-        } else {
-            let (moles, energy) =
-                crate::process::drain_water(&mut changed).map_err(anyhow::Error::msg)?;
-            ledger.drained_moles += moles;
-            ledger.drained_energy_j += energy;
-        }
-        anyhow::ensure!(ledger.valid() && changed.valid(), "注排结果超出有效范围。");
-        let revision = inventory::next_revision(self.industry.revision())?;
-        changed.revision = revision;
-        changed.reading = None;
-        self.industry.commit_device_ledger(
-            &mut self.terrain.equipment,
-            changed,
-            revision,
-            Some(ledger),
-        )?;
-        Ok(())
-    }
-
     /// No task owns a mutable world reference. The caller runs this immutable batch off-thread.
     pub fn industry_input(&self) -> Option<(u64, Vec<Equipment>)> {
         (!self.terrain.equipment.is_empty()).then(|| {
@@ -843,6 +718,7 @@ impl VoxelWorld {
 
 #[cfg(test)]
 mod tests {
+    mod exchanges;
     mod thermal_pair;
     use super::*;
 
@@ -905,6 +781,29 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    const FILL_WATER: Exchange = Exchange::FillWater {
+        liters: 100.0,
+        temperature: 293.15,
+    };
+
+    fn aim_at_tank(w: &mut VoxelWorld) {
+        let (yaw, pitch) = aim(w, [0.0, 82.4, 16.0]);
+        let p = w.players.get_mut(&1).unwrap();
+        p.character.yaw = yaw;
+        p.character.pitch = pitch;
+    }
+
+    fn rejected_exchange(w: &mut VoxelWorld, id: u64, operation: Exchange) -> String {
+        let equipment = w.terrain.equipment.clone();
+        let ledger = w.industry.ledger();
+        let revision = w.industry.revision();
+        let error = w.exchange(1, id, operation).unwrap_err();
+        assert_eq!(w.terrain.equipment, equipment);
+        assert_eq!(w.industry.ledger(), ledger);
+        assert_eq!(w.industry.revision(), revision);
+        error.to_string()
     }
 
     #[test]
@@ -1008,19 +907,32 @@ mod tests {
         let p = w.players.get_mut(&1).unwrap();
         p.character.yaw = yaw;
         p.character.pitch = pitch;
-        w.exchange_thermal(1, 1, Some(([2000.0, 2000.0], 330.0)), None)
-            .unwrap();
+        w.exchange(
+            1,
+            1,
+            Exchange::Charge {
+                amounts: [2000.0, 2000.0],
+                temperature: 330.0,
+            },
+        )
+        .unwrap();
         let charged = w.terrain.equipment[&1].clone();
         let energy = crate::process::stored_energy_j(&charged);
         assert_eq!(w.industry.ledger().hydro_injected_moles, [2000.0, 2000.0]);
         assert_eq!(w.industry.ledger().hydro_injected_energy_j, energy);
         assert!(w.apply_equipment_command(1, remove(&w, 1)).is_err());
         assert_eq!(w.terrain.equipment[&1], charged);
-        assert!(w.exchange_water(1, 1, Some((10.0, 300.0))).is_err());
-        assert_eq!(w.terrain.equipment[&1], charged);
-        w.exchange_thermal(1, 1, None, Some(1000.0)).unwrap();
+        rejected_exchange(
+            &mut w,
+            1,
+            Exchange::FillWater {
+                liters: 10.0,
+                temperature: 300.0,
+            },
+        );
+        w.exchange(1, 1, Exchange::Heat(1000.0)).unwrap();
         assert_eq!(w.industry.ledger().heat_added_j, 1000.0);
-        w.exchange_water(1, 1, None).unwrap();
+        w.exchange(1, 1, Exchange::Drain).unwrap();
         assert!(w.terrain.equipment[&1].is_empty());
         assert_eq!(w.terrain.equipment[&1].internal_energy_j, 0.0);
         assert_eq!(w.industry.ledger().hydro_drained_moles, [2000.0, 2000.0]);
@@ -1185,23 +1097,28 @@ mod tests {
         let (mut w, _rx) = world();
         place_tank(&mut w);
         w.terrain.equipment.get_mut(&1).unwrap().kind = EquipmentKind::Vessel;
-        let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
-        let p = w.players.get_mut(&1).unwrap();
-        p.character.yaw = yaw;
-        p.character.pitch = pitch;
-        w.exchange_thermal(1, 1, Some(([1000.0, 1000.0], 320.0)), None)
-            .unwrap();
+        aim_at_tank(&mut w);
+        w.exchange(
+            1,
+            1,
+            Exchange::Charge {
+                amounts: [1000.0, 1000.0],
+                temperature: 320.0,
+            },
+        )
+        .unwrap();
         assert_eq!(w.industry.ledger().hydro_injected_moles, [1000.0, 1000.0]);
         let (revision, input) = w.industry_input().unwrap();
-        let before = w.terrain.equipment[&1].clone();
-        let ledger = w.industry.ledger();
-        assert!(w
-            .exchange_thermal(1, 1, Some(([1.0, 1.0], 320.0)), None)
-            .is_err());
-        assert!(w.exchange_thermal(1, 1, None, Some(1e15)).is_err());
-        assert_eq!(w.terrain.equipment[&1], before);
-        assert_eq!(w.industry.ledger(), ledger);
-        w.exchange_thermal(1, 1, None, Some(1000.0)).unwrap();
+        rejected_exchange(
+            &mut w,
+            1,
+            Exchange::Charge {
+                amounts: [1.0, 1.0],
+                temperature: 320.0,
+            },
+        );
+        rejected_exchange(&mut w, 1, Exchange::Heat(1e15));
+        w.exchange(1, 1, Exchange::Heat(1000.0)).unwrap();
         assert!(!w.apply_industry_result(revision, crate::process::solve(&input, 0.2)));
         assert_eq!(w.industry.ledger().heat_added_j, 1000.0);
         let dir = directory();
@@ -1210,7 +1127,7 @@ mod tests {
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.industry.ledger(), w.industry.ledger());
         assert_eq!(restored.terrain.equipment, w.terrain.equipment);
-        w.exchange_water(1, 1, None).unwrap();
+        w.exchange(1, 1, Exchange::Drain).unwrap();
         assert!(w.terrain.equipment[&1].is_empty());
         let ledger = w.industry.ledger();
         assert_eq!(ledger.hydro_injected_moles, ledger.hydro_drained_moles);
@@ -1294,26 +1211,26 @@ mod tests {
     fn water_exchange_ledger_and_stale_batches_are_atomic() {
         let (mut w, _rx) = world();
         place_tank(&mut w);
-        let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
-        let p = w.players.get_mut(&1).unwrap();
-        p.character.yaw = yaw;
-        p.character.pitch = pitch;
-        w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
+        aim_at_tank(&mut w);
+        w.exchange(1, 1, FILL_WATER).unwrap();
         let contents = w.terrain.equipment[&1].contents.clone();
         let ledger = w.industry.ledger();
         let (revision, input) = w.industry_input().unwrap();
         let step = crate::process::solve(&input, 0.2).unwrap();
-        w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
+        w.exchange(1, 1, FILL_WATER).unwrap();
         assert!(!w.apply_industry_result(revision, Ok(step)));
         assert!((w.terrain.equipment[&1].contents[0].moles - 2.0 * contents[0].moles).abs() < 1e-9);
-        let before = w.terrain.equipment[&1].clone();
-        let before_ledger = w.industry.ledger();
-        for invalid in [(f64::NAN, 293.15), (1e12, 293.15), (10.0, -1.0)] {
-            assert!(w.exchange_water(1, 1, Some(invalid)).is_err());
-            assert_eq!(w.terrain.equipment[&1], before);
-            assert_eq!(w.industry.ledger(), before_ledger);
+        for (liters, temperature) in [(f64::NAN, 293.15), (1e12, 293.15), (10.0, -1.0)] {
+            rejected_exchange(
+                &mut w,
+                1,
+                Exchange::FillWater {
+                    liters,
+                    temperature,
+                },
+            );
         }
-        w.exchange_water(1, 1, None).unwrap();
+        w.exchange(1, 1, Exchange::Drain).unwrap();
         assert!(w.terrain.equipment[&1].contents.is_empty());
         assert!(
             (w.industry.ledger().injected_moles - w.industry.ledger().drained_moles).abs() < 1e-9
@@ -1905,11 +1822,8 @@ mod tests {
     fn nonfinite_work_and_bad_mass_only_pause_a_charged_tank() {
         let (mut w, _rx) = world();
         place_tank(&mut w);
-        let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
-        let p = w.players.get_mut(&1).unwrap();
-        p.character.yaw = yaw;
-        p.character.pitch = pitch;
-        w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
+        aim_at_tank(&mut w);
+        w.exchange(1, 1, FILL_WATER).unwrap();
         let ledger = w.industry.ledger();
         let before = w.terrain.equipment[&1].clone();
         assert!(!before.contents.is_empty());

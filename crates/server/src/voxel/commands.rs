@@ -1,3 +1,4 @@
+use super::industry::Exchange;
 use super::*;
 
 pub(super) mod driver;
@@ -11,10 +12,7 @@ enum Command {
     Teleport([f32; 3]),
     Fly(Option<bool>),
     IndustryKit,
-    IndustryFill(u64, f64, f64),
-    IndustryDrain(u64),
-    IndustryCharge(u64, [f64; 2], f64),
-    IndustryHeat(u64, f64),
+    IndustryExchange(u64, Exchange),
 }
 
 fn parse(text: &str, origin: [f32; 3]) -> Result<Command> {
@@ -30,7 +28,7 @@ fn parse(text: &str, origin: [f32; 3]) -> Result<Command> {
                 butane.parse::<f64>().context("丁烷量必须为摩尔数。")?,
                 pentane.parse::<f64>().context("戊烷量必须为摩尔数。")?,
             ];
-            let t = temperature
+            let temperature = temperature
                 .parse::<f64>()
                 .context("温度必须为开尔文数值。")?;
             anyhow::ensure!(
@@ -39,19 +37,20 @@ fn parse(text: &str, origin: [f32; 3]) -> Result<Command> {
                         .iter()
                         .all(|n| n.is_finite() && *n >= 0.0 && *n <= 1e12)
                     && amounts.iter().sum::<f64>() > 0.0
-                    && t.is_finite(),
+                    && temperature.is_finite(),
                 "无效装料参数。"
             );
-            Ok(Command::IndustryCharge(id, amounts, t))
+            Ok(Command::IndustryExchange(id, Exchange::Charge { amounts, temperature }))
         }
         ["/industry", "heat", id, joules] => {
             let id = id.parse::<u64>().context("设备ID必须为正整数。")?;
             let j = joules.parse::<f64>().context("能量必须为焦耳数值。")?;
             anyhow::ensure!(id > 0 && j.is_finite() && j.abs() <= 1e15, "无效加热参数。");
-            Ok(Command::IndustryHeat(id, j))
+            Ok(Command::IndustryExchange(id, Exchange::Heat(j)))
         }
-        ["/industry", "drain", id] => Ok(Command::IndustryDrain(
+        ["/industry", "drain", id] => Ok(Command::IndustryExchange(
             id.parse().context("设备ID必须为正整数。")?,
+            Exchange::Drain,
         )),
         ["/industry", ..] => anyhow::bail!(
             "用法：/industry kit；fill ID 升 [温度K]；charge ID 丁烷mol 戊烷mol 温度K；heat ID 焦耳；drain ID（全量排出）"
@@ -94,7 +93,29 @@ fn parse_fill(id: &str, liters: &str, temperature: &str) -> Result<Command> {
         id > 0 && liters.is_finite() && liters > 0.0 && temperature.is_finite(),
         "无效注入参数。"
     );
-    Ok(Command::IndustryFill(id, liters, temperature))
+    Ok(Command::IndustryExchange(
+        id,
+        Exchange::FillWater {
+            liters,
+            temperature,
+        },
+    ))
+}
+
+fn exchange_receipt(equipment: u64, operation: Exchange) -> String {
+    match operation {
+        Exchange::FillWater {
+            liters,
+            temperature,
+        } => format!(
+            "已向设备 {equipment} 注入 {liters} L 测试水（{temperature} K），外部输入已记账。"
+        ),
+        Exchange::Drain => format!("设备 {equipment} 已排空，外部排出已记账。"),
+        Exchange::Charge { .. } => {
+            format!("已向密闭罐/再沸器 {equipment} 装入测试烃，物料与能量输入已记账。")
+        }
+        Exchange::Heat(j) => format!("设备 {equipment} 能量调整 {j} J，热交换已记账。"),
+    }
 }
 
 impl VoxelWorld {
@@ -166,25 +187,9 @@ impl VoxelWorld {
                 let items = gameplay::describe(&self.gameplay.industry_kit, self.registry);
                 Ok(format!("已领取工业测试补给，含{items}。背包中选择设备移至快捷栏；右键建造，R 旋转，E 检查。"))
             }
-            Command::IndustryFill(equipment, liters, temperature) => {
-                self.exchange_water(id, equipment, Some((liters, temperature)))?;
-                Ok(format!(
-                    "已向设备 {equipment} 注入 {liters} L 测试水（{temperature} K），外部输入已记账。"
-                ))
-            }
-            Command::IndustryDrain(equipment) => {
-                self.exchange_water(id, equipment, None)?;
-                Ok(format!("设备 {equipment} 已排空，外部排出已记账。"))
-            }
-            Command::IndustryCharge(equipment, amounts, t) => {
-                self.exchange_thermal(id, equipment, Some((amounts, t)), None)?;
-                Ok(format!(
-                    "已向密闭罐/再沸器 {equipment} 装入测试烃，物料与能量输入已记账。"
-                ))
-            }
-            Command::IndustryHeat(equipment, j) => {
-                self.exchange_thermal(id, equipment, None, Some(j))?;
-                Ok(format!("设备 {equipment} 能量调整 {j} J，热交换已记账。"))
+            Command::IndustryExchange(equipment, operation) => {
+                self.exchange(id, equipment, operation)?;
+                Ok(exchange_receipt(equipment, operation))
             }
             Command::Fly(value) => {
                 let p = self.players.get_mut(&id).unwrap();
