@@ -6,21 +6,15 @@ use hecs::Entity;
 mod decision;
 mod hearing;
 mod sight;
+mod spatial;
 mod steering;
 pub(super) use hearing::Emitter;
 use hearing::Hearing;
 use sight::Sight;
+use spatial::cell;
 use steering::Steering;
 
-const CELL: f32 = 4.;
-const FULL: f32 = 16.;
-const OUTER: f32 = 32.;
 const PERIOD: u64 = 6;
-const SYNC: f32 = (VIEW_RADIUS * CHUNK_EDGE) as f32;
-
-fn cell([x, _, z]: [f32; 3]) -> [i32; 2] {
-    [x, z].map(|v| (v / CELL).floor() as i32)
-}
 
 #[derive(Default)]
 pub(super) struct Npcs {
@@ -133,67 +127,6 @@ impl Npcs {
     #[cfg(test)]
     pub(super) fn handles(&self) -> Vec<Entity> {
         self.world.query::<Entity>().iter().collect()
-    }
-
-    // No activity filter: sleeping actors still block movement, spawn and builds.
-    pub(super) fn nearby(
-        &self,
-        p: [f32; 3],
-        range: f32,
-    ) -> impl Iterator<Item = (Entity, hecs::Ref<'_, Npc>)> {
-        let [x0, z0] = cell(p.map(|v| v - range));
-        let [x1, z1] = cell(p.map(|v| v + range));
-        (x0..=x1)
-            .flat_map(move |x| (z0..=z1).map(move |z| [x, z]))
-            .filter_map(|key| self.cells.get(&key))
-            .flatten()
-            .filter_map(move |&h| {
-                #[cfg(test)]
-                self.visits
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let npc = self.npc(h);
-                let q = npc.body.position;
-                ((q[0] - p[0]).abs() <= range && (q[2] - p[2]).abs() <= range).then_some((h, npc))
-            })
-    }
-
-    pub(super) fn equipment_blocked(
-        &self,
-        device: &Equipment,
-        collides: impl Fn([f32; 3]) -> bool,
-    ) -> bool {
-        let bounds = exa_simulation::equipment::bounds(device);
-        let center = std::array::from_fn(|i| (bounds.max[i] + bounds.min[i]) * 0.5);
-        let half = (bounds.max[0] - bounds.min[0]).max(bounds.max[2] - bounds.min[2]) * 0.5;
-        self.nearby(center, half + exa_simulation::RADIUS)
-            .any(|(_, n)| collides(n.body.position))
-    }
-
-    // Select once from pre-NPC positions. Union by stable network ID, never
-    // by transient hecs allocation order. A near observer always wins.
-    fn scheduled(&self, players: &HashMap<u32, Player>, tick: u64) -> BTreeMap<u32, Entity> {
-        let mut due = BTreeMap::new();
-        for p in players
-            .values()
-            .filter(|p| p.life_phase() == LifePhase::Alive)
-        {
-            for (handle, n) in self.nearby(p.character.body.position, OUTER) {
-                let d = distance(p.character.body.position, n.body.position);
-                if d <= FULL || (d <= OUTER && u64::from(n.actor.id) % PERIOD == tick % PERIOD) {
-                    due.insert(n.actor.id, handle);
-                }
-            }
-        }
-        due
-    }
-
-    pub(super) fn actors(&self, position: [f32; 3], players: &[Actor3d]) -> Vec<Actor3d> {
-        let mut actors = players.to_vec();
-        // Horizontal coverage includes vertical falls and the entire simulation
-        // radius. The v2 archive already bounds all NPCs to 10,000 (see test).
-        actors.extend(self.nearby(position, SYNC).map(|(_, n)| n.actor.clone()));
-        actors[players.len()..].sort_unstable_by_key(|a| a.id);
-        actors
     }
 }
 
