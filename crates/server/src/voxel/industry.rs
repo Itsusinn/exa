@@ -4,11 +4,16 @@ use super::*;
 mod exchange;
 pub(super) mod power;
 use exa_simulation::{
-    equipment::{collision_boxes, occupied_cells, placement_origin_configured, WorldHit},
+    actor_bounds,
+    equipment::{collision_boxes, occupied_cells, Placement, WorldHit},
     inventory::insert,
-    HEIGHT, RADIUS,
 };
 pub(super) use exchange::Exchange;
+
+pub(super) enum Construction {
+    Place,
+    LayPipe,
+}
 
 impl VoxelWorld {
     // Only after the live crosshair missed. The static comparison can
@@ -169,65 +174,19 @@ impl VoxelWorld {
                     hit.position == expected && hit.normal != [0; 3],
                     "目标已变化，请重新瞄准。"
                 );
-                let origin =
-                    placement_origin_configured(hit, kind, tank_size, column_design.as_ref());
-                let equipment = Equipment {
-                    id: next_id,
-                    revision,
+                let equipment = Placement {
                     kind,
-                    origin,
                     axis,
-                    contents: vec![],
-                    internal_energy_j: 0.0,
-                    enabled: false,
-                    unit_enabled: false,
-                    utility: kind.initial_utility(),
-                    opening: 1.0,
-                    pump_reversed: false,
-                    pipe_ends: None,
                     tank_size,
                     column_design,
-                    thermal: kind
-                        .has_thermal_control()
-                        .then(exa_protocol::ThermalSettings::default),
-                    reading: None,
-                };
+                }
+                .at(hit, next_id, revision);
                 anyhow::ensure!(equipment.valid(), "设备方向或位置无效。");
                 next_id = next_id
                     .checked_add(1)
                     .filter(|id| *id <= i64::MAX as u64)
                     .context("设备标识已耗尽。")?;
-                let cells = occupied_cells(&equipment);
-                anyhow::ensure!(
-                    cells.iter().all(|&cell| self.terrain.get(cell) == AIR)
-                        && !self.equipment_conflicts(&equipment),
-                    "设备占用范围与地形、其他设备或未加载区块冲突。"
-                );
-                anyhow::ensure!(
-                    !self
-                        .ground
-                        .items()
-                        .iter()
-                        .any(|item| cells.contains(&item.position.map(|v| v.floor() as i32))),
-                    "请先拾取设备占用位置的物品。"
-                );
-                let boxes = collision_boxes(&equipment);
-                let collides = |feet: [f32; 3]| {
-                    boxes.iter().any(|b| {
-                        let low = [feet[0] - RADIUS, feet[1], feet[2] - RADIUS];
-                        let high = [feet[0] + RADIUS, feet[1] + HEIGHT, feet[2] + RADIUS];
-                        (0..3).all(|i| low[i] < b.max[i] && high[i] > b.min[i])
-                    })
-                };
-                anyhow::ensure!(
-                    !self
-                        .players
-                        .values()
-                        .any(|p| p.character.hp > 0 && collides(p.character.body.position))
-                        && !self.npcs.equipment_blocked(&equipment, collides),
-                    "不能在角色身体内建造设备。"
-                );
-                self.check_frontier_device(&equipment, &boxes)?;
+                self.check_construction_space(&equipment, Construction::Place)?;
                 item.quantity -= 1;
                 if item.quantity == 0 {
                     bag.slots[slot as usize] = None;
@@ -648,8 +607,52 @@ impl VoxelWorld {
     pub(super) fn equipment_occupies(&self, cell: [i32; 3]) -> bool {
         self.terrain.equipment.at_cell(cell).next().is_some()
     }
-    pub(super) fn equipment_conflicts(&self, proposed: &Equipment) -> bool {
-        self.terrain.equipment.conflicts(proposed)
+
+    pub(super) fn check_construction_space(
+        &self,
+        device: &Equipment,
+        action: Construction,
+    ) -> Result<()> {
+        let cells: &[[i32; 3]] = match action {
+            Construction::Place => &occupied_cells(device),
+            Construction::LayPipe => std::slice::from_ref(&device.origin),
+        };
+        anyhow::ensure!(
+            cells.iter().all(|&cell| self.terrain.get(cell) == AIR)
+                && !self.terrain.equipment.conflicts(device),
+            match action {
+                Construction::Place => "设备占用范围与地形、其他设备或未加载区块冲突。",
+                Construction::LayPipe => "管路与设备、地形或未知区域冲突。",
+            }
+        );
+        anyhow::ensure!(
+            !self
+                .ground
+                .items()
+                .iter()
+                .any(|item| cells.contains(&item.position.map(|v| v.floor() as i32))),
+            match action {
+                Construction::Place => "请先拾取设备占用位置的物品。",
+                Construction::LayPipe => "请先拾取管路位置的物品。",
+            }
+        );
+        let boxes = collision_boxes(device);
+        let collides = |feet| {
+            let actor = actor_bounds(feet);
+            boxes.iter().any(|shape| shape.overlaps(&actor))
+        };
+        anyhow::ensure!(
+            !self
+                .players
+                .values()
+                .any(|p| p.character.hp > 0 && collides(p.character.body.position))
+                && !self.npcs.equipment_blocked(device, collides),
+            match action {
+                Construction::Place => "不能在角色身体内建造设备。",
+                Construction::LayPipe => "不能在角色身体内铺管。",
+            }
+        );
+        self.check_frontier_device(device, &boxes)
     }
 
     pub(super) fn broadcast_equipment(&mut self) {
@@ -764,23 +767,22 @@ mod tests {
             d[1].atan2((d[0] * d[0] + d[2] * d[2]).sqrt()),
         )
     }
-    fn place_tank(w: &mut VoxelWorld) {
+    fn tank_command(w: &VoxelWorld) -> EquipmentCommand {
         let (yaw, pitch) = aim(w, [-0.5, 81.0, 15.5]);
-        w.apply_equipment_command(
-            1,
-            EquipmentCommand::Place {
-                target: [-1, 80, 15],
-                yaw,
-                pitch,
-                kind: EquipmentKind::Tank,
-                axis: 0,
-                tank_size: None,
-                column_design: None,
-                inventory_revision: w.players[&1].character.inventory.revision,
-                slot: 0,
-            },
-        )
-        .unwrap();
+        EquipmentCommand::Place {
+            target: [-1, 80, 15],
+            yaw,
+            pitch,
+            kind: EquipmentKind::Tank,
+            axis: 0,
+            tank_size: None,
+            column_design: None,
+            inventory_revision: w.players[&1].character.inventory.revision,
+            slot: 0,
+        }
+    }
+    fn place_tank(w: &mut VoxelWorld) {
+        w.apply_equipment_command(1, tank_command(w)).unwrap();
     }
 
     const FILL_WATER: Exchange = Exchange::FillWater {
@@ -809,31 +811,52 @@ mod tests {
     #[test]
     fn npc_blocks_tank_across_column_boundary() {
         let (mut w, _rx) = world();
-        let (yaw, pitch) = aim(&w, [-0.5, 81., 15.5]);
         let original = w.players[&1].character.inventory.clone();
         w.spawn_test_npc(1, [-0.5, 81., 15.5]);
-        let err = w
-            .apply_equipment_command(
-                1,
-                EquipmentCommand::Place {
-                    target: [-1, 80, 15],
-                    yaw,
-                    pitch,
-                    kind: EquipmentKind::Tank,
-                    axis: 0,
-                    tank_size: None,
-                    column_design: None,
-                    inventory_revision: original.revision,
-                    slot: 0,
-                },
-            )
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("角色身体"),
-            "Missing tank obstruction warning"
-        );
+        let error = w.apply_equipment_command(1, tank_command(&w)).unwrap_err();
+        assert_eq!(error.to_string(), "不能在角色身体内建造设备。");
         assert_eq!(w.players[&1].character.inventory, original);
         assert!(w.terrain.equipment.is_empty());
+    }
+
+    #[test]
+    fn tank_rejections_preserve_state_and_prioritize_id_terrain_items_then_actors() {
+        let (mut w, _rx) = world();
+        let max = i64::MAX as u64;
+        w.players.get_mut(&1).unwrap().character.inventory.revision = max;
+        let bag = w.players[&1].character.inventory.clone();
+        let reject = |w: &mut VoxelWorld, expected: &str| {
+            let next_id = w.industry.next_equipment_id();
+            let ground = w.ground.snapshot();
+            let error = w.apply_equipment_command(1, tank_command(w)).unwrap_err();
+            assert_eq!(error.to_string(), expected);
+            assert_eq!(w.players[&1].character.inventory, bag);
+            assert_eq!(w.players[&1].actions.edit_after, 0);
+            assert_eq!(w.players[&1].pending_sounds(), 0);
+            assert_eq!(w.industry.next_equipment_id(), next_id);
+            assert_eq!(w.industry.revision(), 0);
+            assert!(w.terrain.equipment.is_empty());
+            assert_eq!(w.ground.items(), ground);
+        };
+        *w.industry.next_equipment_id_for_test_mut() = max;
+        w.terrain.set([0, 82, 16], STONE);
+        w.ground.items_for_test_mut().push(GroundItem3d {
+            id: 1,
+            position: [-0.5, 83.25, 16.5],
+            item_id: "exa:stone".into(),
+            instance: None,
+        });
+        let (tx, _observer) = mpsc::channel(4);
+        w.register_at(2, tx, [0.5, 81., 16.5]).unwrap();
+        reject(&mut w, "设备标识已耗尽。");
+        *w.industry.next_equipment_id_for_test_mut() = 1;
+        reject(&mut w, "设备占用范围与地形、其他设备或未加载区块冲突。");
+        w.terrain.set([0, 82, 16], AIR);
+        reject(&mut w, "请先拾取设备占用位置的物品。");
+        w.ground.items_for_test_mut().clear();
+        reject(&mut w, "不能在角色身体内建造设备。");
+        w.players.get_mut(&2).unwrap().character.hp = 0;
+        reject(&mut w, "inventory revision exhausted");
     }
 
     #[test]

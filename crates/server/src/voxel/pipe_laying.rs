@@ -1,9 +1,10 @@
 //! Two-click pipe construction. Validate the complete proposal before changing any fact.
 pub(super) mod transaction;
+use super::industry::Construction;
 use super::*;
 use exa_simulation::{
-    equipment::{collision_boxes, ports},
-    pipe_route, HEIGHT, RADIUS,
+    equipment::{ports, routed_pipe},
+    pipe_route,
 };
 use transaction::Request;
 
@@ -164,55 +165,9 @@ impl VoxelWorld {
                 let mut next_id = self.industry.next_equipment_id();
                 let mut devices = Vec::with_capacity(cells.len());
                 for (&origin, pipe_ends) in cells.iter().zip(ends) {
-                    let equipment = Equipment {
-                        id: next_id,
-                        revision,
-                        kind: EquipmentKind::Pipe,
-                        origin,
-                        axis: pipe_ends[0] / 2,
-                        pipe_ends: Some(pipe_ends),
-                        tank_size: None,
-                        column_design: None,
-                        contents: vec![],
-                        internal_energy_j: 0.0,
-                        enabled: false,
-                        unit_enabled: false,
-                        utility: None,
-                        opening: 1.0,
-                        pump_reversed: false,
-                        thermal: None,
-                        reading: None,
-                    };
+                    let equipment = routed_pipe(origin, pipe_ends, next_id, revision);
                     anyhow::ensure!(equipment.valid(), "管段位置或接头无效。");
-                    anyhow::ensure!(
-                        self.terrain.get(origin) == AIR && !self.equipment_conflicts(&equipment),
-                        "管路与设备、地形或未知区域冲突。"
-                    );
-                    anyhow::ensure!(
-                        !self
-                            .ground
-                            .items()
-                            .iter()
-                            .any(|item| item.position.map(|v| v.floor() as i32) == origin),
-                        "请先拾取管路位置的物品。"
-                    );
-                    let boxes = collision_boxes(&equipment);
-                    let collides = |feet: [f32; 3]| {
-                        boxes.iter().any(|b| {
-                            let low = [feet[0] - RADIUS, feet[1], feet[2] - RADIUS];
-                            let high = [feet[0] + RADIUS, feet[1] + HEIGHT, feet[2] + RADIUS];
-                            (0..3).all(|i| low[i] < b.max[i] && high[i] > b.min[i])
-                        })
-                    };
-                    anyhow::ensure!(
-                        !self
-                            .players
-                            .values()
-                            .any(|p| p.character.hp > 0 && collides(p.character.body.position))
-                            && !self.npcs.equipment_blocked(&equipment, collides),
-                        "不能在角色身体内铺管。"
-                    );
-                    self.check_frontier_device(&equipment, &boxes)?;
+                    self.check_construction_space(&equipment, Construction::LayPipe)?;
                     next_id = next_id
                         .checked_add(1)
                         .filter(|id| *id <= i64::MAX as u64)
@@ -576,6 +531,63 @@ mod tests {
     }
 
     #[test]
+    fn last_segment_checks_items_and_full_actor_bounds_before_id_and_debit() {
+        let (mut w, _rx) = world();
+        let start = begin(&mut w);
+        let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+        bag.slots[bag.selected as usize].as_mut().unwrap().quantity = 3;
+        let bag = bag.clone();
+        let records = w.terrain.equipment.clone();
+        let reject = |w: &mut VoxelWorld, request_id, expected: &str| {
+            let next_id = w.industry.next_equipment_id();
+            let ground = w.ground.snapshot();
+            let command = lay(w, start, request_id);
+            w.pipe_command(1, command);
+            let p = &w.players[&1];
+            let reply = p.connection.pipe_reply.as_ref().unwrap();
+            assert_eq!(reply.stage, PipeRouteStage::Rejected);
+            assert_eq!(reply.message, expected);
+            assert_eq!(reply.anchor, Some(start));
+            assert_eq!(p.character.inventory, bag);
+            assert_eq!(p.actions.edit_after, 0);
+            assert_eq!(p.pending_sounds(), 0);
+            assert_eq!(w.industry.next_equipment_id(), next_id);
+            assert_eq!(w.industry.revision(), 0);
+            assert_eq!(w.terrain.equipment, records);
+            assert_eq!(w.ground.items(), ground);
+        };
+
+        *w.industry.next_equipment_id_for_test_mut() = i64::MAX as u64 - 3;
+        w.ground.items_for_test_mut().push(GroundItem3d {
+            id: 1,
+            position: [1.9, 82.25, 0.1],
+            item_id: "exa:stone".into(),
+            instance: None,
+        });
+        // The pipe ends at y = 82.625. Even an overlap smaller than the
+        // terrain movement inset must block construction.
+        let (tx, _observer) = mpsc::channel(4);
+        w.register_at(2, tx, [1.5, 82.6245, 0.5]).unwrap();
+        reject(&mut w, 2, "请先拾取管路位置的物品。");
+        w.ground.items_for_test_mut().clear();
+        reject(&mut w, 3, "不能在角色身体内铺管。");
+        w.players.get_mut(&2).unwrap().character.body.position[1] = 82.625;
+        reject(&mut w, 4, "设备标识已耗尽。");
+        *w.industry.next_equipment_id_for_test_mut() = 3;
+        reject(&mut w, 5, "背包中的管道数量不足，未放置任何管段。");
+
+        let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+        bag.slots[bag.selected as usize].as_mut().unwrap().quantity = 4;
+        let command = lay(&mut w, start, 6);
+        w.pipe_command(1, command);
+        assert_eq!(
+            w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
+            PipeRouteStage::Laid
+        );
+        assert_eq!(pipe_count(&w), 0);
+    }
+
+    #[test]
     fn routed_build_is_atomic_and_retries_never_charge_twice() {
         let (mut w, _rx) = world();
         w.pipe_command(
@@ -682,9 +694,11 @@ mod tests {
         let facts = w.terrain.equipment.clone();
         let bag = w.players[&1].character.inventory.clone();
         w.pipe_command(1, command.clone());
+        let reply = w.players[&1].connection.pipe_reply.as_ref().unwrap();
+        assert_eq!(reply.stage, PipeRouteStage::Rejected);
         assert_eq!(
-            w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
-            PipeRouteStage::Rejected
+            reply.message,
+            "pipe route is blocked, unknown, or crosses a rack vertically"
         );
         assert_eq!(w.players[&1].connection.pipe_start(), Some(start));
         assert_eq!(w.terrain.equipment, facts);
