@@ -26,11 +26,7 @@ fn login(w: &mut VoxelWorld, player: u32, profile: u8) -> Receiver {
 }
 
 fn stack(id: &str, quantity: u32) -> Option<InventoryEntry> {
-    Some(InventoryEntry {
-        item_id: id.into(),
-        quantity,
-        instance: None,
-    })
+    Some(crate::voxel::test_fixture::stack(id, quantity))
 }
 
 fn world(kind: EquipmentKind) -> (VoxelWorld, Receiver) {

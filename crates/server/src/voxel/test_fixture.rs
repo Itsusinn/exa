@@ -1,8 +1,16 @@
-//! Deterministic map used by fixed-scenario unit tests.
+//! Deterministic maps, players and inventory for world tests.
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
 pub(super) mod residents;
 pub(super) mod survival;
+
+pub(super) fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
+    InventoryEntry {
+        item_id: item_id.into(),
+        quantity,
+        instance: None,
+    }
+}
 
 pub fn generate(seed: u64) -> Grid {
     let mut map = Grid::empty();

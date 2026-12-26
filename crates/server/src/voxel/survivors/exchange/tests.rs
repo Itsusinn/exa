@@ -1,6 +1,6 @@
 use super::*;
 use crate::voxel::survivors::roster::External;
-use crate::voxel::test_fixture::residents::{plan, room};
+use crate::voxel::test_fixture::residents::{plan, room, stack};
 use exa_model::{
     community::{Faction, Good, Offer},
     item::{ItemInstance, CROWBAR},
@@ -52,14 +52,6 @@ fn setup(tick: u64) -> (Roster, [Identity; 3]) {
         target
     });
     (roster, targets)
-}
-
-fn stack(good: Good, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: good.item_id().into(),
-        quantity,
-        instance: None,
-    }
 }
 
 fn count(bag: &PlayerInventory, good: Good) -> u32 {

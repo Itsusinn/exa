@@ -5,6 +5,7 @@ use crate::voxel::{
     test_fixture::residents::{
         facts, join, login, plank_floor, record, request, restore, Peer, SEED,
     },
+    test_fixture::stack,
     *,
 };
 use exa_model::community::{Faction, Good, Stock};
@@ -151,14 +152,6 @@ fn seek(w: &mut VoxelWorld, request: PageRequest) -> PrivateSnapshot {
     let frame = read(w, id);
     assert!(frame.echoes(&request));
     frame
-}
-
-fn stack(item: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item.into(),
-        quantity,
-        instance: None,
-    }
 }
 
 fn supply(w: &mut VoxelWorld) {

@@ -1,18 +1,11 @@
 use super::*;
+use crate::voxel::test_fixture::stack;
 
 const CHEST_POS: [i32; 3] = [26, 7, 30];
 
 const OPEN: ContainerCommand = ContainerCommand::Open {
     position: CHEST_POS,
 };
-
-fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item_id.into(),
-        quantity,
-        instance: None,
-    }
-}
 
 #[track_caller]
 fn assert_supplies(w: &VoxelWorld, id: u32, slot: usize, quantity: u32) {

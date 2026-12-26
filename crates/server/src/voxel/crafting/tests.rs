@@ -1,4 +1,5 @@
 use super::*;
+use crate::voxel::test_fixture::stack;
 use exa_model::progression::{Profession, Skill};
 
 mod interruptions;
@@ -34,14 +35,6 @@ fn stock(w: &mut VoxelWorld, entries: impl IntoIterator<Item = InventoryEntry>) 
             .check(&entry.item_id, entry.quantity, entry.instance)
             .unwrap();
         bag.slots[i] = Some(entry);
-    }
-}
-
-fn stack(id: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: id.into(),
-        quantity,
-        instance: None,
     }
 }
 

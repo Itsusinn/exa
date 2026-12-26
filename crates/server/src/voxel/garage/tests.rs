@@ -1,4 +1,5 @@
 use super::*;
+use crate::voxel::test_fixture::stack;
 use exa_model::vehicle::{VehiclePart, VehicleSlot};
 use exa_protocol::vehicle::VehicleOperation::{self, *};
 use fleet::{Change, Vehicle};
@@ -11,14 +12,6 @@ const A: [u8; 16] = [7; 16];
 const B: [u8; 16] = [8; 16];
 const WATER_ID: &str = "exa:drinking_water";
 const FEET: [f32; 3] = [37.5, 7., 33.5];
-
-fn stack(item: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item.into(),
-        quantity,
-        instance: None,
-    }
-}
 
 fn login(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) -> mpsc::Receiver<ServerMessage> {
     let (tx, rx) = mpsc::channel(512);

@@ -3,6 +3,7 @@ mod exchanges;
 mod thermal_pair;
 use super::*;
 use crate::industry_data::{self, ExchangeLedger, IndustryArchive};
+use crate::voxel::test_fixture::stack;
 use exa_simulation::grid::EquipmentStore;
 use std::{fs, path::PathBuf};
 
@@ -76,14 +77,6 @@ fn tank_command(w: &VoxelWorld) -> EquipmentCommand {
     let angles = aim(w, FLOOR_POINT);
     let revision = w.players[&1].character.inventory.revision;
     floor_placement(angles, revision, 0, EquipmentKind::Tank, 0, None)
-}
-
-fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item_id.into(),
-        quantity,
-        instance: None,
-    }
 }
 
 fn quantity(bag: &PlayerInventory, slot: usize) -> u32 {

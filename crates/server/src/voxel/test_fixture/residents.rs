@@ -39,11 +39,7 @@ pub(in crate::voxel) fn facts(w: &VoxelWorld, id: u32) -> Facts {
 }
 
 pub(in crate::voxel) fn stack(good: Good, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: good.item_id().into(),
-        quantity,
-        instance: None,
-    }
+    super::stack(good.item_id(), quantity)
 }
 
 pub(in crate::voxel) fn supply(w: &mut VoxelWorld, id: u32, faction: Faction) {

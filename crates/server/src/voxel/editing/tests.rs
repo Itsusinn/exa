@@ -1,4 +1,5 @@
 use super::*;
+use crate::voxel::test_fixture::stack;
 
 const LOCAL_TILE: DistantTileKey = DistantTileKey {
     origin: [0, 0],
@@ -36,14 +37,6 @@ fn reload(w: &VoxelWorld, dir: &Path) -> VoxelWorld {
     let path = dir.join("world3d.bin");
     w.save(&path).unwrap();
     VoxelWorld::load(&path).unwrap()
-}
-
-fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item_id.into(),
-        instance: None,
-        quantity,
-    }
 }
 
 fn chest(position: [i32; 3], revision: u64, items: Vec<InventoryEntry>) -> ContainerSnapshot {

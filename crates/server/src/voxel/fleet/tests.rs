@@ -1,4 +1,5 @@
 use super::*;
+use crate::voxel::test_fixture::stack;
 use exa_model::vehicle::{AssemblyFields, VehicleSlot, FUEL_CAPACITY_MILLIJOULES};
 use exa_protocol::{ItemInstance, PlayerInput, AIR, GRAVEL, ITEM_STACK_LIMIT, STONE, WORLD_LIMIT};
 use exa_simulation::vehicle::drive;
@@ -17,14 +18,6 @@ fn road() -> Grid {
 
 fn pose(x: f32, z: f32) -> VehiclePose {
     VehiclePose::new([x, 4., z], 0.).unwrap()
-}
-
-fn stack(id: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: id.into(),
-        quantity,
-        instance: None,
-    }
 }
 
 fn tool(n: u8) -> InventoryEntry {

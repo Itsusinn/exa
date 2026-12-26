@@ -2,6 +2,7 @@
 mod native;
 
 use super::{expedition_tests::rows, *};
+use crate::voxel::test_fixture::stack;
 use exa_model::progression::{Profession, Skill};
 use serde_json::{json, Value};
 use std::fs;
@@ -10,14 +11,6 @@ use uuid::Uuid;
 const HAMMER: &str = "exa:craft/stone_hammer";
 const KNIFE: &str = "exa:craft/stone_knife";
 const ROLES: [u8; 2] = [1, 2];
-
-fn stack(item: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item.into(),
-        quantity,
-        instance: None,
-    }
-}
 
 fn tool(item: &str, durability: u32) -> InventoryEntry {
     InventoryEntry {

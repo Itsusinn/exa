@@ -1,4 +1,5 @@
 use super::*;
+use crate::voxel::test_fixture::stack;
 use InventoryCommand::Select;
 
 fn world() -> VoxelWorld {
@@ -10,14 +11,6 @@ fn world() -> VoxelWorld {
 
 fn bag_mut(w: &mut VoxelWorld) -> &mut PlayerInventory {
     &mut w.players.get_mut(&1).unwrap().character.inventory
-}
-
-fn stack(item_id: &str, quantity: u32) -> InventoryEntry {
-    InventoryEntry {
-        item_id: item_id.into(),
-        quantity,
-        instance: None,
-    }
 }
 
 fn crowbar(uuid: u8, durability: u32) -> InventoryEntry {
