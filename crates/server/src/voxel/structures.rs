@@ -7,8 +7,16 @@ use exa_protocol::*;
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::OnceLock};
 
+#[path = "structures/anchors.rs"]
+mod anchors;
+#[cfg(test)]
+#[path = "structures/catalog_tests.rs"]
+mod catalog_tests;
 #[path = "loot.rs"]
 mod loot;
+#[path = "structures/validation.rs"]
+mod validation;
+
 const LOOT: &str = include_str!("../../assets/structures/loot.json");
 const DEFINITIONS: &str = include_str!("../../assets/structures/definitions.json");
 const TEMPLATES: &str = include_str!("../../assets/structures/templates.json");
@@ -81,154 +89,12 @@ struct Fill {
 
 impl Catalog {
     fn parse(definitions: &str, templates: &str) -> Result<Self> {
-        let mut c: Self =
+        let mut catalog: Self =
             serde_json::from_str(definitions).context("structure definitions JSON")?;
-        c.loot = loot::Loot::parse(LOOT)?;
-        c.templates = serde_json::from_str(templates).context("structure templates JSON")?;
-        ensure!(c.version == 1, "unsupported structure catalog version");
-        let p = &c.placement;
-        ensure!(
-            (8..=128).contains(&p.spacing) && (4..p.spacing).contains(&p.separation),
-            "invalid structure spacing/separation"
-        );
-        ensure!(
-            !c.templates.is_empty() && c.templates.len() <= 128,
-            "invalid template count"
-        );
-        for (name, t) in &mut c.templates {
-            ensure!(
-                !name.is_empty() && !t.fills.is_empty() && t.fills.len() <= 256,
-                "invalid template {name}"
-            );
-            for f in &mut t.fills {
-                ensure!(
-                    (0..3).all(|i| f.from[i] <= f.to[i]),
-                    "reversed fill in {name}"
-                );
-                ensure!(
-                    [0, 2]
-                        .into_iter()
-                        .all(|i| f.from[i] >= -32 && f.to[i] <= 32)
-                        && f.from[1] >= 0
-                        && f.to[1] <= 24,
-                    "template bounds exceeded: {name}"
-                );
-                f.block_id = BLOCK_IDS
-                    .iter()
-                    .position(|id| *id == f.block)
-                    .with_context(|| format!("unknown block {} in {name}", f.block))?
-                    as u8;
-                // Only explicit anchors may emit stateful blocks.
-                ensure!(
-                    !container_block(f.block_id),
-                    "storage blocks require container generation"
-                );
-            }
-        }
-        ensure!(
-            !c.structures.is_empty() && c.structures.len() <= 32,
-            "invalid structure count"
-        );
-        let mut ids = std::collections::BTreeSet::new();
-        for d in &c.structures {
-            ensure!(
-                loot::valid_key(&d.id) && ids.insert(&d.id),
-                "duplicate/empty structure ID"
-            );
-            ensure!(
-                (1..=100).contains(&d.weight) && !d.biomes.is_empty(),
-                "invalid structure weight/biomes"
-            );
-            ensure!((0..=12).contains(&d.max_slope), "invalid slope");
-            let r = d.max_distance_from_center;
-            ensure!(
-                (8..=32).contains(&r) && r * 2 < (p.separation + 1) * 16,
-                "structure footprints can overlap"
-            );
-            ensure!(
-                !d.pieces.is_empty() && d.pieces.len() <= 64,
-                "invalid piece count"
-            );
-            let mut pieces = std::collections::BTreeSet::new();
-            for piece in &d.pieces {
-                ensure!(
-                    loot::valid_key(&piece.id) && pieces.insert(&piece.id),
-                    "invalid or duplicate piece ID"
-                );
-                ensure!(
-                    piece.rotation < 4 && piece.offset.iter().all(|v| (-r..=r).contains(v)),
-                    "invalid piece transform"
-                );
-                ensure!(
-                    !piece.pool.is_empty() && piece.pool.len() <= 32,
-                    "invalid template pool"
-                );
-                for choice in &piece.pool {
-                    ensure!((1..=100).contains(&choice.weight), "invalid pool weight");
-                    let t = c
-                        .templates
-                        .get(&choice.template)
-                        .context("unknown template reference")?;
-                    for f in &t.fills {
-                        for x in [f.from[0], f.to[0]] {
-                            for z in [f.from[2], f.to[2]] {
-                                let q = rotate([x, z], piece.rotation);
-                                ensure!(
-                                    (0..2).all(|i| (q[i] + piece.offset[i]).abs() <= r - 4),
-                                    "piece outside flat footprint: {}",
-                                    d.id
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            c.validate_anchors(d)?;
-        }
-        for usage in [
-            BuildingUse::Home,
-            BuildingUse::Grocer,
-            BuildingUse::Clinic,
-            BuildingUse::Warehouse,
-        ] {
-            let name = usage.template();
-            let template = c.templates.get(name).context("missing town template")?;
-            let half = if matches!(usage, BuildingUse::Home | BuildingUse::Clinic) {
-                5
-            } else {
-                6
-            };
-            ensure!(
-                template.fills.iter().all(|f| f.from[0] >= -half
-                    && f.to[0] <= half
-                    && f.from[2] >= -5
-                    && f.to[2] <= 6
-                    && f.to[1] <= 10),
-                "town template exceeds lot: {name}"
-            );
-            let anchors = c.town_anchors(usage).context("missing town room")?;
-            ensure!(
-                !anchors.is_empty() && anchors.len() <= 8,
-                "invalid town storage"
-            );
-            let mut ids = std::collections::BTreeSet::new();
-            let mut positions = std::collections::BTreeSet::new();
-            for anchor in anchors {
-                c.loot.check(anchor)?;
-                let [x, y, z] = anchor.at;
-                ensure!(
-                    ids.insert(&anchor.id)
-                        && positions.insert(anchor.at)
-                        && y == 1
-                        && template.block([x, y, z]) == Some(AIR)
-                        && template
-                            .block([x, 0, z])
-                            .is_some_and(|b| !matches!(b, AIR | WATER) && furniture(b).is_none()),
-                    "invalid town anchor in {name}"
-                );
-            }
-        }
-        Ok(c)
+        catalog.loot = loot::Loot::parse(LOOT)?;
+        catalog.templates = serde_json::from_str(templates).context("structure templates JSON")?;
+        catalog.resolve_and_validate()?;
+        Ok(catalog)
     }
 
     fn town_anchors(&self, usage: BuildingUse) -> Option<&[loot::Anchor]> {
@@ -242,73 +108,6 @@ impl Catalog {
             .iter()
             .find(|p| p.pool.len() == 1 && p.pool[0].template == usage.template())
             .map(|p| p.containers.as_slice())
-    }
-}
-
-impl Template {
-    fn block(&self, point: [i32; 3]) -> Option<u8> {
-        self.fills
-            .iter()
-            .rev()
-            .find(|f| (0..3).all(|i| (f.from[i]..=f.to[i]).contains(&point[i])))
-            .map(|f| f.block_id)
-    }
-}
-impl Catalog {
-    // Check all alternatives in the common (unrotated) site frame. A different
-    // piece must never paint over an anchor or its final supporting floor.
-    fn validate_anchors(&self, d: &Definition) -> Result<()> {
-        let mut occupied = std::collections::BTreeSet::new();
-        for (index, piece) in d.pieces.iter().enumerate() {
-            ensure!(piece.containers.len() <= 8, "too many anchors");
-            let mut ids = std::collections::BTreeSet::new();
-            for anchor in &piece.containers {
-                self.loot.check(anchor)?;
-                ensure!(ids.insert(&anchor.id), "duplicate anchor ID");
-                let [x, y, z] = anchor.at;
-                ensure!(
-                    (-32..=32).contains(&x) && (-32..=32).contains(&z) && (1..=24).contains(&y),
-                    "anchor outside template"
-                );
-                let [dx, dz] = rotate([x, z], piece.rotation);
-                let sx = dx + piece.offset[0];
-                let sz = dz + piece.offset[1];
-                ensure!(
-                    sx.abs().max(sz.abs()) <= d.max_distance_from_center - 4
-                        && occupied.insert([sx, y, sz]),
-                    "overlapping or out of bounds anchor"
-                );
-                for (other_index, other) in d.pieces.iter().enumerate() {
-                    let [u, v] = rotate(
-                        [sx - other.offset[0], sz - other.offset[1]],
-                        4 - other.rotation,
-                    );
-                    for choice in &other.pool {
-                        let block = |h| self.templates[&choice.template].block([u, h, v]);
-                        if other.id == piece.id {
-                            ensure!(
-                                block(y) == Some(AIR)
-                                    && block(y - 1).is_some_and(
-                                        |b| !matches!(b, AIR | WATER) && furniture(b).is_none()
-                                    ),
-                                "anchor needs empty space over a floor in {}",
-                                choice.template
-                            );
-                        } else {
-                            ensure!(
-                                // An earlier courtyard floor is overwritten by the room's
-                                // own validated floor. Later fills may never change either cell.
-                                block(y).is_none()
-                                    && (other_index < index || block(y - 1).is_none()),
-                                "anchor intersects {}",
-                                other.id
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 
