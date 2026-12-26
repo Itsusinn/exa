@@ -21,14 +21,7 @@ const CAR: u64 = 11;
 fn open(first: WorldFrame) -> (Session, Peer, u64) {
     let mut s = Session::default();
     let peer = Peer::attach(&mut s);
-    peer.welcome();
-    peer.world(first);
-    s.tick();
-    assert!(
-        s.model.ready,
-        "Session check failed at ack {}",
-        s.model.last_ack()
-    );
+    peer.login_with_frame(&mut s, first);
     let source = s.frontier_source().unwrap();
     assert_ne!(source, 0);
     (s, peer, source)
@@ -109,10 +102,7 @@ fn three_streams_retry_full_queue_and_keep_first_completion_across_later_frames(
     assert!(s.request_resident(source, resident()).is_err());
     assert!(s.request_page(source, turn).is_err());
     assert_eq!(s.model.body, before);
-    assert!(matches!(
-        peer.outgoing.try_recv(),
-        Ok(ClientMessage::Input3d { seq: 1, .. })
-    ));
+    peer.assert_input(1);
     let v = s.request_vehicle(source, inspect()).unwrap();
     assert_eq!(peer.outgoing.try_recv().unwrap(), ClientMessage::Vehicle(v));
     let r = s.request_resident(source, resident()).unwrap();
@@ -307,10 +297,6 @@ fn forward() -> PlayerInput {
     }
 }
 
-fn sent(peer: &Peer, expected: u32) {
-    assert!(matches!(peer.outgoing.try_recv(),Ok(ClientMessage::Input3d{seq,..}) if seq==expected));
-}
-
 #[test]
 fn waiting_does_not_sample_actions_or_bank_time_and_only_confirmed_switches_reset() {
     let (mut s, peer, source) = open(car(20, 0, 7, false, None));
@@ -319,11 +305,11 @@ fn waiting_does_not_sample_actions_or_bank_time_and_only_confirmed_switches_rese
     let motion = s.motion_revision;
     assert!(s.request_vehicle(source, board(6)).is_err());
     movement.advance(&mut s, DT, forward);
-    sent(&peer, 1);
+    peer.assert_input(1);
     movement.advance(&mut s, DT * 1.75, forward);
     assert!(s.request_vehicle(source, board(7)).is_err());
     assert!(!s.input_paused());
-    sent(&peer, 2);
+    peer.assert_input(2);
     let request = s.request_vehicle(source, board(7)).unwrap();
     assert_eq!(request.request_id, 1);
     assert_eq!(
@@ -350,7 +336,7 @@ fn waiting_does_not_sample_actions_or_bank_time_and_only_confirmed_switches_rese
     );
     movement.advance(&mut s, DT * 0.5, || panic!("banked time"));
     movement.advance(&mut s, DT * 0.5, forward);
-    sent(&peer, 3);
+    peer.assert_input(3);
     assert_eq!(s.request_vehicle(source, board(7)).unwrap().request_id, 2);
     peer.outgoing.try_recv().unwrap();
     peer.world(car(23, 1, 8, true, Some(result(2, Some(8)))));
@@ -366,7 +352,7 @@ fn waiting_does_not_sample_actions_or_bank_time_and_only_confirmed_switches_rese
     assert_eq!(s.model.last_ack(), 1);
     assert!(s.model.online().unwrap().prediction().is_some());
     movement.advance(&mut s, DT, forward);
-    sent(&peer, 4);
+    peer.assert_input(4);
     let driven = s.model.body;
     let leave = vehicle(VehicleAction::Leave { id: CAR });
     assert_eq!(s.request_vehicle(source, leave).unwrap().request_id, 3);
@@ -394,7 +380,7 @@ fn waiting_does_not_sample_actions_or_bank_time_and_only_confirmed_switches_rese
     assert!(s.model.pending.is_empty());
     assert_eq!(s.model.last_ack(), 1);
     movement.advance(&mut s, DT, forward);
-    sent(&peer, 5);
+    peer.assert_input(5);
 }
 
 #[test]
@@ -402,7 +388,7 @@ fn wrong_echo_and_late_ground_failure_publish_neither_ack_nor_notification() {
     for wrong_echo in [false, true] {
         let (mut s, peer, source) = open(car(12, 0, 7, false, None));
         s.input(forward());
-        sent(&peer, 1);
+        peer.assert_input(1);
         s.request_vehicle(source, board(7)).unwrap();
         let mut bad = car(
             13,
@@ -534,10 +520,7 @@ fn sandbox_and_offline_demo_do_not_expose_survival_streams() {
     let peer = Peer::attach(&mut s);
     let [welcome, _, items, _] = fixture::login();
     peer.push(welcome);
-    peer.push(ServerMessage::ClockSync {
-        mode: GameMode::Sandbox,
-        clock: Default::default(),
-    });
+    peer.push(fixture::clock_sync(GameMode::Sandbox));
     peer.push(items);
     for msg in fixture::chunks([0, 0], 3) {
         peer.push(msg);
@@ -553,7 +536,7 @@ fn sandbox_and_offline_demo_do_not_expose_survival_streams() {
         Err(SubmitError::Unavailable)
     );
     s.input(forward());
-    sent(&peer, 1);
+    peer.assert_input(1);
     s.load_demo();
     assert!(peer.closed() && s.demo() && s.model.ready);
     assert!(s.model.online().is_none() && s.frontier_source().is_none());

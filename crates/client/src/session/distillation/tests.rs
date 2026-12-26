@@ -1,5 +1,13 @@
 use super::*;
 
+fn open() -> (Session, fixture::Peer) {
+    let mut session = Session::default();
+    let peer = fixture::Peer::attach(&mut session);
+    peer.login(&mut session);
+    assert!(session.open_distillation());
+    (session, peer)
+}
+
 fn calculation(request_id: u64) -> ClientMessage {
     ClientMessage::Distillation(DistillationCommand::Calculate {
         request_id,
@@ -22,10 +30,7 @@ fn completed(request_id: u64, spec: DistillationSpec) -> ServerMessage {
 
 #[test]
 fn matching_id_cannot_publish_a_result_for_different_parameters() {
-    let mut session = Session::default();
-    let peer = fixture::Peer::attach(&mut session);
-    peer.login(&mut session);
-    assert!(session.open_distillation());
+    let (mut session, peer) = open();
     let spec = DistillationSpec::default();
     let mut other = spec.clone();
     other.feed_mol_s = spec.feed_mol_s.next_up();
@@ -66,10 +71,7 @@ fn matching_id_cannot_publish_a_result_for_different_parameters() {
 
 #[test]
 fn reopening_flushes_cancel_before_retry_and_ignores_old_replies() {
-    let mut session = Session::default();
-    let peer = fixture::Peer::attach(&mut session);
-    peer.login(&mut session);
-    assert!(session.open_distillation());
+    let (mut session, peer) = open();
     assert!(session.calculate_distillation(DistillationSpec::default()));
     session.close_distillation();
     assert!(session.distillation_cancel_pending());
@@ -111,10 +113,7 @@ fn reopening_flushes_cancel_before_retry_and_ignores_old_replies() {
 
 #[test]
 fn welcome_drops_unsent_cancel_but_keeps_the_next_job_id() {
-    let mut session = Session::default();
-    let peer = fixture::Peer::attach(&mut session);
-    peer.login(&mut session);
-    assert!(session.open_distillation());
+    let (mut session, peer) = open();
     assert!(session.calculate_distillation(DistillationSpec::default()));
     session.cancel_distillation();
     assert!(session.distillation_cancel_pending());

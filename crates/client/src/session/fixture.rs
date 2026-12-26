@@ -11,6 +11,13 @@ use std::{
 
 pub(super) const ME: u32 = 7;
 
+pub(super) fn clock_sync(mode: GameMode) -> ServerMessage {
+    ServerMessage::ClockSync {
+        mode,
+        clock: Default::default(),
+    }
+}
+
 pub(super) fn login() -> [ServerMessage; 4] {
     [
         ServerMessage::Welcome3d {
@@ -18,10 +25,7 @@ pub(super) fn login() -> [ServerMessage; 4] {
             seed: 1,
             rotation: [0.; 2],
         },
-        ServerMessage::ClockSync {
-            mode: GameMode::Survival,
-            clock: Default::default(),
-        },
+        clock_sync(GameMode::Survival),
         ServerMessage::ItemCatalog(exa_catalog::registry().unwrap().clone()),
         ServerMessage::RecipeCatalog(exa_server::recipes::practice_table().unwrap().into()),
     ]
@@ -29,6 +33,10 @@ pub(super) fn login() -> [ServerMessage; 4] {
 
 pub(super) fn chunks(center: [i32; 2], floor: i32) -> impl Iterator<Item = ServerMessage> {
     snapshots::chunks(center, Some(floor))
+}
+
+pub(super) fn welcome(center: [i32; 2], floor: i32) -> impl Iterator<Item = ServerMessage> {
+    login().into_iter().chain(chunks(center, floor))
 }
 
 pub(super) fn snapshot(generation: u32) -> Snapshot3d {
@@ -76,6 +84,7 @@ struct Inbox {
 struct Wire {
     inbox: Rc<Inbox>,
     outgoing: mpsc::SyncSender<ClientMessage>,
+    finished: bool,
 }
 
 impl Transport for Wire {
@@ -90,7 +99,7 @@ impl Transport for Wire {
         self.inbox.closed.set(true);
     }
     fn finished(&self) -> bool {
-        false
+        self.finished
     }
 }
 
@@ -101,11 +110,21 @@ pub(super) struct Peer {
 
 impl Peer {
     pub(super) fn attach(session: &mut Session) -> Self {
+        Self::attach_wire(session, false)
+    }
+
+    // A closed transport with no background worker retires on the next tick.
+    pub(super) fn attach_finished(session: &mut Session) -> Self {
+        Self::attach_wire(session, true)
+    }
+
+    fn attach_wire(session: &mut Session, finished: bool) -> Self {
         let inbox = Rc::new(Inbox::default());
         let (tx, outgoing) = mpsc::sync_channel(1);
         session.attach_test_transport(Wire {
             inbox: inbox.clone(),
             outgoing: tx,
+            finished,
         });
         Self { inbox, outgoing }
     }
@@ -121,6 +140,42 @@ impl Peer {
         self.push(ServerMessage::World3d(Box::new(world)));
     }
 
+    pub(super) fn send(
+        &self,
+        session: &mut Session,
+        messages: impl IntoIterator<Item = ServerMessage>,
+    ) {
+        for message in messages {
+            self.push(message);
+        }
+        session.tick();
+    }
+
+    pub(super) fn snapshot(&self, session: &mut Session, state: Snapshot3d) {
+        let update = message(session, state);
+        self.send(session, [update]);
+        assert!(
+            session.connected(),
+            "Session check failed at ack {}",
+            session.model.last_ack()
+        );
+    }
+
+    pub(super) fn disconnect(&self, session: &mut Session, reason: &str) {
+        self.inbox
+            .queue
+            .borrow_mut()
+            .push_back(NetworkEvent::Disconnected(reason.into()));
+        session.tick();
+    }
+
+    pub(super) fn assert_input(&self, expected: u32) {
+        let ClientMessage::Input3d { seq, .. } = self.outgoing.try_recv().unwrap() else {
+            panic!("expected input");
+        };
+        assert_eq!(seq, expected);
+    }
+
     pub(super) fn remaining(&self) -> usize {
         self.inbox.queue.borrow().len()
     }
@@ -129,14 +184,18 @@ impl Peer {
     }
 
     pub(super) fn welcome(&self) {
-        for msg in login().into_iter().chain(chunks([0, 0], 3)) {
+        for msg in welcome([0, 0], 3) {
             self.push(msg);
         }
     }
 
     pub(super) fn login(&self, session: &mut Session) {
+        self.login_with_frame(session, frame(1, snapshot(1)));
+    }
+
+    pub(super) fn login_with_frame(&self, session: &mut Session, first: WorldFrame) {
         self.welcome();
-        self.world(frame(1, snapshot(1)));
+        self.world(first);
         session.tick();
         assert!(
             session.model.ready,

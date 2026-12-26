@@ -1,51 +1,18 @@
 use super::*;
-use crate::session::fixture;
+use crate::session::fixture::{self, Peer};
 use exa_model::utility::GENERATOR_CAPACITY_MILLIJOULES;
-use tokio::sync::mpsc;
 use EquipmentKind::{Cable, Generator, Pump, Tank, WaterIntake, WaterPurifier};
 use UtilityIntent::*;
 use UtilityInventory::{DrinkingWater, Fuel};
 
-struct Wire {
-    incoming: mpsc::UnboundedReceiver<NetworkEvent>,
-    outgoing: mpsc::Sender<ClientMessage>,
-}
-
-impl Transport for Wire {
-    fn send(&self, message: ClientMessage) -> Result<(), String> {
-        self.outgoing.try_send(message).map_err(|e| e.to_string())
-    }
-    fn poll(&mut self) -> Option<NetworkEvent> {
-        self.incoming.try_recv().ok()
-    }
-}
-
-struct Peer {
-    incoming: mpsc::UnboundedSender<NetworkEvent>,
-    outgoing: mpsc::Receiver<ClientMessage>,
-}
-
 impl Peer {
-    fn send(&self, s: &mut Session, message: ServerMessage) {
-        self.incoming.send(NetworkEvent::Message(message)).unwrap();
-        s.tick();
-    }
-
-    fn login(&self, s: &mut Session, kind: EquipmentKind) {
-        for message in fixture::login()
-            .into_iter()
-            .chain(fixture::chunks([1, 2], 19))
-        {
-            self.incoming.send(NetworkEvent::Message(message)).unwrap();
-        }
-        self.send(
-            s,
-            ServerMessage::EquipmentState {
-                revision: 3,
-                devices: vec![device(1, kind, [30, 20, 30]).into()],
-            },
-        );
-        self.world(s, snapshot(1));
+    fn utility_login(&self, s: &mut Session, kind: EquipmentKind) {
+        let equipment = ServerMessage::EquipmentState {
+            revision: 3,
+            devices: vec![device(1, kind, [30, 20, 30]).into()],
+        };
+        self.send(s, fixture::welcome([1, 2], 19).chain([equipment]));
+        self.snapshot(s, snapshot(1));
         assert!(
             s.model.ready,
             "Session check failed at ack {}",
@@ -53,17 +20,7 @@ impl Peer {
         );
     }
 
-    fn world(&self, s: &mut Session, state: Snapshot3d) {
-        let message = fixture::message(s, state);
-        self.send(s, message);
-        assert!(
-            s.connected(),
-            "Session check failed at ack {}",
-            s.model.last_ack()
-        );
-    }
-
-    fn request(&mut self) -> UtilityRequest {
+    fn utility_request(&self) -> UtilityRequest {
         let ClientMessage::Equipment(generation, EquipmentCommand::Utility(r)) =
             self.outgoing.try_recv().unwrap()
         else {
@@ -76,7 +33,7 @@ impl Peer {
         r
     }
 
-    fn reply(&self, s: &mut Session, request_id: u64, id: u64, success: bool) {
+    fn utility_reply(&self, s: &mut Session, request_id: u64, id: u64, success: bool) {
         let mut state = snapshot(1);
         state.survival.as_mut().unwrap().utility = Some(UtilityResult {
             request_id,
@@ -84,7 +41,7 @@ impl Peer {
             success,
             message: if success { "成功" } else { "失败" }.into(),
         });
-        self.world(s, state);
+        self.snapshot(s, state);
     }
 }
 
@@ -102,6 +59,10 @@ fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
     }
 }
 
+fn install(s: &mut Session, id: u64, kind: EquipmentKind, at: [i32; 3]) {
+    s.model.terrain.equipment.insert(id, device(id, kind, at));
+}
+
 fn setup(kind: EquipmentKind) -> (Session, Peer) {
     let mut s = Session::default();
     let peer = attach(&mut s, kind);
@@ -109,14 +70,8 @@ fn setup(kind: EquipmentKind) -> (Session, Peer) {
 }
 
 fn attach(s: &mut Session, kind: EquipmentKind) -> Peer {
-    let (tx, outgoing) = mpsc::channel(1);
-    let (incoming, rx) = mpsc::unbounded_channel();
-    s.attach_test_transport(Wire {
-        incoming: rx,
-        outgoing: tx,
-    });
-    let peer = Peer { incoming, outgoing };
-    peer.login(s, kind);
+    let peer = Peer::attach_finished(s);
+    peer.utility_login(s, kind);
     peer
 }
 
@@ -127,6 +82,14 @@ fn pitch() -> f32 {
 fn prepare(s: &Session, intent: UtilityIntent) -> Result<UtilityPlan, String> {
     let target = s.utility_target(0., pitch()).unwrap();
     s.preflight_utility(&target, intent, 0., pitch())
+}
+
+#[track_caller]
+fn assert_preflight_error(s: &Session, intent: UtilityIntent, expected: &str) {
+    assert!(
+        prepare(s, intent).unwrap_err().contains(expected),
+        "Unexpected preflight error for {intent:?}"
+    );
 }
 
 fn machine(s: &mut Session) -> &mut Equipment {
@@ -143,8 +106,8 @@ fn stack(item_id: &str) -> Option<InventoryEntry> {
 
 #[test]
 fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_receipts() {
-    let (mut s, mut peer) = setup(WaterIntake);
-    peer.reply(&mut s, 5, 1, true);
+    let (mut s, peer) = setup(WaterIntake);
+    peer.utility_reply(&mut s, 5, 1, true);
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     let target = s.utility_target(0., pitch()).unwrap();
     let plan = prepare(&s, SetEnabled(true)).unwrap();
@@ -155,7 +118,7 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
     );
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(6));
     assert!(!machine(&mut s).enabled);
-    let r = peer.request();
+    let r = peer.utility_request();
     assert_eq!(
         (r.request_id, r.action),
         (6, UtilityAction::SetEnabled { enabled: true })
@@ -164,7 +127,7 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
     drop(target);
     assert!(prepare(&s, SetEnabled(true)).is_err());
     for (number, id) in [(5, 1), (6, 2)] {
-        peer.reply(&mut s, number, id, true);
+        peer.utility_reply(&mut s, number, id, true);
         assert_eq!(
             s.utility_status(),
             &UtilityStatus::Pending {
@@ -173,7 +136,7 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
             }
         );
     }
-    peer.reply(&mut s, 6, 1, false);
+    peer.utility_reply(&mut s, 6, 1, false);
     assert!(
         matches!(s.utility_status(), UtilityStatus::Finished(v) if !v.success && v.message == "失败"),
         "Failed receipt lost its error"
@@ -182,13 +145,13 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
     assert!(peer.outgoing.try_recv().is_err());
     let next = prepare(&s, SetEnabled(true)).unwrap();
     assert_eq!(s.submit_utility(next, 0., pitch()), Ok(7));
-    peer.reply(&mut s, 6, 1, false);
+    peer.utility_reply(&mut s, 6, 1, false);
     assert!(matches!(
         s.utility_status(),
         UtilityStatus::Pending { request_id: 7, .. }
     ));
-    peer.reply(&mut s, 7, 1, true);
-    peer.reply(&mut s, 6, 1, false);
+    peer.utility_reply(&mut s, 7, 1, true);
+    peer.utility_reply(&mut s, 6, 1, false);
     assert!(
         matches!(s.utility_status(), UtilityStatus::Finished(v) if v.success && v.request_id == 7)
     );
@@ -196,7 +159,7 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
 
 #[test]
 fn full_queue_never_arms_waiting_or_auto_retries() {
-    let (mut s, mut peer) = setup(Generator);
+    let (mut s, peer) = setup(Generator);
     s.connection
         .transport()
         .unwrap()
@@ -219,7 +182,7 @@ fn full_queue_never_arms_waiting_or_auto_retries() {
     assert!(peer.outgoing.try_recv().is_err());
     let plan = prepare(&s, SetEnabled(true)).unwrap();
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(1));
-    peer.reply(&mut s, 2, 2, true);
+    peer.utility_reply(&mut s, 2, 2, true);
     assert!(matches!(
         s.utility_status(),
         UtilityStatus::Superseded {
@@ -232,25 +195,16 @@ fn full_queue_never_arms_waiting_or_auto_retries() {
 
 #[test]
 fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
-    let (mut s, mut peer) = setup(Generator);
+    let (mut s, peer) = setup(Generator);
     s.model.inventory.slots[0] = stack("exa:wood");
     s.model.inventory.slots[1] = stack("exa:iron_ore");
     s.model.inventory.slots[35] = stack("exa:coal_ore");
     machine(&mut s).enabled = true;
     let target = s.utility_target(0., pitch()).unwrap();
     let bag = s.model.inventory.clone();
-    assert!(
-        prepare(&s, LoadFuel(1)).unwrap_err().contains("不能作燃料"),
-        "Missing unsupported fuel error"
-    );
-    assert!(
-        prepare(&s, LoadFuel(2)).unwrap_err().contains("为空"),
-        "Missing empty slot error"
-    );
-    assert!(
-        prepare(&s, LoadFuel(36)).unwrap_err().contains("槽位"),
-        "Missing invalid slot error"
-    );
+    assert_preflight_error(&s, LoadFuel(1), "不能作燃料");
+    assert_preflight_error(&s, LoadFuel(2), "为空");
+    assert_preflight_error(&s, LoadFuel(36), "槽位");
     assert!(prepare(&s, CollectWater(1)).is_err());
     let registry = s.model.item_registry.take();
     assert!(prepare(&s, LoadFuel(0)).is_err());
@@ -260,10 +214,7 @@ fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
         .utility_fuel_choices(&target, 0., pitch())
         .unwrap()
         .is_empty());
-    assert!(
-        prepare(&s, LoadFuel(35)).unwrap_err().contains("装不下"),
-        "Missing fuel capacity error"
-    );
+    assert_preflight_error(&s, LoadFuel(35), "装不下");
     machine(&mut s).utility = Some(Fuel(2_000_000));
     let mut choices = s.utility_fuel_choices(&target, 0., pitch()).unwrap();
     assert_eq!(choices.len(), 2);
@@ -274,7 +225,7 @@ fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
     let before = machine(&mut s).clone();
     assert_eq!(s.submit_utility(coal, 0., pitch()), Ok(1));
     assert_eq!(
-        peer.request().action,
+        peer.utility_request().action,
         UtilityAction::LoadFuel {
             slot: 35,
             expected_inventory_revision: 8
@@ -286,25 +237,14 @@ fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
 
 #[test]
 fn water_batch_must_fit_in_full_and_keep_the_original_bag_revision() {
-    let (mut s, mut peer) = setup(WaterPurifier);
-    assert!(
-        prepare(&s, CollectWater(1)).unwrap_err().contains("不足"),
-        "Missing drinking water shortage"
-    );
+    let (mut s, peer) = setup(WaterPurifier);
+    assert_preflight_error(&s, CollectWater(1), "不足");
     machine(&mut s).utility = Some(DrinkingWater(64));
     for n in [0, 65, u32::MAX] {
-        assert!(
-            prepare(&s, CollectWater(n))
-                .unwrap_err()
-                .contains("1 至 64"),
-            "Missing claim bounds"
-        );
+        assert_preflight_error(&s, CollectWater(n), "1 至 64");
     }
     s.model.inventory.slots.fill(stack("exa:wood"));
-    assert!(
-        prepare(&s, CollectWater(1)).unwrap_err().contains("装不下"),
-        "Missing inventory capacity error"
-    );
+    assert_preflight_error(&s, CollectWater(1), "装不下");
     s.model.inventory.slots.fill(None);
     let max = prepare(&s, CollectWater(64)).unwrap();
     assert!(max.summary().contains("64"));
@@ -319,16 +259,16 @@ fn water_batch_must_fit_in_full_and_keep_the_original_bag_revision() {
     produced.utility = Some(DrinkingWater(64));
     peer.send(
         &mut s,
-        ServerMessage::EquipmentState {
+        [ServerMessage::EquipmentState {
             revision: 4,
             devices: vec![produced.into()],
-        },
+        }],
     );
     assert_eq!(machine(&mut s).revision, 3);
     let plan = s.check_utility_plan(plan, 0., pitch()).unwrap();
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(1));
     assert_eq!(
-        peer.request().action,
+        peer.utility_request().action,
         UtilityAction::CollectWater {
             servings: 63,
             expected_inventory_revision: 9
@@ -340,14 +280,11 @@ fn water_batch_must_fit_in_full_and_keep_the_original_bag_revision() {
 
 #[test]
 fn discard_is_stopped_only_and_never_refreshes_a_confirmed_balance() {
-    let (mut s, mut peer) = setup(Generator);
+    let (mut s, peer) = setup(Generator);
     assert!(prepare(&s, DiscardFuel).is_err());
     machine(&mut s).utility = Some(Fuel(19));
     machine(&mut s).enabled = true;
-    assert!(
-        prepare(&s, DiscardFuel).unwrap_err().contains("关闭"),
-        "Missing shutdown requirement"
-    );
+    assert_preflight_error(&s, DiscardFuel, "关闭");
     machine(&mut s).enabled = false;
     let stale = prepare(&s, DiscardFuel).unwrap();
     assert!(stale.requires_confirmation() && stale.summary().contains("19 mJ"));
@@ -357,7 +294,7 @@ fn discard_is_stopped_only_and_never_refreshes_a_confirmed_balance() {
     let plan = prepare(&s, DiscardFuel).unwrap();
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(1));
     assert_eq!(
-        peer.request().action,
+        peer.utility_request().action,
         UtilityAction::DiscardFuel {
             expected_millijoules: 18
         }
@@ -389,7 +326,7 @@ fn drain_summary_shows_liters_first_and_keeps_small_residues_visible() {
 
 #[test]
 fn drain_rejects_one_ulp_changes_even_when_the_summary_is_identical() {
-    let (mut s, mut peer) = setup(Tank);
+    let (mut s, peer) = setup(Tank);
     exa_process::process::fill_water(machine(&mut s), 0.25, 293.15).unwrap();
     let original = machine(&mut s).clone();
     let old = prepare(&s, DrainWater).unwrap();
@@ -408,7 +345,7 @@ fn drain_rejects_one_ulp_changes_even_when_the_summary_is_identical() {
 
 #[test]
 fn drain_rejects_bad_material_and_single_bit_changes_without_mutating_the_tank() {
-    let (mut s, mut peer) = setup(Tank);
+    let (mut s, peer) = setup(Tank);
     assert!(prepare(&s, DrainWater).is_err());
     exa_process::process::fill_water(machine(&mut s), 1.2345, 301.234).unwrap();
     let tank = machine(&mut s).clone();
@@ -429,7 +366,7 @@ fn drain_rejects_bad_material_and_single_bit_changes_without_mutating_the_tank()
     let plan = prepare(&s, DrainWater).unwrap();
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(1));
     assert_eq!(
-        peer.request().action,
+        peer.utility_request().action,
         UtilityAction::DrainWater {
             expected_moles,
             expected_internal_energy_j
@@ -440,7 +377,7 @@ fn drain_rejects_bad_material_and_single_bit_changes_without_mutating_the_tank()
 
 #[test]
 fn plans_bind_control_object_aim_and_action_state_and_expire() {
-    let (mut s, mut peer) = setup(Generator);
+    let (mut s, peer) = setup(Generator);
     s.model.inventory.slots[0] = stack("exa:wood");
     let make = |s: &Session| prepare(s, LoadFuel(0)).unwrap();
     let check = |s: &Session, plan| s.check_utility_plan(plan, 0., pitch());
@@ -470,10 +407,7 @@ fn plans_bind_control_object_aim_and_action_state_and_expire() {
     let wrong_id = make(&s);
     let d = s.model.terrain.equipment.remove(&1).unwrap();
     assert!(check(&s, plan).is_err());
-    s.model
-        .terrain
-        .equipment
-        .insert(2, device(2, Generator, d.origin));
+    install(&mut s, 2, Generator, d.origin);
     assert!(check(&s, wrong_id).is_err());
     s.model.terrain.equipment.remove(&2);
     s.model.terrain.equipment.insert(1, d);
@@ -490,19 +424,15 @@ fn plans_bind_control_object_aim_and_action_state_and_expire() {
 
 #[test]
 fn death_successor_welcome_and_disconnect_retire_requests_and_plans() {
-    let (mut s, mut peer) = setup(Generator);
+    let (mut s, peer) = setup(Generator);
     let stale = prepare(&s, SetEnabled(true)).unwrap();
     let plan = prepare(&s, SetEnabled(true)).unwrap();
     s.submit_utility(plan, 0., pitch()).unwrap();
-    assert_eq!(peer.request().request_id, 1);
-    let mut dead = snapshot(1);
-    dead.hp = 0;
-    dead.survival.as_mut().unwrap().life.died_at = Some(Default::default());
-    dead.survival.as_mut().unwrap().death_cause = Some(DeathCause::Combat);
-    peer.world(&mut s, dead);
+    assert_eq!(peer.utility_request().request_id, 1);
+    peer.snapshot(&mut s, fixture::dead(snapshot(1)));
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     assert!(s.utility_target(0., pitch()).is_none());
-    peer.world(&mut s, snapshot(2));
+    peer.snapshot(&mut s, snapshot(2));
     assert_eq!(s.life_generation(), 2);
     assert!(s.submit_utility(stale, 0., pitch()).is_err());
     let next = prepare(&s, SetEnabled(true)).unwrap();
@@ -511,17 +441,14 @@ fn death_successor_welcome_and_disconnect_retire_requests_and_plans() {
         peer.outgoing.try_recv(),
         Ok(ClientMessage::Equipment(2, _))
     ));
-    peer.login(&mut s, Generator);
+    peer.utility_login(&mut s, Generator);
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     let stale = prepare(&s, SetEnabled(true)).unwrap();
-    peer.login(&mut s, Generator);
+    peer.utility_login(&mut s, Generator);
     assert!(s.submit_utility(stale, 0., pitch()).is_err());
     let plan = prepare(&s, SetEnabled(true)).unwrap();
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(3));
-    peer.incoming
-        .send(NetworkEvent::Disconnected("offline".into()))
-        .unwrap();
-    s.tick();
+    peer.disconnect(&mut s, "offline");
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     assert!(s.utility_target(0., pitch()).is_none());
     assert!(s.connection.request_ids().is_none());
@@ -529,22 +456,22 @@ fn death_successor_welcome_and_disconnect_retire_requests_and_plans() {
 
 #[test]
 fn reconnect_with_identical_owner_and_device_rejects_old_confirmation() {
-    let (mut s, mut original) = setup(Generator);
+    let (mut s, original) = setup(Generator);
     machine(&mut s).utility = Some(Fuel(21));
     let stale = prepare(&s, DiscardFuel).unwrap();
     let first = prepare(&s, SetEnabled(true)).unwrap();
     assert_eq!(s.submit_utility(first, 0., pitch()), Ok(1));
-    assert_eq!(original.request().request_id, 1);
+    assert_eq!(original.utility_request().request_id, 1);
     s.disconnect();
-    let mut peer = attach(&mut s, Generator);
+    let peer = attach(&mut s, Generator);
     machine(&mut s).utility = Some(Fuel(21));
     assert!(s.submit_utility(stale, 0., pitch()).is_err());
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     assert!(peer.outgoing.try_recv().is_err());
     let fresh = prepare(&s, DiscardFuel).unwrap();
     assert_eq!(s.submit_utility(fresh, 0., pitch()), Ok(1));
-    assert_eq!(peer.request().request_id, 1);
-    peer.reply(&mut s, 1, 1, true);
+    assert_eq!(peer.utility_request().request_id, 1);
+    peer.utility_reply(&mut s, 1, 1, true);
     assert!(matches!(s.utility_status(), UtilityStatus::Finished(v) if v.success));
 }
 
@@ -556,10 +483,7 @@ fn water_hints_share_real_tank_and_source_checks_including_unknown_columns() {
         water(&s).contains("未接罐"),
         "Missing tank connection warning"
     );
-    s.model
-        .terrain
-        .equipment
-        .insert(2, device(2, Tank, [28, 20, 30]));
+    install(&mut s, 2, Tank, [28, 20, 30]);
     assert!(
         water(&s).contains("未找到可用水源"),
         "Missing water source warning"
@@ -575,10 +499,7 @@ fn water_hints_share_real_tank_and_source_checks_including_unknown_columns() {
             .contains("罐内原水"),
         "Missing tank water reading"
     );
-    s.model
-        .terrain
-        .equipment
-        .insert(3, device(3, Tank, [31, 20, 30]));
+    install(&mut s, 3, Tank, [31, 20, 30]);
     assert!(water(&s).contains("多台"), "Missing ambiguous tank warning");
     s.model.terrain.equipment.remove(&3);
     s.model.terrain.unload_column([1, 2]);
@@ -613,9 +534,6 @@ fn partial_wiring_distinguishes_multiple_networks_and_preserves_server_status() 
         first.power.contains("未见接线") && first.power.contains("范围外接线未知"),
         "Missing wiring or visibility warning"
     );
-    let install = |s: &mut Session, id, kind, at| {
-        s.model.terrain.equipment.insert(id, device(id, kind, at));
-    };
     install(&mut s, 2, Cable, [29, 20, 30]);
     assert!(
         s.utility_hints(1).unwrap().power.contains("未见发电机"),

@@ -183,7 +183,6 @@ fn removal_ignores_missing_design_and_plain_edits_keep_the_first_block() {
 fn preview_prioritizes_terrain_equipment_actor_and_ground_in_order() {
     let mut session = Session::default();
     let peer = fixture::Peer::attach(&mut session);
-    peer.welcome();
     let mut snapshot = fixture::snapshot(1);
     snapshot.items.push(GroundItem3d {
         id: 1,
@@ -191,9 +190,7 @@ fn preview_prioritizes_terrain_equipment_actor_and_ground_in_order() {
         position: [5.5, 4., 6.5],
         instance: None,
     });
-    peer.world(fixture::frame(1, snapshot));
-    session.tick();
-    assert!(session.model.ready);
+    peer.login_with_frame(&mut session, fixture::frame(1, snapshot));
     select(&mut session, Kind::Pipe);
     let hit = equipment::target(
         &session.model.terrain,

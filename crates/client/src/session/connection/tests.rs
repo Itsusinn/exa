@@ -36,9 +36,7 @@ impl Transport for Rc<Wire> {
 impl Wire {
     fn login(&self, session: &mut Session) {
         self.events.borrow_mut().extend(
-            fixture::login()
-                .into_iter()
-                .chain(fixture::chunks([0, 0], 3))
+            fixture::welcome([0, 0], 3)
                 .chain([ServerMessage::World3d(Box::new(fixture::frame(
                     1,
                     fixture::snapshot(1),
