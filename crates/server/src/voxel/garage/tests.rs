@@ -4,6 +4,7 @@ use exa_protocol::vehicle::VehicleOperation::{self, *};
 use fleet::{Change, Vehicle};
 
 mod cargo;
+mod fuel;
 mod lifecycle;
 
 const A: [u8; 16] = [7; 16];
@@ -75,6 +76,7 @@ fn run(w: &mut VoxelWorld, req: VehicleRequest, success: bool) {
             w.frontier.fleet.snapshot(),
             w.frontier.energy,
             w.players[&req.player_id].character.inventory.clone(),
+            w.players[&req.player_id].actions.edit_after,
             w.restored_instances.registered_count(),
             w.survival_dirty,
         )
@@ -91,6 +93,7 @@ fn run(w: &mut VoxelWorld, req: VehicleRequest, success: bool) {
                 w.frontier.fleet.snapshot(),
                 w.frontier.energy,
                 w.players[&req.player_id].character.inventory.clone(),
+                w.players[&req.player_id].actions.edit_after,
                 w.restored_instances.registered_count(),
                 w.survival_dirty
             )

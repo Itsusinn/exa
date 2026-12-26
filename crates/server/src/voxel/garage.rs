@@ -23,6 +23,37 @@ pub(super) struct Session {
 }
 
 impl Session {
+    // A rejection advances only the receipt. Successful maintenance can
+    // retain boarding access, but cannot grant it without inspection.
+    fn record(&mut self, request: &VehicleRequest, result: Outcome<Success>) {
+        let requested = request.action.requested_id();
+        let success = result.is_ok();
+        let (id, revision, message) = match result {
+            Ok(done) => {
+                let selected = done.selected.map(VehicleId::get);
+                self.inspected = selected.is_some()
+                    && selected == requested
+                    && match request.action {
+                        VehicleAction::Inspect { .. } => true,
+                        VehicleAction::Operate { .. } => {
+                            self.inspected && self.selected == done.selected
+                        }
+                        _ => false,
+                    };
+                self.selected = done.selected;
+                (selected.or(requested), done.revision, done.message)
+            }
+            Err(message) => (requested, None, message),
+        };
+        self.reply = Some(VehicleResult {
+            request_id: request.request_id,
+            success,
+            id,
+            revision,
+            message: message.into(),
+        });
+    }
+
     pub(super) fn revoke(&mut self) {
         self.selected = None;
         self.inspected = false;
@@ -81,43 +112,12 @@ impl VoxelWorld {
         }
         let result = self.apply_vehicle(&request);
         let p = self.players.get_mut(&id).expect("authenticated connection");
-        let session = &mut p.actions.garage;
-        let requested = request.action.requested_id();
-        let success = result.is_ok();
-        let (id, revision, message) = match result {
-            Ok(done) => {
-                if let Some(selected) = done.selected {
-                    if let Some(dialogue) = &mut p.actions.dialogue {
-                        dialogue.revoke();
-                    }
-                    session.inspected = match request.action {
-                        VehicleAction::Inspect { id } => id == selected.get(),
-                        VehicleAction::Operate { target, .. } => {
-                            session.inspected
-                                && session.selected == Some(selected)
-                                && target.id == selected.get()
-                        }
-                        _ => false,
-                    };
-                    session.selected = Some(selected);
-                } else {
-                    session.revoke();
-                }
-                (
-                    done.selected.map(VehicleId::get).or(requested),
-                    done.revision,
-                    done.message,
-                )
+        if result.as_ref().is_ok_and(|done| done.selected.is_some()) {
+            if let Some(dialogue) = &mut p.actions.dialogue {
+                dialogue.revoke();
             }
-            Err(message) => (requested, None, message),
-        };
-        session.reply = Some(VehicleResult {
-            request_id: request.request_id,
-            success,
-            id,
-            revision,
-            message: message.into(),
-        });
+        }
+        p.actions.garage.record(&request, result);
     }
 
     fn available_for_vehicle(&self, id: u32, p: &Player) -> Outcome<()> {
@@ -163,10 +163,7 @@ impl VoxelWorld {
             ));
         }
         let edit_after = self.tick.checked_add(6).ok_or("操作时间已耗尽。")?;
-        let prepared = self.prepare_vehicle(id, intent)?;
-        let done = self.commit_vehicle(id, prepared, &actors, edit_after)?;
-        self.survival_dirty = true;
-        Ok(done)
+        self.commit_vehicle(id, intent, &actors, edit_after)
     }
 
     /// Refresh only for this owner before publishing. The live gaze comes

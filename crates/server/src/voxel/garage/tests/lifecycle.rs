@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn replayed_inspection_cannot_restore_revoked_boarding_access() {
+    let (mut w, _a) = world();
+    assemble(&mut w);
+    let p = w.players.get_mut(&1).unwrap();
+    p.character.body.position = [37.5, 7., 32.2];
+    p.character.body.grounded = true;
+    let inspect_request = request(&w, 1, VehicleAction::Inspect { id: 1 });
+    run(&mut w, inspect_request, true);
+    assert!(w.players[&1].actions.garage.inspected);
+    w.players.get_mut(&1).unwrap().character.yaw = std::f32::consts::PI;
+    assert!(w.vehicle_cargo(1).is_none());
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
+    w.vehicle_command(1, inspect_request);
+    assert!(!w.players[&1].actions.garage.inspected);
+    assert!(w.vehicle_cargo(1).is_none());
+
+    let board = VehicleAction::Board { target: target(&w) };
+    let denied = request(&w, 1, board);
+    run(&mut w, denied, false);
+    let failure = w.vehicle_result(1).unwrap().clone();
+    assert_eq!(failure.message, "请先检查这辆车。");
+    w.vehicle_command(
+        1,
+        VehicleRequest {
+            request_id: denied.request_id,
+            ..inspect_request
+        },
+    );
+    assert_eq!(w.vehicle_result(1), Some(&failure));
+    assert!(w.vehicle_cargo(1).is_none());
+    inspect(&mut w, 1, true);
+    let retry = request(&w, 1, board);
+    run(&mut w, retry, true);
+    assert_eq!(vehicle(&w).driver, Some(1));
+    assert!(!w.players[&1].actions.garage.inspected);
+}
+
+#[test]
 fn bad_envelopes_closed_connections_and_unidentified_users_do_not_consume_ids() {
     let (mut w, rx) = world();
     place(&mut w);
