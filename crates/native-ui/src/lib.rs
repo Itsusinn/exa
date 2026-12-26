@@ -17,6 +17,7 @@ pub mod painter;
 mod pair;
 pub mod theme;
 pub mod utility;
+mod vitals;
 pub mod world_text;
 
 pub use egui;

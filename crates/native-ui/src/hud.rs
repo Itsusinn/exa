@@ -10,6 +10,7 @@ use exa_native_client::{
     Command, CommandError, Controller, Flow, Frame, Scope,
 };
 
+mod alerts;
 mod controls;
 mod display;
 mod goals;

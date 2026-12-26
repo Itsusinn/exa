@@ -1,6 +1,6 @@
 use super::{readings, Capture, Pass};
-use crate::icons;
 use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER, SURFACE};
+use crate::{icons, vitals};
 use egui::{pos2, vec2, Color32, Rect, Stroke, StrokeKind, Ui};
 use exa_protocol::HOTBAR_SLOTS;
 
@@ -17,6 +17,16 @@ pub(super) fn line(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
         size.min(rect.height() * 0.75),
         (rect.width() - 4.).max(1.),
     );
+}
+
+fn reading(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.into(), egui::FontId::proportional(size), tint)
+        .size()
+        .x;
+    let scale = ((rect.width() - 6.) / width).min(1.);
+    line(ui, rect, text, tint, size * scale);
 }
 
 fn row(rect: Rect, index: usize, count: usize) -> Rect {
@@ -82,52 +92,70 @@ impl Pass<'_, '_> {
         ui.painter().rect_filled(rect, 5, INK.gamma_multiply(0.94));
     }
 
-    fn hp(&self) -> (String, Vec<String>) {
+    fn hp(&self) -> String {
         let m = self.frame.world;
         let flight = if m.flying { "  飞行" } else { "" };
-        let warnings = readings::alerts(
-            m.hp,
-            m.survival.as_ref().map(|s| &s.needs),
-            self.now < self.hud.feedback.hurt_until,
-        );
-        (format!("HP {}/100{flight}", m.hp), warnings)
+        let mut hp = format!("HP {}/100{flight}", m.hp);
+        if let Some(n) = self.needs() {
+            let injury = vitals::injury(n);
+            if !injury.is_empty() {
+                hp.push_str(&format!("    {injury}"));
+            }
+        }
+        hp
     }
 
     pub(super) fn banner(&mut self, ui: &Ui) -> Rect {
         let mut area = ui.max_rect();
-        let (mut hp, alerts) = self.hp();
-        if let Some(r) = self
-            .frame
-            .world
-            .survival
-            .as_ref()
-            .and_then(|s| s.needs.rest)
-        {
+        let mut hp = self.hp();
+        let alerts = self.alerts();
+        if let Some(r) = self.needs().and_then(|n| n.rest) {
             hp.push_str(&format!("    短休 {} 秒", r.remaining_seconds));
         }
-        let split = area.width() < 560. && !alerts.is_empty();
-        let rect = centered(area, area.top() + 4., 760., if split { 48. } else { 30. });
+        // Measure the actual font. Reserve distinct rows before laying out any panel.
+        let mut lines = vec![(
+            &hp,
+            if self.frame.world.hp <= 30 {
+                DANGER
+            } else {
+                PAPER
+            },
+        )];
+        lines.extend(alerts.iter().map(|a| (&a.text, a.color)));
+        let width = area.width().min(820.);
+        let widths: Vec<_> = lines
+            .iter()
+            .map(|(text, color)| {
+                ui.painter()
+                    .layout_no_wrap((*text).clone(), egui::FontId::proportional(15.), *color)
+                    .size()
+                    .x
+                    + 16.
+            })
+            .collect();
+        let total = widths.iter().sum::<f32>();
+        let split = total > width;
+        let height = if split { 24. * lines.len() as f32 } else { 30. };
+        let rect = centered(area, area.top() + 4., width, height);
         self.plate(ui, rect);
-        let color = if alerts.is_empty() { PAPER } else { DANGER };
-        let warnings = alerts.join("    ");
-        let tip = self.goal_tip().filter(|_| {
-            alerts.is_empty()
-                && rect.width() >= 340.
-                && self
-                    .frame
-                    .world
-                    .survival
-                    .as_ref()
-                    .is_some_and(|s| s.needs.rest.is_none())
-        });
-        if split {
-            line(ui, row(rect, 0, 2), &hp, color, 16.);
-            line(ui, row(rect, 1, 2), &warnings, color, 15.);
-        } else if let Some(tip) = tip {
-            let size = (rect.width() / 34.).min(15.);
+        if let Some(tip) = self.goal_tip().filter(|_| {
+            alerts.is_empty() && width >= 340. && self.needs().is_some_and(|n| n.rest.is_none())
+        }) {
+            let size = (width / 34.).min(15.);
             line(ui, rect, &format!("{hp}    开局 · {tip}"), PAPER, size);
         } else {
-            line(ui, rect, &format!("{hp}    {warnings}"), color, 16.);
+            let mut x = rect.center().x - total * 0.5;
+            for (i, (text, color)) in lines.iter().enumerate() {
+                let cell = if split {
+                    row(rect, i, lines.len())
+                } else {
+                    let cell =
+                        Rect::from_min_size(pos2(x, rect.top()), vec2(widths[i], rect.height()));
+                    x += widths[i];
+                    cell
+                };
+                reading(ui, cell, text, *color, 15.);
+            }
         }
         area.min.y = rect.bottom() + 4.;
         area
@@ -164,7 +192,7 @@ impl Pass<'_, '_> {
         self.plate(ui, heading);
         line(ui, heading, &readings::heading(self.frame), PAPER, 16.);
         let vitals = if wide {
-            let h = if m.survival.is_some() { 158. } else { 76. };
+            let h = if self.needs().is_some() { 158. } else { 76. };
             Rect::from_min_size(area.left_bottom() - vec2(0., h), vec2(260., h))
         } else {
             centered(area, heading.bottom() + 4., 560., 78. * unit)
@@ -295,43 +323,71 @@ impl Pass<'_, '_> {
         }
     }
 
-    fn vitals(&mut self, ui: &Ui, rect: Rect, wide: bool) {
+    fn vitals(&mut self, ui: &Ui, mut rect: Rect, wide: bool) {
+        let hp = self.hp();
+        let alerts = self.alerts();
+        let stacked = wide && self.needs().is_some();
+        let rows = if stacked { 1 + alerts.len() } else { 3 };
+        if stacked {
+            rect.min.y += 25. * (3 - rows) as f32;
+        }
         self.plate(ui, rect);
-        let (hp, alerts) = self.hp();
         let m = self.frame.world;
         let critical = m.hp <= 30;
-        let color = if alerts.is_empty() { PAPER } else { DANGER };
+        let color = if critical { DANGER } else { PAPER };
         let mut left = rect.shrink(4.);
         let mut right = left;
-        if let Some(s) = &m.survival {
-            let n = &s.needs;
+        if let Some(n) = self.needs() {
             if wide {
-                left.max.y = rect.center().y;
+                left.max.y = right.bottom() - 75.;
                 right.min.y = left.bottom();
             } else {
                 left.max.x = rect.center().x - 6.;
                 right.min.x = rect.center().x;
             }
-            let food = format!(
-                "饱食 {:.1}%    水分 {:.1}%",
-                n.food as f32 / 100.,
-                n.water as f32 / 100.
+            let mut food = row(right, 0, 3);
+            let mut water = food;
+            food.max.x = right.center().x - 4.;
+            water.min.x = right.center().x + 4.;
+            for (cell, label, value) in [(food, "饱食", n.food), (water, "水分", n.water)] {
+                let (_, tint) = vitals::supply(value);
+                let mut bar = cell;
+                bar.min.y = cell.bottom() - 3.;
+                bar.max.y -= 1.;
+                ui.painter().rect_filled(bar, 1, BORDER);
+                bar.max.x = bar.left() + bar.width() * f32::from(value) / 10000.;
+                ui.painter()
+                    .rect_filled(bar, 1, if tint == PAPER { MUTED } else { tint });
+                let mut text = cell;
+                text.max.y = bar.top();
+                reading(
+                    ui,
+                    text,
+                    &format!("{label} {}", vitals::percent(value)),
+                    tint,
+                    14.,
+                );
+            }
+            reading(
+                ui,
+                row(right, 1, 3),
+                &self.rest(n),
+                vitals::fatigue(n.fatigue).1,
+                14.,
             );
-            line(ui, row(right, 0, 3), &food, PAPER, 15.);
-            line(ui, row(right, 1, 3), &readings::rest(m.hp, n), PAPER, 14.);
-            line(ui, row(right, 2, 3), &readings::thermal(n), PAPER, 15.);
+            reading(ui, row(right, 2, 3), &readings::thermal(n), PAPER, 15.);
         }
-        let mut bar = row(left, 0, 3);
+        let mut bar = row(left, 0, rows);
         bar.min.y = bar.max.y - 3.;
         ui.painter().rect_filled(bar, 1, BORDER);
         bar.max.x = bar.left() + bar.width() * m.hp.clamp(0, 100) as f32 / 100.;
         ui.painter()
             .rect_filled(bar, 1, if critical { DANGER } else { GOOD });
-        let mut number = row(left, 0, 3);
+        let mut number = row(left, 0, rows);
         number.max.y -= 3.;
-        line(ui, number, &hp, color, 16.);
-        for (i, text) in alerts.iter().enumerate() {
-            line(ui, row(left, i + 1, 3), text, DANGER, 15.);
+        reading(ui, number, &hp, color, 16.);
+        for (i, alert) in alerts.iter().enumerate() {
+            reading(ui, row(left, i + 1, rows), &alert.text, alert.color, 15.);
         }
     }
 

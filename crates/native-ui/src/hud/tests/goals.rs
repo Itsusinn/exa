@@ -102,6 +102,9 @@ fn start_success_rejection_and_interruption_never_award_boards() {
     });
     d.idle();
     assert!(d.labels.contains("站稳等候") && d.labels.contains("开局目标 3/4"));
+    d.world.survival.as_mut().unwrap().needs.fatigue = 6000;
+    assert_eq!(d.alerts(), ["近战变慢 · 先结束制作"]);
+    d.world.survival.as_mut().unwrap().needs.fatigue = 0;
     craft_state(&mut d).active = None;
     for status in [
         CraftStatus::Interrupted,

@@ -1,7 +1,8 @@
 use super::{Choice, Control, Pass};
 use crate::theme::{ACCENT, BORDER, DANGER, GOOD, HOVER, MUTED, PAPER, SURFACE};
+use crate::vitals;
 use egui::{vec2, Button, ProgressBar, RichText, Stroke, Ui};
-use exa_protocol::{BodyPart, Cold, NeedsView, Shelter, Wound, DRESSING_TICKS};
+use exa_protocol::{BodyPart, Cold, NeedsView, Shelter, Wound, DRESSING_TICKS, TICKS_PER_SECOND};
 
 fn name(part: BodyPart) -> &'static str {
     ["头部", "躯干", "左臂", "右臂", "左腿", "右腿"][part as usize]
@@ -39,8 +40,8 @@ pub(super) fn climate(n: &NeedsView) -> String {
     let cold = match t.cold {
         Cold::Normal => "体温正常",
         Cold::Chilly => "寒冷减慢回血",
-        Cold::Hypothermia => "失温暂停回血",
-        Cold::Severe => "严重失温，暂停回血",
+        Cold::Hypothermia => "失温暂停回血，近战变慢",
+        Cold::Severe => "严重失温，暂停回血，近战变慢",
     };
     let mut text = format!(
         "体温 {:.2}°C（{:+.2}°C/秒）    {cold}    ·    {shelter}",
@@ -58,6 +59,10 @@ pub(super) fn climate(n: &NeedsView) -> String {
             text.push_str(label);
         }
     }
+    if t.cold != Cold::Normal || t.change < 0 {
+        text.push_str("    ·    ");
+        text.push_str(vitals::warmth(t));
+    }
     text
 }
 
@@ -68,14 +73,28 @@ impl Pass<'_> {
             return;
         };
         let n = body.needs;
-        ui.label(format!(
-            "饱食 {:.1}%    水分 {:.1}%    疲劳 {:.1}%    近战间隔 {:.2} 秒",
-            f32::from(n.food) / 100.,
-            f32::from(n.water) / 100.,
-            f32::from(n.fatigue) / 100.,
-            f32::from(n.melee_ticks) / 30.
-        ));
+        ui.horizontal_wrapped(|ui| {
+            for (label, value) in [("饱食", n.food), ("水分", n.water)] {
+                let (state, tint) = vitals::supply(value);
+                ui.colored_label(tint, format!("{label} {} {state}", vitals::percent(value)));
+            }
+            let (state, tint) = vitals::fatigue(n.fatigue);
+            ui.colored_label(tint, format!("疲劳 {} {state}", vitals::percent(n.fatigue)));
+            ui.label(format!(
+                "近战间隔 {:.2} 秒",
+                f32::from(n.melee_ticks) / TICKS_PER_SECOND as f32
+            ));
+        });
         ui.label(climate(n));
+        if let Some(reason) = vitals::care_blocker(&self.frame) {
+            ui.colored_label(ACCENT, format!("包扎或短休前，请{reason}。"));
+        } else if let Some(steps) = vitals::healing(n) {
+            ui.colored_label(ACCENT, format!("短休可减疲劳。恢复生命和伤势还需{steps}。"));
+        } else if n.rest.is_none()
+            && (self.frame.world.hp < 100 || n.wounds.iter().any(|w| w.damage > 0))
+        {
+            ui.colored_label(GOOD, "恢复条件已满足，站稳后点「开始短休」恢复生命和伤势。");
+        }
         for (cause, seconds) in [("饥渴", n.damage_in), ("失温", n.thermal.damage_in)] {
             if seconds > 0 {
                 ui.colored_label(DANGER, format!("{cause}将在 {seconds} 秒后扣血"));
@@ -99,7 +118,7 @@ impl Pass<'_> {
             ui.label(format!(
                 "正在包扎{}    还需 {:.1} 秒",
                 name(d.part),
-                f32::from(d.remaining) / 30.
+                f32::from(d.remaining) / TICKS_PER_SECOND as f32
             ));
             ui.add(
                 ProgressBar::new(1. - f32::from(d.remaining) / f32::from(DRESSING_TICKS))
@@ -114,15 +133,26 @@ impl Pass<'_> {
                     slot + 1
                 ));
             } else {
-                ui.colored_label(ACCENT, "没有绷带，可在出生区领取补给。");
+                let source = if n.near_spawn && n.claim_in == 0 && !vitals::driving(&self.frame) {
+                    "没有绷带，点「领取应急补给」。"
+                } else {
+                    "没有绷带，可用石刀和布料制作，或寻找诊所药箱。"
+                };
+                ui.colored_label(ACCENT, source);
             }
             format!("包扎{}  Enter", name(body.selected))
         };
         if let Some(r) = n.rest {
             let healing = if r.healing_blocked {
                 "暂停回血".into()
-            } else {
+            } else if r.heal_in >= r.remaining_seconds {
+                "短休即将结束".into()
+            } else if self.frame.world.hp < 100 {
                 format!("{} 秒后恢复生命", r.heal_in)
+            } else if n.wounds.iter().any(|w| w.damage > 0) {
+                format!("{} 秒后恢复伤势", r.heal_in)
+            } else {
+                "生命已满".into()
             };
             ui.colored_label(
                 GOOD,
@@ -158,7 +188,7 @@ impl Pass<'_> {
         );
         ui.colored_label(
             MUTED,
-            "止血后短休恢复伤势。食水均需超过 60%，体温至少 35°C。",
+            "止血后短休恢复伤势。食水均需超过 60%，体温至少 35°C。疲劳达 60% 和 90% 时近战变慢。",
         );
     }
 

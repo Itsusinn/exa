@@ -304,6 +304,7 @@ fn craft_confirmation_tracks_inventory_and_focus() {
 #[ignore = "requires isolated Vulkan hardware, CJK fonts and IPv4 TLS QUIC loopback"]
 fn opening_goals_pixels() -> anyhow::Result<()> {
     use crate::{painter::Probe, theme};
+    use exa_client::session::Model;
     let mut probe = pollster::block_on(Probe::isolated("goals"))?;
     let ctx = Context::default();
     theme::fonts::install_for_test(&ctx)?;
@@ -312,7 +313,8 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
                        panel: Panel,
                        name: &str,
                        size: [u32; 2],
-                       expected: &str|
+                       expected: &str,
+                       fixture: Option<&Model>|
      -> anyhow::Result<()> {
         let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -322,26 +324,51 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             focused: true,
             ..Default::default()
         };
-        let frame = d.game.frame();
+        let mut frame = d.game.frame();
+        if let Some(world) = fixture {
+            frame.world = world;
+        }
+        let mut inventory = crate::inventory::State::default();
+        let mut bag =
+            (panel == Panel::Inventory).then(|| inventory.begin(&d.game, panel, &mut raw, false));
         let mut page = Crafting::default();
         let mut craft = (panel == Panel::Craft).then(|| page.begin(&d.game, &mut raw, false));
         let view = hud::View::new(&d.game, panel, &d.settings);
         let mut pass = d.hud.begin(&ctx, &frame, &mut raw, view);
         let mut output = d.menu.run_with(&ctx, raw, &frame, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0, theme::SURFACE);
-            if let (Some(body), Some(craft)) = (pass.show(ui), &mut craft) {
-                craft.show(ui, body);
+            if let Some(body) = pass.show(ui) {
+                if let Some(craft) = &mut craft {
+                    craft.show(ui, body);
+                }
+                if let Some(bag) = &mut bag {
+                    bag.show(ui, body);
+                }
             }
         });
         assert!(!pass.finish(&ctx).consumed);
         if let Some(craft) = craft {
             assert!(craft.finish(&ctx).request.is_none());
         }
-        let visible = output.full.shapes.iter().any(|s| {
-            matches!(&s.shape, egui::Shape::Text(t)
+        if let Some(bag) = bag {
+            assert!(bag.finish().request.is_none());
+        }
+        let visible = |expected: &str| {
+            output.full.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t)
             if t.galley.text().contains(expected) && !t.galley.elided
                 && s.clip_rect.expand(0.51).contains_rect(t.galley.rect.translate(t.pos.to_vec2())))
-        });
+            })
+        };
+        let mut ok = visible(expected);
+        if fixture.is_some() {
+            ok &= visible("失温 · 2 秒后扣血 · 找庇护") && visible("2 处流血 · 最高 3 级");
+            ok &= match panel {
+                Panel::Inventory => !visible("开局") && visible("随身物品"),
+                Panel::Craft => !visible("开局") && visible("随身制作"),
+                _ => visible("开局") && visible("水分 0.01%"),
+            };
+        }
         probe.capture(
             &ctx,
             &mut output.full,
@@ -349,12 +376,26 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             size,
             wgpu::TextureFormat::Rgba8UnormSrgb,
         )?;
-        anyhow::ensure!(visible, "Missing or clipped goal in {name}");
+        anyhow::ensure!(ok, "Missing or clipped HUD text in {name}");
         Ok(())
     };
-    capture(&mut d, Panel::None, "spawn", [1280, 800], "开局目标 0/4")?;
+    capture(
+        &mut d,
+        Panel::None,
+        "spawn",
+        [1280, 800],
+        "开局目标 0/4",
+        None,
+    )?;
     harvest(&mut d.game);
-    capture(&mut d, Panel::None, "pine", [800, 500], "按 Tab 打开背包")?;
+    capture(
+        &mut d,
+        Panel::None,
+        "pine",
+        [800, 500],
+        "按 Tab 打开背包",
+        None,
+    )?;
     d.open_craft();
     capture(
         &mut d,
@@ -362,18 +403,68 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         "recipe",
         [1280, 800],
         "选「木板 ×4 · 松木」",
+        None,
     )?;
     let start = d.prepare_plank();
     d.submit(Button::Confirm(start));
     let id = d.game.craft_state().pending_id.unwrap();
     let _ = d.game.set_ui(controller::Ui::default());
-    capture(&mut d, Panel::None, "pending", [800, 500], "等待制作")?;
+    capture(&mut d, Panel::None, "pending", [800, 500], "等待制作", None)?;
     receipt(&mut d.game, id, Event::Started);
-    capture(&mut d, Panel::None, "working", [1280, 800], "站稳等候")?;
+    capture(
+        &mut d,
+        Panel::None,
+        "working",
+        [1280, 800],
+        "站稳等候",
+        None,
+    )?;
     receipt(&mut d.game, id, Event::Completed);
     assert_eq!((count(&d.game, PINE), count(&d.game, "exa:plank")), (0, 4));
-    capture(&mut d, Panel::None, "done", [1280, 800], "开局目标 4/4")?;
-    capture(&mut d, Panel::None, "narrow", [430, 370], "下一步")?;
+    capture(
+        &mut d,
+        Panel::None,
+        "done",
+        [1280, 800],
+        "开局目标 4/4",
+        None,
+    )?;
+    capture(&mut d, Panel::None, "narrow", [430, 370], "下一步", None)?;
+    // Overlay a read-only risk fixture on the live panels without mutating the session.
+    let source = d.game.frame().world;
+    let mut risk = Model::default();
+    risk.ready = true;
+    risk.player_id = source.player_id;
+    risk.calendar = source.calendar;
+    risk.item_registry = source.item_registry.clone();
+    risk.inventory = source.inventory.clone();
+    risk.survival = source.survival.clone();
+    risk.hp = 2;
+    let n = &mut risk.survival.as_mut().unwrap().needs;
+    n.water = 1;
+    n.food = 6001;
+    n.fatigue = 9100;
+    n.melee_ticks = 30;
+    n.thermal.shelter = exa_protocol::Shelter::Open;
+    n.thermal.temperature = 3299;
+    n.thermal.change = -2;
+    n.thermal.cold = exa_protocol::Cold::Severe;
+    n.thermal.damage_in = 2;
+    n.wounds[1].damage = 64;
+    n.wounds[1].bleeding = 3;
+    n.wounds[4].damage = 16;
+    n.wounds[4].bleeding = 1;
+    for (panel, name, expected) in [
+        (Panel::None, "risk-hud", "流血 · Tab → 身体 B"),
+        (Panel::Inventory, "risk-bag", "流血 · B 身体 → 包扎"),
+        (Panel::Craft, "risk-craft", "流血 · C 返回背包 → B"),
+    ] {
+        let _ = d.game.set_ui(controller::Ui {
+            panel,
+            ..Default::default()
+        });
+        capture(&mut d, panel, name, [430, 370], expected, Some(&risk))?;
+    }
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

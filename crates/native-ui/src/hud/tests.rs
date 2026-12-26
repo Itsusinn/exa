@@ -18,6 +18,7 @@ use std::{
 };
 
 mod goals;
+mod risks;
 mod scales;
 
 struct Driver {
@@ -681,7 +682,9 @@ fn demo_journal_is_read_only_and_hud_does_not_capture() {
 
 #[test]
 fn danger_order_temperature_and_recovery_follow_owner() {
+    let mut d = Driver::new();
     let mut n = NeedsView {
+        food: 7200,
         water: 0,
         damage_in: 5,
         ..Default::default()
@@ -698,17 +701,20 @@ fn danger_order_temperature_and_recovery_follow_owner() {
         healing_blocked: true,
         heal_in: 0,
     });
+    d.world.hp = 1;
+    d.world.survival.as_mut().unwrap().needs = n.clone();
     assert!(
-        readings::alerts(1, Some(&n), false) == ["失温 · 1 秒后扣血", "流血 · Tab → 身体"],
+        d.alerts() == ["失温 · 1 秒后扣血 · 留在庇护处", "流血 · 先结束短休"],
         "Wrong cold and bleeding alert order"
     );
-    n.damage_in = 1;
+    d.world.survival.as_mut().unwrap().needs.damage_in = 1;
     assert!(
-        readings::alerts(1, Some(&n), false)[0].starts_with("脱水"),
+        d.alerts()[0].starts_with("脱水"),
         "Expected dehydration first"
     );
+    d.world.hp = 30;
     assert!(
-        readings::alerts(30, Some(&n), false) == ["流血 · Tab → 身体", "生命垂危"],
+        d.alerts() == ["流血 · 先结束短休", "生命垂危"],
         "Wrong bleeding and low health alert order"
     );
     assert!(
@@ -717,8 +723,9 @@ fn danger_order_temperature_and_recovery_follow_owner() {
     );
     n.thermal.change = 1;
     assert!(readings::thermal(&n).contains('↑'));
+    d.idle();
     assert!(
-        readings::rest(30, &n).contains("暂停回血"),
+        d.labels.contains("暂停回血"),
         "Missing recovery pause notice"
     );
 }

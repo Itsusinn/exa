@@ -136,68 +136,6 @@ pub(super) fn heading(f: &Frame<'_>) -> String {
     label
 }
 
-pub(super) fn alerts(hp: i32, needs: Option<&NeedsView>, hurt: bool) -> Vec<String> {
-    let mut rows = Vec::new();
-    let Some(n) = needs else {
-        if hp <= 30 {
-            rows.push("生命垂危".into());
-        } else if hurt {
-            rows.push("受伤".into());
-        }
-        return rows;
-    };
-    let t = n.thermal;
-    let depletion = if n.water == 0 { "脱水" } else { "饥饿" };
-    let mut food = (n.damage_in > 0).then(|| format!("{depletion} · {} 秒后扣血", n.damage_in));
-    let mut cold = (t.damage_in > 0).then(|| format!("失温 · {} 秒后扣血", t.damage_in));
-    if hp <= 2 {
-        if cold.is_some() && (food.is_none() || t.damage_in < n.damage_in) {
-            rows.extend(cold.take());
-        } else {
-            rows.extend(food.take());
-        }
-    }
-    let bleeding = n.wounds.iter().any(|w| w.bleeding > 0);
-    if bleeding {
-        rows.push(match n.dressing {
-            Some(d) => format!(
-                "流血 · 包扎 {:.1} 秒",
-                d.remaining as f32 / TICKS_PER_SECOND as f32
-            ),
-            None => "流血 · Tab → 身体".into(),
-        });
-    }
-    if hp <= 30 {
-        rows.push("生命垂危".into());
-    }
-    rows.extend(cold);
-    rows.extend(food);
-    if (1..=2000).contains(&n.water) {
-        rows.push(format!("水分 {:.2}%", n.water as f32 / 100.));
-    }
-    if matches!(t.cold, Cold::Hypothermia | Cold::Severe) && t.damage_in == 0 {
-        rows.push("失温 · 寻找庇护".into());
-    }
-    if !bleeding {
-        if n.wounds.iter().any(|w| w.damage > 0) {
-            rows.push("伤势 · Z 短休".into());
-        } else if hurt {
-            rows.push("受伤".into());
-        }
-    }
-    if (2001..=6000).contains(&n.water) {
-        rows.push("口渴".into());
-    }
-    if (1..=6000).contains(&n.food) {
-        rows.push("饥饿".into());
-    }
-    if n.fatigue >= 6000 {
-        rows.push("疲劳".into());
-    }
-    rows.truncate(2);
-    rows
-}
-
 pub(super) fn thermal(n: &NeedsView) -> String {
     let t = n.thermal;
     let trend = match t.change.signum() {
@@ -223,20 +161,6 @@ pub(super) fn thermal(n: &NeedsView) -> String {
     )
 }
 
-pub(super) fn rest(hp: i32, n: &NeedsView) -> String {
-    if let Some(r) = n.rest {
-        let mut text = format!("短休 {} 秒   Z 结束", r.remaining_seconds);
-        if r.healing_blocked {
-            text.push_str(" · 暂停回血");
-        } else if hp < 100 {
-            text.push_str(&format!(" · {} 秒后回血", r.heal_in));
-        }
-        text
-    } else {
-        format!("疲劳 {:.1}%    Z 短休", n.fatigue as f32 / 100.)
-    }
-}
-
 pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     if frame.demo || !frame.connected {
         return String::new();
@@ -245,11 +169,7 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
         return hint.text.into();
     }
     let m = frame.world;
-    if m.online()
-        .and_then(|o| o.scene())
-        .and_then(|s| s.driven_by(m.player_id))
-        .is_some()
-    {
+    if crate::vitals::driving(frame) {
         return "驾驶中    W / S 前进或倒车    A / D 转向    V 停稳后下车".into();
     }
     let name = |block| {

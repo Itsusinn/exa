@@ -104,7 +104,9 @@ fn treatment(r: &mut Run) -> Result<()> {
     ensure!(r.c.ui.world.ui.panel == Panel::Body);
     let view = r.frame()?;
     ensure!(
-        view.above("HP ", "身体状况") && view.has("流血 · Tab") && view.has("优先使用随身第 9 格"),
+        view.above("HP ", "身体状况")
+            && view.has("流血 · 选伤处按 Enter 包扎")
+            && view.has("优先使用随身第 9 格"),
         "Missing triage banner or bandage count"
     );
     for part in ["头部", "躯干", "左臂", "右臂", "左腿", "右腿"] {

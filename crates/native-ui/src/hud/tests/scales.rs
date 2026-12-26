@@ -111,7 +111,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
             "生命垂危",
             "失温 · 5 秒后扣血",
             "32.99°C ↓ 严重失温",
-            "短休 158 秒   Z 结束 · 暂停回血",
+            "短休 158 秒 · 暂停回血",
             "撬棍  ·  耐久 1/60",
         ] {
             visible(out, text);
@@ -138,7 +138,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
     n.thermal.shelter = Shelter::Enclosed;
     let _ = d.layout(vec![], None, |out| {
         visible(out, "35.50°C ↑ 寒冷  庇护");
-        visible(out, "脱水 · 60 秒后扣血");
+        visible(out, "脱水且饥饿 · 60 秒后扣血");
         assert!(out.shapes.iter().any(|s| {
             matches!(&s.shape, Shape::Circle(c) if c.fill == PAPER
                 && c.center.distance(center) < 0.1)
@@ -152,16 +152,28 @@ fn check(d: &mut Driver, clock: WorldClock) {
         w.bleeding = 3;
         w.damage = 100;
     }
-    for panel in [
-        Panel::Inventory,
-        Panel::Body,
-        Panel::RequestingChest,
-        Panel::Chest,
-        Panel::Inspection,
+    s.needs.rest = None;
+    d.world.inventory.slots[8] = Some(InventoryEntry {
+        item_id: exa_protocol::BANDAGE.into(),
+        quantity: 1,
+        instance: None,
+    });
+    for (panel, step) in [
+        (Panel::Inventory, "B 身体 → 包扎"),
+        (Panel::Body, "选伤处按 Enter 包扎"),
+        (Panel::Craft, "C 返回背包 → B"),
+        (Panel::RequestingChest, "到身体页包扎"),
+        (Panel::Chest, "到身体页包扎"),
+        (Panel::Inspection, "到身体页包扎"),
     ] {
         d.panel = panel;
         let _ = d.layout(vec![], None, |out| {
-            for text in ["HP 1/100", "失温 · 1 秒后扣血", "流血 · Tab → 身体"] {
+            for text in [
+                "HP 1/100",
+                "失温 · 1 秒后扣血",
+                step,
+                "6 处流血 · 最高 3 级",
+            ] {
                 visible(out, text);
             }
             assert!(!out
@@ -233,6 +245,42 @@ fn narrow_shortcuts_keep_full_names_and_cost() {
             let rect = visible(out, "左键采集白桦原木");
             assert_eq!(rect, visible(out, "右键放置白桦树叶（消耗 1）"));
         });
+    }
+}
+
+#[test]
+#[ignore = "requires a system CJK font"]
+fn narrow_warnings_fit_before_goals_and_panels() {
+    let mut d = Driver::new();
+    theme::fonts::install_for_test(&d.ctx).unwrap();
+    d.pixels = [430, 370];
+    d.settings.scale = UiScale::Percent125;
+    critical(&mut d, WorldClock::default());
+    d.world.hp = 2;
+    d.world.flying = false;
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.damage_in = 1;
+    n.thermal.shelter = Shelter::Enclosed;
+    for dpi in [1., 1.25] {
+        d.dpi = dpi;
+        for panel in [Panel::None, Panel::Inventory, Panel::Craft] {
+            d.panel = panel;
+            let _ = d.layout(vec![], None, |out| {
+                visible(out, "HP 2/100");
+                visible(out, "脱水且饥饿 · 1 秒后扣血 · 补水并进食");
+                visible(out, "生命垂危");
+                if panel == Panel::None {
+                    visible(out, "短休 158 秒 · 暂停回血");
+                    visible(out, "饱食 0.00%");
+                    visible(out, "水分 0.00%");
+                    visible(out, "32.99°C ↓ 严重失温");
+                }
+            });
+            if panel != Panel::None {
+                assert!(!d.labels.contains("开局"));
+                assert!(d.content.unwrap().top() > d.hud.regions[0].bottom());
+            }
+        }
     }
 }
 
