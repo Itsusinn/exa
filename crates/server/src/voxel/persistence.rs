@@ -73,7 +73,7 @@ impl VoxelWorld {
                 item.instance = restore(&mut item.item_id, item.quantity)?;
             }
         }
-        self.ground.try_for_each_mut(|item| {
+        self.ground.restore_instances(|item| {
             anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
             item.instance = restore(&mut item.item_id, 1)?;
             Ok(())

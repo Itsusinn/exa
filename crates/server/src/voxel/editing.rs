@@ -1,5 +1,5 @@
 use super::*;
-use exa_simulation::{inventory::insert, targeting::target_block};
+use exa_simulation::{equipment::Footprint, inventory::insert, targeting::target_block};
 
 impl VoxelWorld {
     pub fn edit_block(&mut self, id: u32, command: BlockEdit) {
@@ -99,11 +99,7 @@ impl VoxelWorld {
                 "不能在玩家或角色身体内放置方块。"
             );
             anyhow::ensure!(
-                !self
-                    .ground
-                    .items()
-                    .iter()
-                    .any(|item| item.position.map(|v| v.floor() as i32) == position),
+                !self.ground.occupies(Footprint::cell(position)),
                 "请先拾取放置位置的物品。"
             );
             item.quantity -= 1;

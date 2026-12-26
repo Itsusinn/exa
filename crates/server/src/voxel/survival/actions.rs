@@ -6,6 +6,7 @@ use exa_simulation::targeting::frontier::Obstacles;
 mod tests;
 
 type Point = [f32; 3];
+const PICKUP_REACH: u16 = 2;
 
 enum Pickup {
     Remains([i32; 2], u64),
@@ -80,7 +81,7 @@ impl VoxelWorld {
     fn can_pick_up(&self, view: Obstacles<'_>, pos: Point, target: Point) -> bool {
         let from = [pos[0], pos[1] + 0.5, pos[2]];
         let to = [target[0], target[1] + 0.2, target[2]];
-        distance(pos, target) < 2.0
+        distance(pos, target) < f32::from(PICKUP_REACH)
             && !view.blocks_line(from, to)
             && clear_line_grid(from, to, &self.terrain)
     }
@@ -98,9 +99,9 @@ impl VoxelWorld {
     fn pickup_target(&self, view: Obstacles<'_>, pos: Point) -> Option<Pickup> {
         self.first_remains(view, pos).or_else(|| {
             self.ground
-                .items()
-                .iter()
-                .position(|item| self.can_pick_up(view, pos, item.position))
+                .first_near(pos, PICKUP_REACH, |target| {
+                    self.can_pick_up(view, pos, target)
+                })
                 .map(Pickup::Ground)
         })
     }

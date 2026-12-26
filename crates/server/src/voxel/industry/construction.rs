@@ -200,11 +200,7 @@ impl VoxelWorld {
             }
         );
         anyhow::ensure!(
-            !self
-                .ground
-                .items()
-                .iter()
-                .any(|item| footprint.contains(item.position.map(|v| v.floor() as i32))),
+            !self.ground.occupies(footprint),
             match action {
                 Construction::Place => "请先拾取设备占用位置的物品。",
                 Construction::LayPipe => "请先拾取管路位置的物品。",

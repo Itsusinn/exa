@@ -3,18 +3,25 @@ use crate::voxel::ownership;
 use anyhow::Result;
 use exa_model::PlayerInventory;
 use exa_protocol::GroundItem3d;
+use std::sync::OnceLock;
+
+mod cells;
+
+#[cfg(test)]
+mod spatial_tests;
 
 #[derive(Debug, Default)]
 pub(in crate::voxel) struct GroundStore {
     items: Vec<GroundItem3d>,
     removed: Vec<u32>,
+    cells: OnceLock<cells::Cells>,
 }
 
 impl GroundStore {
     pub(in crate::voxel) fn with_items(items: Vec<GroundItem3d>) -> Self {
         Self {
             items,
-            removed: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -32,15 +39,19 @@ impl GroundStore {
     }
 
     pub(in crate::voxel) fn replace_items(&mut self, items: Vec<GroundItem3d>) {
+        self.cells.take();
         self.items = items;
     }
-    pub(in crate::voxel) fn try_for_each_mut<E>(
+    pub(in crate::voxel) fn restore_instances<E>(
         &mut self,
         mut f: impl FnMut(&mut GroundItem3d) -> Result<(), E>,
     ) -> Result<(), E> {
+        self.cells.take();
         for item in &mut self.items {
             f(item)?;
         }
+        // Pay for sorting a large archive during restore, before the first tick.
+        let _ = self.local_index();
         Ok(())
     }
     pub(in crate::voxel) fn begin_step(&mut self) {
@@ -58,6 +69,7 @@ impl GroundStore {
         let result = ownership::pickup(inventory, &mut self.items, index, limit)
             .map_err(anyhow::Error::msg)?;
         if let Some(item) = &result {
+            self.remove_from_index(item, index);
             self.removed.push(item.id);
         }
         Ok(result)
@@ -69,6 +81,7 @@ impl GroundStore {
     }
     #[cfg(test)]
     pub(in crate::voxel) fn items_for_test_mut(&mut self) -> &mut Vec<GroundItem3d> {
+        self.cells.take();
         &mut self.items
     }
 }
