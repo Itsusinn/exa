@@ -33,7 +33,7 @@ pub mod palette;
 #[path = "../crates/simulation/src/grid/section.rs"]
 pub mod section;
 pub use input::*;
-#[path = "../crates/client-core/src/voxel/inputs.rs"]
+#[path = "../crates/client-state/src/voxel/inputs.rs"]
 pub mod client_inputs;
 #[path = "../crates/server/src/voxel/inputs.rs"]
 pub mod server_inputs;

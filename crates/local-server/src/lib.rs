@@ -1,6 +1,6 @@
 //! An owned loopback authority. All disk/network work stays off the host thread.
 use anyhow::{Context, Result};
-use exa_client::local_server::{LocalEvent, LocalServer, NoSpawnLand};
+use exa_client_session::local_server::{LocalEvent, LocalServer, NoSpawnLand};
 use exa_protocol::GameMode;
 use exa_server::{network, voxel::VoxelWorld};
 use std::path::PathBuf;

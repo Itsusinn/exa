@@ -106,7 +106,7 @@ test:
 
 # Run the multi-client QUIC integration tests separately
 test-multiplayer:
-    cargo test -p exa-client --test multiplayer --jobs 2
+    cargo test -p exa-client-session --test multiplayer --jobs 2
 
 # Generate workspace API docs without dependency docs
 doc:

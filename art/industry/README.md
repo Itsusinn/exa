@@ -3,7 +3,7 @@
 本项目原创模型，沿用仓库 MIT 许可；无第三方模型、纹理或外部下载依赖。使用 Blender **5.2.3 LTS** 制作。
 
 - `chemical_equipment.blend`：可编辑源文件。`Chemical Equipment Library` 场景保存 15 个命名组件；`Equipment Overview` 场景是共享组件网格的展示排布，不是游戏世界布局。
-- `../../assets/industry/chemical_equipment.glb`：游戏使用的 glTF 2.0 二进制资源，含网格和 PBR 材质，由 `native-renderer` 编译时嵌入，无需安装 Blender。
+- `../../assets/industry/chemical_equipment.glb`：游戏使用的 glTF 2.0 二进制资源，含网格和 PBR 材质，由 `renderer` 编译时嵌入，无需安装 Blender。
 
 覆盖常压罐、密闭罐、直管/两口弯管、泵、阀、双流换热器、单管架、三口蒸馏塔、五口回流蒸馏塔、冷凝器、再沸器和三通。设备的机械细节与仪表刻面仅用于外观，不代表新增过程功能或实时仪表读数。
 
@@ -31,11 +31,11 @@
 | `heat_exchanger` | 2×1×3 格板式换热器主体，橙/蓝两条独立流道 |
 | `condenser` / `reboiler` | 3×2×3 格卧式壳体、端盖、鞍座和内部连接外观 |
 
-法兰和外部短管按 Rust 返回的端口放置。当前[原生装配](../../crates/native-renderer/README.md#工业设备装配)与权威服共用设备几何。可变罐径/塔高仅缩放壳体、封头和环，法兰、螺栓、梯段保持独立尺寸。梯子/表盘收在已有碰撞包络内，因此没有新增可攀爬规则。开口罐内部仍保留原来的实心碰撞与单液模型。
+法兰和外部短管按 Rust 返回的端口放置。当前[原生装配](../../crates/renderer/README.md#工业设备装配)与权威服共用设备几何。可变罐径/塔高仅缩放壳体、封头和环，法兰、螺栓、梯段保持独立尺寸。梯子/表盘收在已有碰撞包络内，因此没有新增可攀爬规则。开口罐内部仍保留原来的实心碰撞与单液模型。
 
 ## 验证
 
-现行验证使用[工业部件原件检查](../../crates/native-renderer/README.md#工业部件原件)、[工业离屏绘制](../../crates/native-renderer/README.md#工业离屏绘制)和[原生工业实窗验收](../../docs/r10/native-industry.md)。
+现行验证使用[工业部件原件检查](../../crates/renderer/README.md#工业部件原件)、[工业离屏绘制](../../crates/renderer/README.md#工业离屏绘制)和[原生工业实窗验收](../../docs/r10/native-industry.md)。
 
 | 文件 | SHA-256 |
 | --- | --- |

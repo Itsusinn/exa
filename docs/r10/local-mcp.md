@@ -1,6 +1,6 @@
 # 本地验收 MCP
 
-[桌面客户端](../../crates/native-desktop/src/mcp.rs)通过标准输入输出接收 JSON-RPC 请求。它在主线程投递虚拟输入、观察实际会话和已呈现的帧。客户端仍通过正常的输入队列、QUIC 和权威服务端执行操作。MCP 不开监听端口，正式 `desktop` 构建不含此入口。
+[桌面客户端](../../crates/desktop/src/mcp.rs)通过标准输入输出接收 JSON-RPC 请求。它在主线程投递虚拟输入、观察实际会话和已呈现的帧。客户端仍通过正常的输入队列、QUIC 和权威服务端执行操作。MCP 不开监听端口，正式 `desktop` 构建不含此入口。
 
 ## Linux 自动验收
 
@@ -30,7 +30,7 @@ target/cargo/debug/exa
 
 根目录必须是本工作树 `target/` 的子目录。设置、设计文件、身份、单人存档和截图都在该目录内。工具只接受其中的相对路径，拒绝父目录、绝对路径和符号链接。证书需事先放入该目录。由工具打开多人连接和截图，不要同时指定 `--connect` 或 `--capture`。
 
-[传输层](../../crates/native-desktop/src/mcp/transport.rs)使用 MCP `2024-11-05`，每行一个 JSON-RPC 2.0 消息，单行上限 1 MiB。依次发送 `initialize`、`notifications/initialized` 和 `tools/list`。一次等待一个工具结果。调用成功读取 `result.structuredContent`，工具拒绝时检查 `result.isError` 和 `result.content`。标准错误保留诊断。
+[传输层](../../crates/desktop/src/mcp/transport.rs)使用 MCP `2024-11-05`，每行一个 JSON-RPC 2.0 消息，单行上限 1 MiB。依次发送 `initialize`、`notifications/initialized` 和 `tools/list`。一次等待一个工具结果。调用成功读取 `result.structuredContent`，工具拒绝时检查 `result.isError` 和 `result.content`。标准错误保留诊断。
 
 ```json
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exa_wait","arguments":{"flow":"Home","frames":2}}}
@@ -51,6 +51,6 @@ target/cargo/debug/exa
 
 ## Windows 隔离与成品验收
 
-[Windows 启动器](../../crates/native-desktop/examples/acceptance.rs)通过 `acceptance` 特性单独构建，在非输入桌面使用 Job 管理进程。`window-check` 客户端只接受与启动参数、运行目录和环境标记一致的 `exa_acceptance` 场景请求。启动回执只表示已接受请求，验收还要复核退出码、事件、截图和所需的存档证据。六个场景见[实窗步骤](native-window.md)。
+[Windows 启动器](../../crates/desktop/examples/acceptance.rs)通过 `acceptance` 特性单独构建，在非输入桌面使用 Job 管理进程。`window-check` 客户端只接受与启动参数、运行目录和环境标记一致的 `exa_acceptance` 场景请求。启动回执只表示已接受请求，验收还要复核退出码、事件、截图和所需的存档证据。六个场景见[实窗步骤](native-window.md)。
 
 [成品验收](native-package.md)从外部运行实际解压的程序，检查构建特性、文件摘要、截图和停服保存。启动器和 MCP 均不进入发布包。

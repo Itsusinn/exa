@@ -65,7 +65,7 @@ fn reject_page(page: &GroundPage, error: Error) {
 
 #[test]
 fn page_boundaries_and_connection_context() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let source = rows(PAGE_SIZE + 1);
     let expected = state(LAST_TICK, source.len());
     let exact = GroundPage::from_slice(1, 1, &source[..PAGE_SIZE], 0).unwrap();
@@ -156,7 +156,7 @@ fn page_boundaries_and_connection_context() {
 
 #[test]
 fn checked_pages_match_construction_then_validation_and_wire_bytes() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let mut source = rows(PAGE_SIZE + 3);
     source[PAGE_SIZE - 1] = tool(1);
     source[PAGE_SIZE] = tool(2);
@@ -230,7 +230,7 @@ fn checked_pages_match_construction_then_validation_and_wire_bytes() {
 
 #[test]
 fn received_pages_and_inline_validation_keep_row_order_for_mixed_errors() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let mut page = GroundPage::from_slice(PLAYER, 1, &rows(LARGE), 0).unwrap();
     page.rows[0].item_id = CROWBAR.into();
     page.rows[1].position[1] = -1.;
@@ -307,7 +307,7 @@ fn rows_reject_invalid_keys_positions_instances_and_local_duplicates_both_ways()
 
 #[test]
 fn catalog_checks_durable_items_without_requiring_known_inert_keys() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let mut source = rows(LARGE);
     let mut one = tool(0);
     one.instance.as_mut().unwrap().durability = 1;
@@ -370,7 +370,7 @@ fn delta(base_tick: u64, before: usize, removed: Vec<u32>) -> GroundUpdate {
 
 #[test]
 fn paged_then_explicit_carry_then_pickups_then_inline() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let mut source = rows(LARGE + MAX_REMOVED);
     source[1] = item(0);
     let baseline = state(10, source.len());
@@ -423,7 +423,7 @@ fn paged_then_explicit_carry_then_pickups_then_inline() {
 
 #[test]
 fn reject_mixed_frames_wrong_recipient_clock_and_missing_or_stale_state() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let baseline = state(1, LARGE);
     let staged = Some(baseline);
     let page = GroundUpdate::Paged { total: LARGE };

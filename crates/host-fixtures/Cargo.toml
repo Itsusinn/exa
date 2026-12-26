@@ -6,6 +6,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-exa-client = { path = "../client" }
+exa-client-session = { path = "../client-session" }
 exa-local-server = { path = "../local-server" }
 exa-protocol = { path = "../protocol" }

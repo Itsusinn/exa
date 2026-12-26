@@ -247,19 +247,57 @@ fn base_policy(root: &Path, revision: &str, policy: &Policy) -> Result<Option<Po
         return Ok(None);
     }
     let data = git(&["show", &format!("{commit}:scripts/layers.json")])?;
+    Ok(Some(parse_base(&data, policy)?))
+}
+
+fn parse_base(data: &[u8], policy: &Policy) -> Result<Policy> {
     // Dropped packages may use layers that no longer exist. Parse every surviving rule strictly.
-    let mut previous: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&data)?;
+    let mut previous: BTreeMap<String, serde_json::Value> = serde_json::from_slice(data)?;
+    // Keep both ends of each permission comparable across the workspace rename.
+    let mut renamed = BTreeMap::new();
+    for (old, new) in [
+        ("exa-catalog", "exa-item-catalog"),
+        ("exa-process", "exa-industry"),
+        ("exa-client-core", "exa-client-state"),
+        ("exa-client", "exa-client-session"),
+        ("exa-native-client", "exa-client-runtime"),
+        ("exa-native-renderer", "exa-renderer"),
+        ("exa-native-ui", "exa-ui"),
+    ] {
+        if policy.contains_key(new)
+            && !policy.contains_key(old)
+            && !previous.contains_key(new)
+            && let Some(rule) = previous.remove(old)
+        {
+            previous.insert(new.into(), rule);
+            renamed.insert(old, new);
+        }
+    }
     let mut base = Policy::new();
     for name in policy.keys() {
         if let Some(rule) = previous.remove(name) {
-            base.insert(name.clone(), serde_json::from_value(rule)?);
+            let mut rule: Rule = serde_json::from_value(rule)?;
+            for dep in [
+                &mut rule.normal,
+                &mut rule.optional,
+                &mut rule.build,
+                &mut rule.optional_build,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some(&new) = renamed.get(dep.as_str()) {
+                    *dep = new.into();
+                }
+            }
+            base.insert(name.clone(), rule);
         }
     }
 
     // Before the terrain split, the controller used a retired protocol-only rules package.
     const DISPLAY: &str = "exa-terrain-display";
     if !base.contains_key(DISPLAY)
-        && let Some(controller) = base.get_mut("exa-native-client")
+        && let Some(controller) = base.get_mut("exa-client-runtime")
         && controller.layer == Layer::Controller
     {
         let rules = serde_json::json!({"layer":"Rules", "normal":["exa-protocol"]});
@@ -272,7 +310,7 @@ fn base_policy(root: &Path, revision: &str, policy: &Policy) -> Result<Option<Po
             base.insert(DISPLAY.into(), serde_json::from_value(rules)?);
         }
     }
-    Ok(Some(base))
+    Ok(base)
 }
 
 fn main() -> Result {
@@ -312,7 +350,7 @@ mod tests {
         let meta = serde_json::from_value(json!({
             "workspace_members": ["client", "server", "model"],
             "packages": [
-                {"id":"client","name":"exa-client","dependencies":[
+                {"id":"client","name":"exa-client-session","dependencies":[
                     {"name":"exa-model","path":"model","optional":false},
                     {"name":"exa-server","kind":"dev","path":"server","optional":false}
                 ]},
@@ -329,7 +367,7 @@ mod tests {
         }))
         .unwrap();
         let policy = serde_json::from_value(json!({
-            "exa-client":{"layer":"Session","normal":["exa-model"]},
+            "exa-client-session":{"layer":"Session","normal":["exa-model"]},
             "exa-server":{"layer":"Authority"},
             "exa-model":{"layer":"Domain"}
         }))
@@ -341,6 +379,28 @@ mod tests {
     fn production_and_dev_are_independent() {
         let (meta, policy) = fixture();
         assert!(check(&meta, &policy, Some(&policy)).is_empty());
+    }
+
+    #[test]
+    fn renamed_packages_retain_their_layer_and_permission_kinds() {
+        let policy = serde_json::from_value(json!({
+            "exa-desktop": {"layer":"Desktop", "optional":["exa-ui"]},
+            "exa-ui": {"layer":"View", "normal":["exa-client-runtime"]},
+            "exa-client-runtime": {"layer":"Controller"}
+        }))
+        .unwrap();
+        let base = parse_base(
+            br#"{
+                "exa-desktop": {"layer":"Desktop", "optional":["exa-native-ui"]},
+                "exa-native-ui": {"layer":"View", "normal":["exa-native-client"]},
+                "exa-native-client": {"layer":"Controller"}
+            }"#,
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(base["exa-desktop"].optional, ["exa-ui"]);
+        assert_eq!(base["exa-ui"].normal, ["exa-client-runtime"]);
+        assert_eq!(base["exa-client-runtime"].layer, Layer::Controller);
     }
 
     #[test]
@@ -363,7 +423,8 @@ mod tests {
             assert!(
                 errors
                     .iter()
-                    .any(|e| e.contains("exa-client -> exa-server") && e.contains("cfg(windows)"))
+                    .any(|e| e.contains("exa-client-session -> exa-server")
+                        && e.contains("cfg(windows)"))
             );
         }
     }
@@ -371,7 +432,7 @@ mod tests {
     #[test]
     fn optional_permission_cannot_cover_a_mandatory_declaration() {
         let (mut meta, mut policy) = fixture();
-        let rule = policy.get_mut("exa-client").unwrap();
+        let rule = policy.get_mut("exa-client-session").unwrap();
         rule.optional = std::mem::take(&mut rule.normal);
         meta.packages[0].dependencies[0].optional = true;
         assert!(check(&meta, &policy, None).is_empty());
@@ -386,7 +447,7 @@ mod tests {
     #[test]
     fn platform_build_permissions_do_not_cover_mandatory_or_runtime_edges() {
         let (mut meta, mut policy) = fixture();
-        let rule = policy.get_mut("exa-client").unwrap();
+        let rule = policy.get_mut("exa-client-session").unwrap();
         rule.optional_build = std::mem::take(&mut rule.normal);
         let dep = &mut meta.packages[0].dependencies[0];
         dep.kind = Some("build".into());
@@ -411,11 +472,11 @@ mod tests {
     fn base_rejects_widening_even_if_the_new_edge_is_used_and_points_down() {
         let (meta, policy) = fixture();
         let (_, mut base) = fixture();
-        let old = base.get_mut("exa-client").unwrap();
+        let old = base.get_mut("exa-client-session").unwrap();
         old.optional = std::mem::take(&mut old.normal);
         assert_eq!(
             check(&meta, &policy, Some(&base)),
-            ["exa-client -> exa-model: new normal permission since base"]
+            ["exa-client-session -> exa-model: new normal permission since base"]
         );
     }
 
@@ -424,7 +485,7 @@ mod tests {
         let (meta, mut policy) = fixture();
         let (_, base) = fixture();
         policy
-            .get_mut("exa-client")
+            .get_mut("exa-client-session")
             .unwrap()
             .build
             .push("exa-server".into());
@@ -461,7 +522,7 @@ mod tests {
         assert!(
             check(&meta, &policy, None)
                 .iter()
-                .any(|e| e.contains("exa-client: production tree reaches exa-server"))
+                .any(|e| e.contains("exa-client-session: production tree reaches exa-server"))
         );
     }
 
@@ -503,7 +564,7 @@ mod tests {
         assert_eq!(
             check(&meta, &policy, None),
             [
-                "exa-client: production tree reaches exa-fixture",
+                "exa-client-session: production tree reaches exa-fixture",
                 "exa-model: production tree reaches exa-fixture",
             ]
         );

@@ -1,7 +1,7 @@
 //! A disposable rehearsal, never applied to the graphics checkpoint.
 //! Sample grounded poses, not a client walk. Crafting and edits use the server.
 use super::*;
-use exa_process::power::Connection;
+use exa_industry::power::Connection;
 use exa_simulation::{
     equipment::{connected, gather_target, occupied_cells, ports, target},
     overlaps_grid,

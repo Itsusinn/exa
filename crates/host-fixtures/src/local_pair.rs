@@ -1,5 +1,5 @@
 //! Local TLS setup for two controllers using a shared, isolated world.
-use exa_client::local_server::{LocalEvent, LocalServer};
+use exa_client_session::local_server::{LocalEvent, LocalServer};
 use std::{
     fs::File,
     io::{self, Write},

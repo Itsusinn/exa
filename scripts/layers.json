@@ -1,33 +1,33 @@
 {
   "exa-model": { "layer": "Domain" },
-  "exa-catalog": { "layer": "Data", "normal": ["exa-model"] },
+  "exa-item-catalog": { "layer": "Data", "normal": ["exa-model"] },
   "exa-codec": { "layer": "Data", "normal": ["exa-model"] },
-  "exa-process": { "layer": "Data", "normal": ["exa-model"] },
+  "exa-industry": { "layer": "Data", "normal": ["exa-model"] },
   "exa-protocol": { "layer": "Protocol", "normal": ["exa-codec", "exa-model"] },
   "exa-simulation": { "layer": "Rules", "normal": ["exa-model"] },
   "exa-terrain-display": { "layer": "Rules", "normal": ["exa-protocol"] },
   "exa-server": {
     "layer": "Authority",
-    "normal": ["exa-catalog", "exa-codec", "exa-model", "exa-process", "exa-protocol", "exa-simulation"]
+    "normal": ["exa-item-catalog", "exa-codec", "exa-model", "exa-industry", "exa-protocol", "exa-simulation"]
   },
-  "exa-client-core": { "layer": "State", "normal": ["exa-protocol", "exa-simulation"] },
-  "exa-client": {
+  "exa-client-state": { "layer": "State", "normal": ["exa-protocol", "exa-simulation"] },
+  "exa-client-session": {
     "layer": "Session",
-    "normal": ["exa-catalog", "exa-client-core", "exa-codec", "exa-process", "exa-protocol", "exa-simulation"]
+    "normal": ["exa-item-catalog", "exa-client-state", "exa-codec", "exa-industry", "exa-protocol", "exa-simulation"]
   },
-  "exa-native-client": {
+  "exa-client-runtime": {
     "layer": "Controller",
-    "normal": ["exa-client", "exa-client-core", "exa-protocol", "exa-terrain-display"]
+    "normal": ["exa-client-session", "exa-client-state", "exa-protocol", "exa-terrain-display"]
   },
-  "exa-native-ui": { "layer": "View", "normal": ["exa-native-client", "exa-protocol"] },
-  "exa-native-renderer": { "layer": "View", "normal": ["exa-client", "exa-native-client", "exa-protocol"] },
-  "exa-local-server": { "layer": "Loopback", "normal": ["exa-client", "exa-protocol", "exa-server"] },
+  "exa-ui": { "layer": "View", "normal": ["exa-client-runtime", "exa-protocol"] },
+  "exa-renderer": { "layer": "View", "normal": ["exa-client-session", "exa-client-runtime", "exa-protocol"] },
+  "exa-local-server": { "layer": "Loopback", "normal": ["exa-client-session", "exa-protocol", "exa-server"] },
   "exa-desktop": {
     "layer": "Desktop",
-    "normal": ["exa-native-client"],
-    "optional": ["exa-local-server", "exa-native-renderer", "exa-native-ui"]
+    "normal": ["exa-client-runtime"],
+    "optional": ["exa-local-server", "exa-renderer", "exa-ui"]
   },
-  "exa-host-fixtures": { "layer": "TestSupport", "normal": ["exa-client", "exa-local-server", "exa-protocol"] },
+  "exa-host-fixtures": { "layer": "TestSupport", "normal": ["exa-client-session", "exa-local-server", "exa-protocol"] },
   "exa-snapshot-fixtures": { "layer": "TestSupport", "normal": ["exa-protocol"] },
   "exa-industry-fixtures": { "layer": "TestSupport", "normal": ["exa-model"] }
 }

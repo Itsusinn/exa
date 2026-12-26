@@ -37,7 +37,7 @@ jobs:
           fi
       - name: Build each client library independently with all features
         run: |
-          for package in exa-client exa-native-ui exa-native-renderer; do
+          for package in exa-client-session exa-ui exa-renderer; do
             cargo +stable build --locked --jobs 2 --all-features -p "$package"
           done
       - name: Test the loopback server and save lifecycle
@@ -84,23 +84,23 @@ jobs:
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival:: archive_io:: chunk_data:: industry_data:: player_data:: entity_data:: voxel::regions::
       - name: Exercise prediction, execution acknowledgements, replay and distant cache on stable
         run: |
-          cargo +stable test --locked -p exa-client-core --jobs 2
+          cargo +stable test --locked -p exa-client-state --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Client input tests failed.' }
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::tests:: voxel::commands::
       - name: Exercise peer admission, frame boundaries, shutdown and multiplayer over QUIC
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 --lib -- network::frame_tests:: network::commands:: network::peer::
           if ($LASTEXITCODE -ne 0) { throw 'Server network tests failed.' }
-          cargo +stable test --locked -p exa-client --jobs 2 --test multiplayer --test frontier_ground -- --test-threads=4
+          cargo +stable test --locked -p exa-client-session --jobs 2 --test multiplayer --test frontier_ground -- --test-threads=4
       - name: Exercise pipe transactions and industrial group publication
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::pipe_laying:: voxel::industrial_runtime:: voxel::industry::
       - name: Exercise industrial construction and flow over QUIC
-        run: cargo +stable test --locked -p exa-client --jobs 2 --test industry -- --test-threads=1
+        run: cargo +stable test --locked -p exa-client-session --jobs 2 --test industry -- --test-threads=1
       - name: Exercise server scheduling and client lifecycle, queues and distant meshing
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 --lib -- network::checkpoint:: network::distillation:: distant::
           if ($LASTEXITCODE -ne 0) { throw 'Server scheduling tests failed.' }
-          cargo +stable test --locked -p exa-client --jobs 2 --lib
+          cargo +stable test --locked -p exa-client-session --jobs 2 --lib
       - name: Exercise distant terrain and design sessions over QUIC
-        run: cargo +stable test --locked -p exa-client --jobs 2 --test distant --test distillation -- --test-threads=1
+        run: cargo +stable test --locked -p exa-client-session --jobs 2 --test distant --test distillation -- --test-threads=1

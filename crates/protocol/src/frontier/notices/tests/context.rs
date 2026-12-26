@@ -10,7 +10,7 @@ fn same_public_bytes_for_two_recipients_with_different_panels_and_pages() {
     let second = claim(b, bob);
     let scene = scene(&[a, b]);
     let now = clock(NOW).elapsed_ticks();
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     let encode = |id, me: Standing, tracked| {
         let mut view = snapshot(id, me, now, vec![tracked]);
         view.selection = Some(panel(a, first, me));
@@ -56,7 +56,7 @@ fn local_claim_without_panel_is_checked_between_distant_rows() {
     let mut view = snapshot(4, me, NOW, rows);
     let public = scene(&[near, other]);
     let notices = project(&[(near, local), (other, posted(other, NOW))]);
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     view.validate_for(4, 2, NOW, &public, items).unwrap();
     notices
         .validate_for(&public, CENTER, NOW, Some(&view))
@@ -126,7 +126,7 @@ fn off_page_panel_must_match_its_notice_and_respect_page_coverage() {
     view.tracking.after = Some(first.id);
     view.tracking.total += 2;
     view.tracking.next_after = Some(view.tracking.rows.last().unwrap().id);
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     for npc in [first, last] {
         view.selection = Some(panel(npc, claim(npc, me), me));
         view.validate_for(1, 5, NOW, &public, items).unwrap();
@@ -221,7 +221,7 @@ fn check_coverage(
         .map(|&npc| hint(npc, claim(npc, me), me))
         .collect();
     let view = snapshot(4, me, now, rows);
-    view.validate_for(4, 2, now, &public, exa_catalog::registry().unwrap())
+    view.validate_for(4, 2, now, &public, exa_item_catalog::registry().unwrap())
         .unwrap();
     let entries: Vec<_> = visible.iter().map(|&npc| (npc, claim(npc, me))).collect();
     let notices = project(&entries);

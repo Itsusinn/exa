@@ -1,7 +1,7 @@
 use super::*;
 use crate::industry_data::UtilityLedger;
+use exa_industry::power::Demand;
 use exa_model::{EquipmentKind::*, UtilityInventory::Fuel};
-use exa_process::power::Demand;
 
 const FIRST_MJ: u64 = 115_366;
 

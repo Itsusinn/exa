@@ -30,7 +30,7 @@ fn structural_roundtrip(w: WorldFrame) -> WorldFrame {
 
 #[test]
 fn structure_does_not_authorize_owner_cargo_or_ground_tools() {
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     let (id, mut w) = world(View::Cargo);
     w.snapshot.items.push(GroundItem3d {
         item_id: CROWBAR.into(),
@@ -74,7 +74,7 @@ fn structure_does_not_authorize_owner_cargo_or_ground_tools() {
 
 #[test]
 fn valid_control_still_requires_complete_matching_stage_or_previous_state() {
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     let (id, mut w) = world(View::Driving);
     let total = INLINE_LIMIT + 1;
     let tick = w.frontier.tick;
@@ -116,7 +116,7 @@ fn valid_control_still_requires_complete_matching_stage_or_previous_state() {
 
 #[test]
 fn tagged_pages_require_the_right_recipient_tick_and_offset() {
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     let source = legacy_rows(PAGE_SIZE + 1);
     let last = GroundPage::from_slice(8, 72, &source, PAGE_SIZE).unwrap();
     let expected = last.state;
@@ -181,7 +181,7 @@ fn world_preserves_independent_input_and_private_request_sequences() {
             GameMode::Survival,
             id,
             &w.snapshot,
-            exa_catalog::registry().unwrap(),
+            exa_item_catalog::registry().unwrap(),
         )
         .unwrap();
     assert_eq!((w.snapshot.seq, w.frontier.tick), (0, tick));

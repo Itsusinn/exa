@@ -4,6 +4,7 @@ use super::{
     industry, process, EquipmentKind, EquipmentReading, GameMode, VoxelWorld, STEP_SECONDS,
 };
 use crate::industry_data::UtilityLedger;
+use exa_industry::power::{Demand, PowerBudget};
 use exa_model::{
     utility::{
         joules_to_millijoules_ceil, PurifierStock, INTAKE_J_PER_LITER, INTAKE_LITERS_PER_STEP,
@@ -11,7 +12,6 @@ use exa_model::{
     },
     UtilityInventory::DrinkingWater,
 };
-use exa_process::power::{Demand, PowerBudget};
 use exa_simulation::utility::{water_connection, WaterConnectionError};
 use std::collections::BTreeMap;
 

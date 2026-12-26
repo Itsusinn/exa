@@ -1,7 +1,7 @@
 //! Validate and publish process results against the authority-owned equipment set.
 use super::*;
 use crate::industry_data::UtilityLedger;
-use exa_process::power::Demand;
+use exa_industry::power::Demand;
 
 mod audit;
 #[cfg(test)]
@@ -60,7 +60,7 @@ impl VoxelWorld {
         &mut self,
         ids: &[u64],
         step: crate::process::FlowStep,
-        budget: Option<&mut exa_process::power::PowerBudget>,
+        budget: Option<&mut exa_industry::power::PowerBudget>,
     ) -> Result<bool, String> {
         Self::commit_flow_state(
             &mut self.terrain.equipment,
@@ -80,7 +80,7 @@ impl VoxelWorld {
         tick: u64,
         ids: &[u64],
         mut step: crate::process::FlowStep,
-        budget: Option<&mut exa_process::power::PowerBudget>,
+        budget: Option<&mut exa_industry::power::PowerBudget>,
     ) -> Result<bool, String> {
         if industry.revision() >= i64::MAX as u64 {
             return Ok(false);

@@ -33,7 +33,7 @@ just check
 just test
 just scripts-test
 just test-multiplayer
-foreach ($pkg in 'exa-client','exa-native-ui','exa-native-renderer') {
+foreach ($pkg in 'exa-client-session','exa-ui','exa-renderer') {
     cargo +stable build --locked --jobs 2 -p $pkg --all-features
     cargo +stable tree --locked -p $pkg --all-features --target all -e normal,build --prefix none
 }
@@ -43,7 +43,7 @@ cargo +stable tree --locked -p exa-server -e normal,build
 cargo +stable test --locked --jobs 2 -p exa-local-server --test singleplayer
 ```
 
-检查每组 `test result`，重复项不累加。[依赖规则](../../AGENTS.md#依赖检查)要求三个客户端分包即使开启全部特性也不引入 `exa-server` 或 `exa-local-server`，桌面经 `exa-local-server` 引入同一权威服，独立服不依赖窗口或 GPU。核对[单人](../../crates/local-server/tests/singleplayer.rs)的取消、锁档、保存与重开，以及[多人](../../crates/client/tests/multiplayer/transport.rs)的证书与旧协议拒绝。[形式化检查](../../verification/README.md) `just verus`、`just vest` 分别记账。
+检查每组 `test result`，重复项不累加。[依赖规则](../../AGENTS.md#依赖检查)要求三个客户端分包即使开启全部特性也不引入 `exa-server` 或 `exa-local-server`，桌面经 `exa-local-server` 引入同一权威服，独立服不依赖窗口或 GPU。核对[单人](../../crates/local-server/tests/singleplayer.rs)的取消、锁档、保存与重开，以及[多人](../../crates/client-session/tests/multiplayer/transport.rs)的证书与旧协议拒绝。[形式化检查](../../verification/README.md) `just verus`、`just vest` 分别记账。
 
 [发布工作流](../../.github/workflows/release.yml)检查原生构建、工作区测试、脚本、发布包及独立服启动保存。[验证工作流](../../.github/workflows/verus.yml)检查分层、分包构建、单人回环、Verus、Vest 和多人 QUIC 回归。GPU 回读与实窗仍需专项验收。
 
@@ -56,4 +56,4 @@ cargo +stable test --locked --jobs 2 -p exa-local-server --test singleplayer
 
 ## 实窗与回读
 
-Linux 在独立 Xvfb 上按[本地 MCP 说明](local-mcp.md)串行运行 `just mcp-test smoke` 和 `just mcp-test multi`。Windows 使用[隔离启动器](native-window.md)在非输入桌面运行六条场景。硬件 Vulkan 回读见[原生渲染器](../../crates/native-renderer/README.md)，发布包走[独立包验收](native-package.md)。
+Linux 在独立 Xvfb 上按[本地 MCP 说明](local-mcp.md)串行运行 `just mcp-test smoke` 和 `just mcp-test multi`。Windows 使用[隔离启动器](native-window.md)在非输入桌面运行六条场景。硬件 Vulkan 回读见[原生渲染器](../../crates/renderer/README.md)，发布包走[独立包验收](native-package.md)。

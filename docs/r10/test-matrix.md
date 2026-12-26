@@ -1,6 +1,6 @@
 # 原生客户端验收记录
 
-[原生 Rust + wgpu 桌面程序](../../crates/native-desktop/README.md)的验收分为本机回环、渲染回读、隔离实窗和独立包。复跑命令见[分层验收](acceptance.md)。
+[原生 Rust + wgpu 桌面程序](../../crates/desktop/README.md)的验收分为本机回环、渲染回读、隔离实窗和独立包。复跑命令见[分层验收](acceptance.md)。
 
 ## 当前回归分工
 
@@ -8,26 +8,26 @@
 
 | 核心行为 | 主测位置（相对 crates/） | 补充验证与条件 |
 | --- | --- | --- |
-| 30 Hz、碰撞、负坐标、未知空间阻挡 | simulation、server/src/voxel | client-core/src/voxel 验证已知范围与预测 |
-| 丧尸调度、感知、行走、攻击与局部碰撞 | server/src/voxel 下的 npcs、acoustics、navigation、pedestrians | client/tests/multiplayer 的 exploration 检查两个客户端看到的追击与调查结果。聚落生成与重开在 server/src/voxel/population 复核 |
-| 服务端权威、入队才预测、确认后重放、断线清理 | client-core/src、client/src/session | client/tests/multiplayer 真实 QUIC，含 TLS 与重连；server/src/network 保留慢客户端和流送边界 |
-| 协议 37、登录顺序、分页原子发布、1 MiB 上限 | protocol/src/frontier、client-core/src/voxel/online | codec 验帧，client/tests/frontier_ground 验传输，不复刻旧消息枚举 |
+| 30 Hz、碰撞、负坐标、未知空间阻挡 | simulation、server/src/voxel | client-state/src/voxel 验证已知范围与预测 |
+| 丧尸调度、感知、行走、攻击与局部碰撞 | server/src/voxel 下的 npcs、acoustics、navigation、pedestrians | client-session/tests/multiplayer 的 exploration 检查两个客户端看到的追击与调查结果。聚落生成与重开在 server/src/voxel/population 复核 |
+| 服务端权威、入队才预测、确认后重放、断线清理 | client-state/src、client-session/src/session | client-session/tests/multiplayer 真实 QUIC，含 TLS 与重连；server/src/network 保留慢客户端和流送边界 |
+| 协议 37、登录顺序、分页原子发布、1 MiB 上限 | protocol/src/frontier、client-state/src/voxel/online | codec 验帧，client-session/tests/frontier_ground 验传输，不复刻旧消息枚举 |
 | 世界 v29、工业 v8、原子提交、坏档与混版拒绝、备份 | server/src/voxel/regions、server/src/archive_io、server/src/industry_data.rs | 使用隔离副本重开，保留版本错误和原件未改写断言 |
-| 地形流送、编辑保护、工具实例、制作原子性、死亡与继任 | server/src/voxel、server/tests | native-client 验回执与状态清理，native-ui 验交互和中文投影 |
-| 物料与能量守恒、铺管事务 | process、server/src/voxel/industry | client/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
-| 首击捕获、失焦清键、UI 互斥、过期事件 | native-client/src、native-desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
-| 远景缓存、视图变更、网格取消与交付 | server/src/voxel/distant、client-core/src/distant、client/src/distant | [双端 QUIC](../../crates/client/tests/distant/stream.rs)检查挖掘后旧结果丢弃、新结果交付、折返和重连。完整覆盖与重建另跑[原生专项](native-horizon.md#远景缓存重建与停服复读) |
-| 近远交接、负坐标接缝、几何与碰撞 | [terrain-display](../../crates/terrain-display/)、native-client、native-renderer | [MCP](local-mcp.md) 检查实际呈现帧和 PNG，原生渲染器负责 Vulkan 回读 |
+| 地形流送、编辑保护、工具实例、制作原子性、死亡与继任 | server/src/voxel、server/tests | client-runtime 验回执与状态清理，ui 验交互和中文投影 |
+| 物料与能量守恒、铺管事务 | industry、server/src/voxel/industry | client-session/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
+| 首击捕获、失焦清键、UI 互斥、过期事件 | client-runtime/src、desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
+| 远景缓存、视图变更、网格取消与交付 | server/src/voxel/distant、client-state/src/distant、client-session/src/distant | [双端 QUIC](../../crates/client-session/tests/distant/stream.rs)检查挖掘后旧结果丢弃、新结果交付、折返和重连。完整覆盖与重建另跑[原生专项](native-horizon.md#远景缓存重建与停服复读) |
+| 近远交接、负坐标接缝、几何与碰撞 | [terrain-display](../../crates/terrain-display/)、client-runtime、renderer | [MCP](local-mcp.md) 检查实际呈现帧和 PNG，原生渲染器负责 Vulkan 回读 |
 | 脚本、打包与依赖层级 | scripts/ 下 Cargo script | 独立包和双窗口在目标桌面专项复核 |
 
 同一行为新增案例优先扩展主测数据表，仅当真实传输、窗口呈现或磁盘重开能发现独立故障时才跨层复验。临时世界按用例隔离，跨进程验收保留编号、文件锁、身份与审计记录；禁止用提高超时或改成忽略测试掩盖默认路径失败。
 
 - **共享测试夹具**：[快照夹具](../../crates/snapshot-fixtures/src/lib.rs)只依赖协议，提供区块、玩家、车辆与居民样本；[工业夹具](../../crates/industry-fixtures/src/lib.rs)只依赖模型，提供回流塔、工艺单元布局与设计报告样本；[原生夹具](../../crates/host-fixtures/src/lib.rs)为各测试创建独立目录与回环服。三者均属 `TestSupport` 层，仅由开发依赖引用。
-- **联机回归模块**：[multiplayer](../../crates/client/tests/multiplayer.rs) 按职责划分为 `transport`、`world`、`storage`、`survival`、`succession`、`exploration`、制作和供水子模块，共用[回环权威服](../../crates/client/tests/support/loopback.rs)，停服须成功通知并等待任务退出。
+- **联机回归模块**：[multiplayer](../../crates/client-session/tests/multiplayer.rs) 按职责划分为 `transport`、`world`、`storage`、`survival`、`succession`、`exploration`、制作和供水子模块，共用[回环权威服](../../crates/client-session/tests/support/loopback.rs)，停服须成功通知并等待任务退出。
 
 ### 专项入口
 
-真实网络回归另跑 `just test-multiplayer`，工业双端运行 `cargo test --locked --jobs 2 -p exa-client --test industry`。跨进程界面与停服审计见 [native-ui 手册](../../crates/native-ui/README.md)与[原生桌面手册](../../crates/native-desktop/README.md#从自然出生到脚踏驾驶)。[供水站查账](../../crates/server/src/voxel/utility_graphics/audit.rs)核对投产时间线与成品包写回，[远景停服复读](../../crates/server/src/voxel/live/tests/horizon.rs)确认远景预览未写入存档。
+真实网络回归另跑 `just test-multiplayer`，工业双端运行 `cargo test --locked --jobs 2 -p exa-client-session --test industry`。跨进程界面与停服审计见 [ui 手册](../../crates/ui/README.md)与[原生桌面手册](../../crates/desktop/README.md#从自然出生到脚踏驾驶)。[供水站查账](../../crates/server/src/voxel/utility_graphics/audit.rs)核对投产时间线与成品包写回，[远景停服复读](../../crates/server/src/voxel/live/tests/horizon.rs)确认远景预览未写入存档。
 
 | 实窗入口 | 核对的交互 |
 | --- | --- |
@@ -56,12 +56,12 @@
 
 | 范围 | 现行验证覆盖 | 仍待补齐的缺项 |
 | --- | --- | --- |
-| 窗口、菜单与基础生存 UI | [离线漫游](native-window.md)、[首页菜单与证书重试](native-menu.md)、[单人生存重开](native-world.md)，以及[界面缩放与中文排版测试](../../crates/native-ui/README.md#生存-hud-和面板缩放) | Windows 实体键鼠、系统 IME、跨屏物理 DPI 切换、最小化与切窗焦点恢复 |
-| 生存生理、制作、自救与继任 | [桌面回环](../../crates/native-desktop/README.md#出生补给野果与短休)覆盖补给、寒区庇护、受伤包扎、死亡继任、遗物回收、新档采木制作、城堡拆解修理及双进程争料/救援 | 真实音频设备听感、双客户端实窗交互 |
-| 生存供电供水与沙盒工业 | [桌面供电供水检查](../../crates/native-desktop/README.md#生存供电供水检查)、[工业检查与设计器回环](../../crates/native-ui/README.md#设备检查与过程控制)、[工业沙盒实窗](native-industry.md) | 仪表深度补偿后的 Windows 成品包供水站重开与写回复验、双实窗并发操作 |
-| 角色、车辆、居民与委托 | [渲染器离屏专项](../../crates/native-renderer/README.md#步行角色)验证角色关节、车辆入座、第一人称手与动作碎屑；[桌面工坊与争用回环](../../crates/native-desktop/README.md#从自然出生到脚踏驾驶)验证自然驾驶、货格/驾驶座争用、居民交易与委托到期 | 双实窗驾驶与交互表现、弱网长时运行 |
+| 窗口、菜单与基础生存 UI | [离线漫游](native-window.md)、[首页菜单与证书重试](native-menu.md)、[单人生存重开](native-world.md)，以及[界面缩放与中文排版测试](../../crates/ui/README.md#生存-hud-和面板缩放) | Windows 实体键鼠、系统 IME、跨屏物理 DPI 切换、最小化与切窗焦点恢复 |
+| 生存生理、制作、自救与继任 | [桌面回环](../../crates/desktop/README.md#出生补给野果与短休)覆盖补给、寒区庇护、受伤包扎、死亡继任、遗物回收、新档采木制作、城堡拆解修理及双进程争料/救援 | 真实音频设备听感、双客户端实窗交互 |
+| 生存供电供水与沙盒工业 | [桌面供电供水检查](../../crates/desktop/README.md#生存供电供水检查)、[工业检查与设计器回环](../../crates/ui/README.md#设备检查与过程控制)、[工业沙盒实窗](native-industry.md) | 仪表深度补偿后的 Windows 成品包供水站重开与写回复验、双实窗并发操作 |
+| 角色、车辆、居民与委托 | [渲染器离屏专项](../../crates/renderer/README.md#步行角色)验证角色关节、车辆入座、第一人称手与动作碎屑；[桌面工坊与争用回环](../../crates/desktop/README.md#从自然出生到脚踏驾驶)验证自然驾驶、货格/驾驶座争用、居民交易与委托到期 | 双实窗驾驶与交互表现、弱网长时运行 |
 | 大集合地面物品与近远交接 | [双窗口地面物品实窗与连续拾取回环](native-drops.md)覆盖 1,026→1,024 切档、十万件单行补位、输入积压、保护圈上传调度与双进程争用 | 多显卡持续帧率与显存释放测量 |
-| 2 公里远景、天气与画质管线 | [远景实窗与流送回环](native-horizon.md)、[渲染器离屏专项](../../crates/native-renderer/README.md#实机验收)覆盖森林 81 根满覆盖、缓存重建、负坐标跨区、照片材质、近景植被、日月降水与水面、FXAA/MSAA/TAA、四层方向光阴影、近区体素间接光及屏幕空间遮蔽/反射 | 持续移动闪烁检查、多分辨率/多显卡 GPU 耗时与显存基线、正式画质分档标定 |
+| 2 公里远景、天气与画质管线 | [远景实窗与流送回环](native-horizon.md)、[渲染器离屏专项](../../crates/renderer/README.md#实机验收)覆盖森林 81 根满覆盖、缓存重建、负坐标跨区、照片材质、近景植被、日月降水与水面、FXAA/MSAA/TAA、四层方向光阴影、近区体素间接光及屏幕空间遮蔽/反射 | 持续移动闪烁检查、多分辨率/多显卡 GPU 耗时与显存基线、正式画质分档标定 |
 | 独立打包与跨平台构建 | [Windows 独立包验收](native-package.md)与 Linux MinGW-w64 交叉包校验（9 项成员、许可清单、PE 导入表与存档写回审计器） | 当前提交在干净 Windows 环境下的 Debug/Release 成品实窗全场景复验 |
 
 ### 跨层不变量核对要点
@@ -72,4 +72,4 @@
 
 ### 原生、双端与发布入口
 
-[工作区](../../Cargo.toml)通过[分层验收](acceptance.md#原生回归)检查依赖层级、客户端分包独立构建与正式桌面装配。`exa-client` 集成测试覆盖远景、蒸馏、地面传输、工业与多人 QUIC，[单人回环](../../crates/local-server/tests/singleplayer.rs)位于 `exa-local-server`。实窗与成品包分别按[原生实窗](native-window.md)和[独立包验收](native-package.md)执行。
+[工作区](../../Cargo.toml)通过[分层验收](acceptance.md#原生回归)检查依赖层级、客户端分包独立构建与正式桌面装配。`exa-client-session` 集成测试覆盖远景、蒸馏、地面传输、工业与多人 QUIC，[单人回环](../../crates/local-server/tests/singleplayer.rs)位于 `exa-local-server`。实窗与成品包分别按[原生实窗](native-window.md)和[独立包验收](native-package.md)执行。

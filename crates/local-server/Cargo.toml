@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1"
-exa-client = { path = "../client" }
+exa-client-session = { path = "../client-session" }
 exa-protocol = { path = "../protocol" }
 exa-server = { path = "../server" }
 tokio = { version = "1", features = ["rt", "sync"] }

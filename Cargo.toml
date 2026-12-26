@@ -1,24 +1,24 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/client-runtime",
+    "crates/client-session",
+    "crates/client-state",
     "crates/codec",
+    "crates/desktop",
     "crates/host-fixtures",
+    "crates/industry",
     "crates/industry-fixtures",
-    "crates/snapshot-fixtures",
+    "crates/item-catalog",
+    "crates/local-server",
     "crates/model",
     "crates/protocol",
+    "crates/renderer",
     "crates/server",
-    "crates/client",
-    "crates/catalog",
-    "crates/local-server",
-    "crates/terrain-display",
-    "crates/native-client",
-    "crates/native-ui",
-    "crates/native-renderer",
-    "crates/native-desktop",
-    "crates/client-core",
     "crates/simulation",
-    "crates/process",
+    "crates/snapshot-fixtures",
+    "crates/terrain-display",
+    "crates/ui",
 ]
 
 [workspace.package]

@@ -139,7 +139,7 @@ fn full_neighborhood_and_temporary_tuples_with_and_without_a_private_page() {
         .unwrap();
     private.selection = Some(panel(npc, ledger, me));
 
-    let items = exa_catalog::registry().unwrap();
+    let items = exa_item_catalog::registry().unwrap();
     let size = to_vec(&notices).unwrap().len();
     let scene_size = to_vec(&public).unwrap().len();
     assert!(size <= 3 + MAX_RESIDENTS * 80);

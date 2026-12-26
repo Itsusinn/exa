@@ -1,8 +1,8 @@
 //! One authority-owned allowance per online dispatch. Workers never propose fuel debits.
 use super::*;
 use crate::industry_data::{ExchangeLedger, UtilityLedger};
+use exa_industry::power::{Demand, PowerBudget, PowerError, PowerNode, PowerRole};
 use exa_model::{utility::GeneratorFuel, UtilityInventory::Fuel};
-use exa_process::power::{Demand, PowerBudget, PowerError, PowerNode, PowerRole};
 
 fn fuel(d: &Equipment) -> Option<GeneratorFuel> {
     match d.utility {

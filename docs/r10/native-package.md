@@ -1,6 +1,6 @@
 # Windows 独立包验收
 
-[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../crates/native-desktop/examples/acceptance/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `mcp`、`window-check` 或 `acceptance`。启动器留在包外，用普通命令行参数、截图和退出记录复核成品。
+[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../crates/desktop/examples/acceptance/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `mcp`、`window-check` 或 `acceptance`。启动器留在包外，用普通命令行参数、截图和退出记录复核成品。
 
 ## 构建与解压
 
@@ -44,7 +44,7 @@ foreach ($line in $members) {
 | `server` | 包内独立服，证书登录、断开和保存 |
 | `station` | 既有停产供水站，隔离副本写回、双锁和身份检查 |
 
-`station` 需先完成[单人投产及停服审计](../../crates/native-desktop/README.md#从建好的站点取水和净水)，保留该轮十进制 `EXA_UTILITY_RUN`，并将 `target/r6-f1b-validation/run-<编号>/operation.json` 的独立记录 SHA-256 设为 `EXA_OPERATION_REPORT_SHA256`。启动器持有源档双锁，核对 25 阶段回执、身份、11 份文件摘要和工具实例后复制到全新用户目录，退出后复核原件与副本清单。
+`station` 需先完成[单人投产及停服审计](../../crates/desktop/README.md#从建好的站点取水和净水)，保留该轮十进制 `EXA_UTILITY_RUN`，并将 `target/r6-f1b-validation/run-<编号>/operation.json` 的独立记录 SHA-256 设为 `EXA_OPERATION_REPORT_SHA256`。启动器持有源档双锁，核对 25 阶段回执、身份、11 份文件摘要和工具实例后复制到全新用户目录，退出后复核原件与副本清单。
 
 ## 停服成品档复核
 

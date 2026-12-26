@@ -2,7 +2,7 @@
 //! cargo test -p exa-server --lib --jobs 2 voxel::salvage_tests::salvage_start -- --exact --ignored --nocapture
 //! Run the native castle_salvage test.
 //! cargo test -p exa-server --lib --jobs 2 voxel::salvage_tests::salvage_audit -- --exact --ignored --nocapture
-//! See native-desktop/README.md for the isolated native route.
+//! See desktop/README.md for the isolated native route.
 use super::expedition_tests::rows;
 use super::*;
 use exa_model::progression::{Profession, Skill};

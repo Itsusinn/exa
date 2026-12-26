@@ -1,6 +1,6 @@
 # 生存配方与练习
 
-[服务端加载器](../../src/recipes.rs)将本目录两份 JSON 编译进单人服和独立服。生存登录前按[物品表](../../../catalog/items/README.md)校验，协议 37 下发两表，客户端用同次登录的物品定义重新校验。当前有 28 条制作、8 条拆解、2 条修理，共 38 条配方和 38 条练习规则。玩家操作见[随身制作与职业](../../../../README.md#随身制作与职业)。
+[服务端加载器](../../src/recipes.rs)将本目录两份 JSON 编译进单人服和独立服。生存登录前按[物品表](../../../item-catalog/items/README.md)校验，协议 37 下发两表，客户端用同次登录的物品定义重新校验。当前有 28 条制作、8 条拆解、2 条修理，共 38 条配方和 38 条练习规则。玩家操作见[随身制作与职业](../../../../README.md#随身制作与职业)。
 
 ## 定义与校验
 
@@ -20,7 +20,7 @@
 
 ## 供电与供水配方
 
-下表八条均为制作。每批使用一把石锤，成功加 2 点机械经验。表中等级是开工所需的最低机械等级，步数未计等级减时。配方 ID 中的下划线与[设备物品 ID](../../../catalog/items/README.md#供电与供水设备)中的斜杠不能互换。
+下表八条均为制作。每批使用一把石锤，成功加 2 点机械经验。表中等级是开工所需的最低机械等级，步数未计等级减时。配方 ID 中的下划线与[设备物品 ID](../../../item-catalog/items/README.md#供电与供水设备)中的斜杠不能互换。
 
 | 配方 ID | 每批材料 | 每批产物 | 石锤磨损 | 机械等级 | 基础步数 |
 | --- | --- | --- | --- | --- | --- |
@@ -62,4 +62,4 @@ just test-multiplayer
 - [生产表回归](../../tests/recipe_progression.rs)检查两表往返、无职业零技能路线、修理和八组制作再拆解。起步测试预置木石及已收回的家具。逐种核对材料净变化、无净增和石锤磨损，新增配对时同步补测试。
 - [工业配方回归](../../tests/recipe_progression/industry.rs)另检查登录帧、上述路线和发电机结算复验。[登录消息](../../../protocol/src/crafting.rs)按 ID 排序后两表同序，前 25 条为 R5 配方，接着八条使用 `exa:utility_` 前缀，最后五条使用 `exa:vehicle_` 前缀。此顺序检查针对消息，源文件按 ID 关联。单跑这组用 `cargo test -p exa-server --jobs 2 --test recipe_progression industry::`。
 - [配方边界](../../tests/recipe_catalog.rs)和[循环检查](../../tests/recipe_balance.rs)另用测试配方，覆盖超限、目标冲突、最后一项放不下和故意多返材料。它们不保证任意配方组合都守恒。
-- [服务端逐步测试](../../src/voxel/crafting/tests.rs)检查中断、结算与身份，[真实 QUIC](../../../client/tests/multiplayer/crafting.rs)检查下发、私有反馈、争用和重开。若改动物品 ID、堆叠或耐久上限，还要检查[物品存档校验](../../../catalog/items/README.md#工具与随身物品)并跑全仓 `just test`。
+- [服务端逐步测试](../../src/voxel/crafting/tests.rs)检查中断、结算与身份，[真实 QUIC](../../../client-session/tests/multiplayer/crafting.rs)检查下发、私有反馈、争用和重开。若改动物品 ID、堆叠或耐久上限，还要检查[物品存档校验](../../../item-catalog/items/README.md#工具与随身物品)并跑全仓 `just test`。

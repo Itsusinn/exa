@@ -1,6 +1,6 @@
 //! Admit completed snapshots and recheck sleeping groups against live equipment.
 use super::{industrial_commit, Equipment, Group, Input, Output, Runtime, Slot, VoxelWorld};
-use exa_process::power::PowerBudget;
+use exa_industry::power::PowerBudget;
 use std::sync::Arc;
 
 impl Runtime {

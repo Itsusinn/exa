@@ -68,7 +68,7 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 
 **R2 调用边界**　世界层在上述构造成功后另行填充口粮、饮用水和绷带，重置本代身体状态并保留个人领取和采果冷却。服务端仍调用已验证的死亡结算、继任和插入函数。生理结算、包扎、死因和跨归档提交不在 V3 的证明内，原生回归见 `cargo test -p exa-server --lib --jobs 2 -- voxel::needs:: voxel::recovery:: voxel::thermal:: voxel::injury:: voxel::survival::`。
 
-**证明边界**　游戏模式、致死判定、可用出生点、距离与视线、物品表查询、UUID 新鲜性、遗物编号分配及世界索引更新、错误文本、网络和存档均在核心之外。世界层回归包含隔离存档重开、重复实例拒载、竞争转移、遮挡、其他玩家拾取和出生点暂不可用。运行 `cargo test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::`，跨模块测试沿用 V2 命令。运行 `cargo test --locked -p exa-client --test multiplayer --jobs 2 -- survival_tools_keep shared_chest_transfers --test-threads=1` 检查真实 QUIC 下的工具身份、共享箱子、过期请求和保存重开。
+**证明边界**　游戏模式、致死判定、可用出生点、距离与视线、物品表查询、UUID 新鲜性、遗物编号分配及世界索引更新、错误文本、网络和存档均在核心之外。世界层回归包含隔离存档重开、重复实例拒载、竞争转移、遮挡、其他玩家拾取和出生点暂不可用。运行 `cargo test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::`，跨模块测试沿用 V2 命令。运行 `cargo test --locked -p exa-client-session --test multiplayer --jobs 2 -- survival_tools_keep shared_chest_transfers --test-threads=1` 检查真实 QUIC 下的工具身份、共享箱子、过期请求和保存重开。
 
 ### V4 区块存档与内存压缩
 
@@ -90,7 +90,7 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 
 ### V5 输入、确认与重放
 
-验证入口直接编译[玩家输入](../crates/model/src/player.rs)、[输入队列容量与顺序规格](../crates/protocol/src/voxel/input.rs)、[客户端输入操作](../crates/client-core/src/voxel/inputs.rs)和[服务端输入操作](../crates/server/src/voxel/inputs.rs)。Windows 使用 Verus 0.2026.11.22.1ce6a59 执行 `just verus`，从 104 增至 118 项通过，零错误。这里只处理解码后的输入和回调结果，沿用原有 Serde 编解码及协议格式。
+验证入口直接编译[玩家输入](../crates/model/src/player.rs)、[输入队列容量与顺序规格](../crates/protocol/src/voxel/input.rs)、[客户端输入操作](../crates/client-state/src/voxel/inputs.rs)和[服务端输入操作](../crates/server/src/voxel/inputs.rs)。Windows 使用 Verus 0.2026.11.22.1ce6a59 执行 `just verus`，从 104 增至 118 项通过，零错误。这里只处理解码后的输入和回调结果，沿用原有 Serde 编解码及协议格式。
 
 **前提**　双方从空队列开始。每次操作的队列最多 16 条，序号为严格递增的正数。客户端队列内序号小于 `next_seq`，服务端队列内序号在 `(last_seq, received]` 内。客户端公开的 `pending` 由会话维护，外部不得写入破坏不变量的记录。正常同会话快照的确认号不超过最后成功发送的序号。回调须能接受传给它的参数并正常返回，发送的 `Err` 是正常返回的一种。
 
@@ -101,13 +101,13 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 - 重放从权威状态开始。证明记录每个前缀后的状态，对当前状态查询地形，未知时保持原状态，已知时用这一项的原始输入调用运动步骤。最终状态对应完整后缀。
 - 服务端两计数器初始为 0。合法输入仅在序号恰为 `received + 1` 且有空间时接收，允许接收到 `u32::MAX`。非法、溢出、乱序和队满均保留整个状态。等待继任时只推进接收号。每次执行至多取一条队首，运动回调返回后用该序号更新 `last_seq`，空队列执行空闲步并保持确认号。死亡清队保留两个计数器，继任后的执行号允许跨过丢弃的序号。快照取 `last_seq`。
 
-**原生边界**　[客户端](../crates/client-core/src/voxel.rs)负责构造消息和处理回调错误、在拒绝快照时直接返回、比较生命、应用权威字段以及调用预测。[服务端](../crates/server/src/voxel/mod.rs)负责每个模拟步调度、组装快照和[死亡结算](../crates/server/src/voxel/survival.rs)。回调结果与队列操作的关系已验证。网络投递、回调内部行为、浮点合法性与碰撞、已知区块查询、生命判定、动作效果及世界字段赋值由原生测试覆盖。证明没有建立跨进程消息必达性。
+**原生边界**　[客户端](../crates/client-state/src/voxel.rs)负责构造消息和处理回调错误、在拒绝快照时直接返回、比较生命、应用权威字段以及调用预测。[服务端](../crates/server/src/voxel/mod.rs)负责每个模拟步调度、组装快照和[死亡结算](../crates/server/src/voxel/survival.rs)。回调结果与队列操作的关系已验证。网络投递、回调内部行为、浮点合法性与碰撞、已知区块查询、生命判定、动作效果及世界字段赋值由原生测试覆盖。证明没有建立跨进程消息必达性。
 
 R2 的服务端在队列外核对输入世代。旧世代输入与等待继任时的输入共用只推进接收号的路径。伤腿对移动的影响由权威执行、预测和重放共用的运动函数处理。世代判定和运动参数通过 `just test-multiplayer` 等原生测试验证。
 
 | Windows 回归 | 结果 |
 | --- | --- |
-| `cargo test --locked -p exa-protocol -p exa-client-core --jobs 2` | 协议 20 项、客户端核心 17 项通过，含发送失败、序号耗尽、同确认号纠正、过期与超前确认、未知地形和生命切换 |
+| `cargo test --locked -p exa-protocol -p exa-client-state --jobs 2` | 协议 20 项、客户端核心 17 项通过，含发送失败、序号耗尽、同确认号纠正、过期与超前确认、未知地形和生命切换 |
 | `cargo test --locked -p exa-server --jobs 2 -- voxel::tests:: voxel::survival:: voxel::commands::` | 21 项通过，含最大序号的接收与执行、空闲步、死亡丢弃和继任，跨生命快照实测确认号为 1、1、1、4 |
 | `just test-multiplayer` | 真实 QUIC 11 项通过，含暂停权威端后客户端满队、恢复执行和继续发送 |
 
@@ -132,9 +132,9 @@ R2 的服务端在队列外核对输入世代。旧世代输入与等待继任�
 
 | Windows 回归 | 结果 |
 | --- | --- |
-| `cargo test --locked --jobs 2 -p exa-model -p exa-protocol -p exa-simulation -p exa-process` | 3、20、47、41 项通过，含 7 项路线回归、六向端口对照、非局部重复和极端坐标 |
+| `cargo test --locked --jobs 2 -p exa-model -p exa-protocol -p exa-simulation -p exa-industry` | 3、20、47、41 项通过，含 7 项路线回归、六向端口对照、非局部重复和极端坐标 |
 | `cargo test --locked --jobs 2 -p exa-server -- voxel::pipe_laying:: voxel::industrial_runtime:: voxel::industry::` | 40 项通过，含末段角色阻挡、跨槽扣管、回放缓存、编号和版本边界、替换拓扑、伪造输入、非有限功和带料暂停 |
-| `cargo test --locked -p exa-client --jobs 2 --test industry -- --test-threads=1` | 真实 QUIC 5 + 1 项通过，含双客户端铺管竞争、保存重开、流动及换热 |
+| `cargo test --locked -p exa-client-session --jobs 2 --test industry -- --test-threads=1` | 真实 QUIC 5 + 1 项通过，含双客户端铺管竞争、保存重开、流动及换热 |
 
 **负对照**　在 `target/` 的生产源码副本上使用相同验证入口和 `--no-cheating`。每次仅改变一处执行逻辑再复原。以下 20 次各为 155 项通过、1 项失败。
 
@@ -159,8 +159,8 @@ V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`�
 
 **异步结果**
 
-- [客户端接收](../crates/client-core/src/distant/receive.rs)只对合法中心且严格更新的视图调用规划器并更新视图号、中心和时钟。瓦片要求非零当前视图、当前需要该键、载荷合法，已有同键记录时还须严格更新来源版本。首次接收允许版本 0。成功交出原消息和加一后的网格版本，拒绝不推进时钟。时钟须有递增空间，规划回调须正常返回。
-- [网格槽位](../crates/client/src/distant/slot.rs)只接收与在建任务完全一致的回复，包括原视图号。当前仍需且驻留同键、连接代次和两个版本均匹配时，普通视图变化允许复用。取出再次核对，只将视图号更新为当前值，保留完整网格和有效步幅。重置把在途任务转为取消中，已就绪结果清空。即使全部键值复用，取消中的旧回复也只能腾空槽位。假定单工作线程对每个任务只回一条消息，重建会话按原流程重置。
+- [客户端接收](../crates/client-state/src/distant/receive.rs)只对合法中心且严格更新的视图调用规划器并更新视图号、中心和时钟。瓦片要求非零当前视图、当前需要该键、载荷合法，已有同键记录时还须严格更新来源版本。首次接收允许版本 0。成功交出原消息和加一后的网格版本，拒绝不推进时钟。时钟须有递增空间，规划回调须正常返回。
+- [网格槽位](../crates/client-session/src/distant/slot.rs)只接收与在建任务完全一致的回复，包括原视图号。当前仍需且驻留同键、连接代次和两个版本均匹配时，普通视图变化允许复用。取出再次核对，只将视图号更新为当前值，保留完整网格和有效步幅。重置把在途任务转为取消中，已就绪结果清空。即使全部键值复用，取消中的旧回复也只能腾空槽位。假定单工作线程对每个任务只回一条消息，重建会话按原流程重置。
 - [蒸馏任务](../crates/server/src/network/distillation/delivery.rs)按玩家和可选请求号取消，关服可无条件取消。匹配时通知原令牌并撤销发布资格。只有未撤销、仍有对应玩家会话且最近同号请求状态为运行中，才能交出原计算结果或错误。假定[原生层](../crates/server/src/network/distillation.rs)按玩家查当前会话，注销时先撤销旧任务再复用身份。[计算槽](../crates/server/src/network/distillation/worker.rs)的释放时机、工作线程调度以及[会话重放](../crates/server/src/network/distillation/session.rs)由[原生测试](../crates/server/src/network/distillation/tests.rs)覆盖。
 - 上述接收依赖原生层提供准确的缓存查找、目标集合、版本、会话和任务结果。容器修改、线程与原子信号、求解器、结果数值审计和 QUIC 投递不在证明范围内。
 
@@ -168,8 +168,8 @@ V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`�
 
 | 命令 | 结果 |
 | --- | --- |
-| `cargo test --locked --jobs 2 -p exa-simulation -p exa-protocol -p exa-client-core -p exa-client -p exa-server --lib -- grid:: distant:: network::checkpoint:: network::distillation:: voxel::regions:: --test-threads=1` | 50 项通过，默认忽略 1 项冷启动吞吐采样。覆盖极值和整段逐格差分、全部 256 个步幅值、错误与中止写入、重复序号、同键重新驻留、重置和错配会话 |
-| `cargo test --locked --jobs 2 -p exa-client --test distant --test distillation --test multiplayer -- --test-threads=1` | 4 + 3 + 11 项通过，含真实 QUIC 的远景编辑与重连、蒸馏取消与断线、多人同步和错误证书拒绝 |
+| `cargo test --locked --jobs 2 -p exa-simulation -p exa-protocol -p exa-client-state -p exa-client-session -p exa-server --lib -- grid:: distant:: network::checkpoint:: network::distillation:: voxel::regions:: --test-threads=1` | 50 项通过，默认忽略 1 项冷启动吞吐采样。覆盖极值和整段逐格差分、全部 256 个步幅值、错误与中止写入、重复序号、同键重新驻留、重置和错配会话 |
+| `cargo test --locked --jobs 2 -p exa-client-session --test distant --test distillation --test multiplayer -- --test-threads=1` | 4 + 3 + 11 项通过，含真实 QUIC 的远景编辑与重连、蒸馏取消与断线、多人同步和错误证书拒绝 |
 
 **负对照**　在 `target/` 的生产源码副本中使用同一入口和 `--no-cheating`，每次只改一处并复原，16 次均为 198 项通过、1 项失败。分别交换 Y/Z 索引、重复子键、把保护或距离改成两者同时满足、包含右边界，反转启动和完成条件、接受相等存档序号，接受相等视图、反转瓦片视图比较、接受相等来源版本，反转网格版本比较、重置时提前释放在途槽位、交付时误用连接代次作为视图号，反转蒸馏取消请求号、发布玩家和发布请求号比较。
 
@@ -198,7 +198,7 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 - 独立字节规格用移位和掩码描述旧版大端 `u32`。`U32Be` 对任意 32 位值写出相同字节。输入不足 4 字节时拒绝，否则恰好消费前 4 字节。声明值超过 1,048,576 时保留原值报错。合法长度包含 0 和上界，4 字节头另计。
 - `encode` 先检查实际切片长度再转为 `u32`，返回帧头和原切片。帧头解出长度等于该正文的长度。`decode` 只为合法长度返回 `Body`，其 `buffer` 创建等长接收区。`finish` 用 `Varied` 校验整个接收区，恰好等长才返回原字节，短体或多字节均拒绝。往返证明允许任意后缀，第二次解析恰好消费当前正文，后缀保持不变。
 
-[客户端](../crates/client/src/network_client.rs)的 `write_message`、`read_message` 和[服务端](../crates/server/src/network/mod.rs)的 `write_frame`、`read_frame` 共用以上执行代码，覆盖登录、登录错误、常规消息、远景和心跳。服务端写入原先直接把长度转为 `u32`，现与客户端一致，在超限时返回 `message too large`，不写帧头。合法字节、协议 25、消息结构和 `rmp_serde` 编码均不变。空正文能通过帧层，随后由消息层拒绝。
+[客户端](../crates/client-session/src/network_client.rs)的 `write_message`、`read_message` 和[服务端](../crates/server/src/network/mod.rs)的 `write_frame`、`read_frame` 共用以上执行代码，覆盖登录、登录错误、常规消息、远景和心跳。服务端写入原先直接把长度转为 `u32`，现与客户端一致，在超限时返回 `message too large`，不写帧头。合法字节、协议 25、消息结构和 `rmp_serde` 编码均不变。空正文能通过帧层，随后由消息层拒绝。
 
 **流边界**　适配器先精确读头，检查超限后才分配并精确读正文。缓冲区等长不能证明网络已经填满它，实际短读由 Quinn 的 `read_exact` 报错。连续帧按声明划分，发送方声明错误且后续字节足够时，帧层无法推断原始消息边界。两次读写的顺序、错误上下文、单读者、取消、背压、超时、TLS、QUIC 和 MessagePack 均在纯编解码证明之外。
 
@@ -207,9 +207,9 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 | 命令 | 结果 |
 | --- | --- |
 | `cargo test --locked -p exa-codec --jobs 2` | 归档 2 项和[帧测试](../crates/codec/tests/frame.rs) 3 项通过，覆盖独立旧版字节、缓冲区复用、边界、短头、长短正文、畸形长度和连续帧 |
-| `cargo test --locked --jobs 2 -p exa-client -p exa-server --lib -- network_client:: network::` | 客户端 1 项、服务端 9 项通过，默认忽略 1 项冷启动吞吐采样。[服务端 QUIC 回归](../crates/server/src/network/frame_tests.rs)核对超限拒绝顺序、空帧、最大正文、短读上下文和原始字节 |
-| `just test-multiplayer` | [12 项](../crates/client/tests/multiplayer.rs)通过，含客户端与手写旧格式对端、双客户端同步、背压、断线重连、旧协议和错误证书 |
-| `cargo test --locked -p exa-client --jobs 2 --test distant --test distillation -- --test-threads=1` | 远景 4 项和蒸馏会话 3 项通过，含真实 QUIC 远景流送与 Ping/Pong |
+| `cargo test --locked --jobs 2 -p exa-client-session -p exa-server --lib -- network_client:: network::` | 客户端 1 项、服务端 9 项通过，默认忽略 1 项冷启动吞吐采样。[服务端 QUIC 回归](../crates/server/src/network/frame_tests.rs)核对超限拒绝顺序、空帧、最大正文、短读上下文和原始字节 |
+| `just test-multiplayer` | [12 项](../crates/client-session/tests/multiplayer.rs)通过，含客户端与手写旧格式对端、双客户端同步、背压、断线重连、旧协议和错误证书 |
+| `cargo test --locked -p exa-client-session --jobs 2 --test distant --test distillation -- --test-threads=1` | 远景 4 项和蒸馏会话 3 项通过，含真实 QUIC 远景流送与 Ping/Pong |
 
 **负对照**　在 `target/` 独立副本中，用同一组严格参数逐次改动一处。读或写改小端、读或写排除上界、写前先缩窄长度、读端放宽一字节、拒绝空正文、缩小接收区、接受短体、接受多余字节、替换接收或发送正文、误报短头，共 13 次各 16 项通过、1 项失败。复原后 17 项通过。
 
@@ -221,16 +221,16 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 
 - [协议校验](../crates/protocol/src/distant/layout.rs)对任意键和字节切片返回真，当且仅当步幅为 1、2、4、8、16、32 之一，X/Z 原点均按 `16 × stride` 对齐且整个瓦片落在 `[-32768, 32768)`，长度按步幅 1、2、其余合法层分别为 32768、16384、8192 字节，并且每个字节都小于 57。R3-C 和 R3-E 同步扩展 `payload` 规格的 ID 上限，几何划分不变。
 - [载荷校验](../crates/codec/src/distant.rs)先拒绝长度不符的切片，再用 `Refined(Varied(expected), BlockIds)` 解析，检查消费量等于输入长度。`Varied` 单独使用允许后缀。谓词借用原切片，单次扫描，遇非法 ID 即返回，调用[模型的 valid_block](../crates/model/src/block.rs)。证明把 `BLOCK_IDS.len()` 与独立规格中的 57 联系起来。普通依赖方向为 `exa-protocol → exa-codec → exa-model`。验证时直接引入同一份模型源码，并在编译期核对原生模型的 ID 表长度。
-- [Incoming::accept](../crates/client-core/src/distant/receive.rs)直接校验所持消息的键和字节，保留 [V7 接收契约](#v7-地形与调度)。给定有递增空间的逻辑时钟，只有视图号非零且匹配、当前需要该键、载荷合法、无旧版本或来源版本严格更新时才返回原消息并将时钟加一。拒绝保留时钟。
-- 验证始于已经解出的 `blocks` 字节。协议 25、消息、存档和缓存策略不变。MessagePack 解码、网络投递、[Client3d::apply](../crates/client-core/src/voxel.rs)、[缓存](../crates/client-core/src/distant.rs)的目标集合和版本查询、安装与淘汰、近区重画通知由原生测试覆盖。
+- [Incoming::accept](../crates/client-state/src/distant/receive.rs)直接校验所持消息的键和字节，保留 [V7 接收契约](#v7-地形与调度)。给定有递增空间的逻辑时钟，只有视图号非零且匹配、当前需要该键、载荷合法、无旧版本或来源版本严格更新时才返回原消息并将时钟加一。拒绝保留时钟。
+- 验证始于已经解出的 `blocks` 字节。协议 25、消息、存档和缓存策略不变。MessagePack 解码、网络投递、[Client3d::apply](../crates/client-state/src/voxel.rs)、[缓存](../crates/client-state/src/distant.rs)的目标集合和版本查询、安装与淘汰、近区重画通知由原生测试覆盖。
 
 **Windows 回归**
 
 | 命令 | 结果 |
 | --- | --- |
-| `cargo test --locked --jobs 2 -p exa-codec -p exa-protocol -p exa-client-core` | 7、23、19 项通过。[字节测试](../crates/codec/tests/distant.rs)遍历全部 ID，[独立旧规则](../crates/protocol/tests/distant_payload.rs)对照所有步幅、双轴边界与错位、截断、尾随、首中末非法值。客户端经真实消息入口拒绝坏更新，保留原缓存、时钟和重画队列，随后接受同版本的合法重发 |
-| `cargo test --locked --jobs 2 -p exa-client -p exa-server --lib -- distant::` | 各 12 项通过，默认忽略服务端冷启动吞吐采样 1 项 |
-| `cargo test --locked --jobs 2 -p exa-client --test distant -- --test-threads=1` 和 `just test-multiplayer` | 真实 QUIC 远景 4 项、多人 12 项通过 |
+| `cargo test --locked --jobs 2 -p exa-codec -p exa-protocol -p exa-client-state` | 7、23、19 项通过。[字节测试](../crates/codec/tests/distant.rs)遍历全部 ID，[独立旧规则](../crates/protocol/tests/distant_payload.rs)对照所有步幅、双轴边界与错位、截断、尾随、首中末非法值。客户端经真实消息入口拒绝坏更新，保留原缓存、时钟和重画队列，随后接受同版本的合法重发 |
+| `cargo test --locked --jobs 2 -p exa-client-session -p exa-server --lib -- distant::` | 各 12 项通过，默认忽略服务端冷启动吞吐采样 1 项 |
+| `cargo test --locked --jobs 2 -p exa-client-session --test distant -- --test-threads=1` 和 `just test-multiplayer` | 真实 QUIC 远景 4 项、多人 12 项通过 |
 
 **负对照**　在 `target/` 的独立副本中逐次只改一处。放行短体、放行尾随、漏查末字节、允许 ID 24、改错第二层长度、放行非法键、用输入长度代替期望长度、绕过谓词、接受旧视图、反转目标判定、允许相同版本、跳过载荷检查、拒绝时推进时钟、返回篡改过的版本，共 14 次均为 51 项通过、1 项失败。复原后 52 项通过。
 

@@ -1,0 +1,28 @@
+[package]
+name = "exa-client-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exa-item-catalog = { path = "../item-catalog" }
+exa-codec = { path = "../codec" }
+exa-simulation = { path = "../simulation" }
+exa-client-state = { path = "../client-state" }
+exa-protocol = { path = "../protocol" }
+quinn = "0.11"
+rmp-serde = "1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+exa-industry = { path = "../industry" }
+uuid = { version = "1.29", features = ["v4"] }
+
+[dev-dependencies]
+exa-snapshot-fixtures = { path = "../snapshot-fixtures" }
+exa-industry-fixtures = { path = "../industry-fixtures" }
+exa-server = { path = "../server" }
+exa-model = { path = "../model" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

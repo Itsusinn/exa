@@ -7,8 +7,8 @@ mod package;
 use super::*;
 use crate::industry_data::{self, ExchangeLedger, UtilityLedger};
 use anyhow::ensure;
+use exa_industry::power::Connection;
 use exa_model::progression::Skill;
-use exa_process::power::Connection;
 use exa_simulation::{
     equipment::{connected, ports},
     utility::water_connection,

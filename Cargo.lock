@@ -687,25 +687,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "exa-catalog"
+name = "exa-client-runtime"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "exa-model",
+ "exa-client-session",
+ "exa-client-state",
+ "exa-host-fixtures",
+ "exa-industry-fixtures",
+ "exa-local-server",
+ "exa-protocol",
+ "exa-simulation",
+ "exa-snapshot-fixtures",
+ "exa-terrain-display",
+ "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "exa-client"
+name = "exa-client-session"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "exa-catalog",
- "exa-client-core",
+ "exa-client-state",
  "exa-codec",
+ "exa-industry",
  "exa-industry-fixtures",
+ "exa-item-catalog",
  "exa-model",
- "exa-process",
  "exa-protocol",
  "exa-server",
  "exa-simulation",
@@ -718,10 +726,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "exa-client-core"
+name = "exa-client-state"
 version = "0.1.0"
 dependencies = [
- "exa-catalog",
+ "exa-item-catalog",
  "exa-protocol",
  "exa-simulation",
  "exa-snapshot-fixtures",
@@ -743,11 +751,11 @@ dependencies = [
  "anyhow",
  "clipboard-win",
  "cpal",
+ "exa-client-runtime",
  "exa-host-fixtures",
  "exa-local-server",
- "exa-native-client",
- "exa-native-renderer",
- "exa-native-ui",
+ "exa-renderer",
+ "exa-ui",
  "png",
  "pollster",
  "ring",
@@ -762,9 +770,19 @@ dependencies = [
 name = "exa-host-fixtures"
 version = "0.1.0"
 dependencies = [
- "exa-client",
+ "exa-client-session",
  "exa-local-server",
  "exa-protocol",
+]
+
+[[package]]
+name = "exa-industry"
+version = "0.1.0"
+dependencies = [
+ "exa-industry-fixtures",
+ "exa-model",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -775,11 +793,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-item-catalog"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "exa-model",
+ "serde_json",
+]
+
+[[package]]
 name = "exa-local-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "exa-client",
+ "exa-client-session",
  "exa-protocol",
  "exa-server",
  "exa-simulation",
@@ -794,33 +821,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "exa-native-client"
+name = "exa-protocol"
 version = "0.1.0"
 dependencies = [
- "exa-client",
- "exa-client-core",
- "exa-host-fixtures",
- "exa-industry-fixtures",
- "exa-local-server",
- "exa-protocol",
- "exa-simulation",
- "exa-snapshot-fixtures",
- "exa-terrain-display",
+ "exa-codec",
+ "exa-item-catalog",
+ "exa-model",
+ "rmp-serde",
  "serde",
- "serde_json",
 ]
 
 [[package]]
-name = "exa-native-renderer"
+name = "exa-renderer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "exa-catalog",
- "exa-client",
+ "exa-client-runtime",
+ "exa-client-session",
  "exa-host-fixtures",
+ "exa-item-catalog",
  "exa-local-server",
- "exa-native-client",
  "exa-protocol",
  "exa-snapshot-fixtures",
  "glam 0.33.12",
@@ -833,54 +854,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "exa-native-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "egui",
- "exa-client",
- "exa-host-fixtures",
- "exa-local-server",
- "exa-native-client",
- "exa-protocol",
- "exa-snapshot-fixtures",
- "png",
- "pollster",
- "wgpu",
-]
-
-[[package]]
-name = "exa-process"
-version = "0.1.0"
-dependencies = [
- "exa-industry-fixtures",
- "exa-model",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exa-protocol"
-version = "0.1.0"
-dependencies = [
- "exa-catalog",
- "exa-codec",
- "exa-model",
- "rmp-serde",
- "serde",
-]
-
-[[package]]
 name = "exa-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "exa-catalog",
  "exa-codec",
+ "exa-industry",
  "exa-industry-fixtures",
+ "exa-item-catalog",
  "exa-model",
- "exa-process",
  "exa-protocol",
  "exa-simulation",
  "hecs",
@@ -905,7 +887,7 @@ dependencies = [
 name = "exa-simulation"
 version = "0.1.0"
 dependencies = [
- "exa-catalog",
+ "exa-item-catalog",
  "exa-model",
  "rapier3d",
 ]
@@ -922,6 +904,24 @@ name = "exa-terrain-display"
 version = "0.1.0"
 dependencies = [
  "exa-protocol",
+]
+
+[[package]]
+name = "exa-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "egui",
+ "exa-client-runtime",
+ "exa-client-session",
+ "exa-host-fixtures",
+ "exa-local-server",
+ "exa-protocol",
+ "exa-snapshot-fixtures",
+ "png",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]

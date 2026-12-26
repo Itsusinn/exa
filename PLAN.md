@@ -3,7 +3,7 @@
 **正式客户端入口已全面切换为原生 Rust + wgpu（`exa-desktop`），Windows 实机键鼠、双窗口交互、画质分档与独立包写回验收仍在进行。** 当前协议为 37、世界归档为 v29（`DNG3D001`）、工业归档为 v8（`DNGIND08`）。
 
 - **已落地范围**：R1–R7 的生存世代、伤势与恢复、聚落搜刮与跨区道路、局部丧尸调度与视听寻路、随身制作与职业、生存供电与双罐净水、车辆驾驶与居民委托，以及沙盒工业 1–5D（含两点铺管、双流换热、二元稳态蒸馏设计与独立工艺单元）和 2 公里只读远景体积流均已接入原生端。
-- **原生宿主与界面**：[原生桌面](crates/native-desktop/README.md)统一管理 Windows 与 Linux 窗口、虚拟输入、音频与设备生命周期；[原生客户端](crates/native-client/README.md)负责预测、会话切换与环境驱动；[渲染器](crates/native-renderer/README.md)提供照片材质、近景植被、动态昼夜天气、方向光阴影、近区体素间接光及屏幕空间遮蔽/反射；[游戏界面](crates/native-ui/README.md)覆盖角色三页签（背包/状态/任务）、按键绑定、开局引导与时段建议、连续制作及准星目标信息（WAILA）。共享音频、工业模型与纹理从 [assets/](assets/) 编译期嵌入。
+- **原生宿主与界面**：[原生桌面](crates/desktop/README.md)统一管理 Windows 与 Linux 窗口、虚拟输入、音频与设备生命周期；[客户端状态层](crates/client-state/)负责预测和重放，[会话层](crates/client-session/)维护网络连接，[运行时](crates/client-runtime/README.md)负责输入、场景切换与环境驱动。[渲染器](crates/renderer/README.md)提供照片材质、近景植被、动态昼夜天气、方向光阴影、近区体素间接光及屏幕空间遮蔽/反射；[游戏界面](crates/ui/README.md)覆盖角色三页签（背包/状态/任务）、按键绑定、开局引导与时段建议、连续制作及准星目标信息（WAILA）。共享音频、工业模型与纹理从 [assets/](assets/) 编译期嵌入。
 - **当前验收重点**：Linux 已完成逻辑回归、TLS QUIC 回环、Xvfb 隔离窗口与 Vulkan 离屏回读；[R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)与 [Windows 独立包验收](docs/r10/native-package.md)记录剩余实机与成品缺项。
 
 玩家操作见 [README.md](README.md)，构建、测试与协作约定见 [AGENTS.md](AGENTS.md)，状态归属与失效条件见[运行时状态机索引](STATE_MACHINES.md)。过往里程碑与重构实测记录可查 Git 历史（如 [`2dfee7f6`](https://github.com/Itsusinn/exa/blob/2dfee7f6/PLAN.md) 与 [`0d52dae7`](https://github.com/Itsusinn/exa/blob/0d52dae735977d994f4d7b26c5d1539a49a37fa2/PLAN.md)）。
@@ -27,25 +27,25 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [native-desktop](crates/native-desktop/src/main.rs) | 唯一正式入口 `exa`，启用 `desktop`。负责 Windows 和 Linux 窗口、事件、音频设备、菜单装配和退出。 |
-| [native-client](crates/native-client/src/host.rs) | Controller 协调启动、焦点和虚拟输入，Host 持有会话并调度固定步、插值和场景切换。 |
-| [native-ui](crates/native-ui/src/lib.rs)、[native-renderer](crates/native-renderer/src/lib.rs) | 分别生成 egui 界面与 wgpu 场景，主线程管理 GPU 资源。 |
-| [client-core](crates/client-core/)、[client](crates/client/) | 前者负责状态、预测和重放，后者负责会话、Quinn/QUIC、输入提交、插值和 CPU 网格。网络与磁盘工作在后台执行。 |
+| [desktop](crates/desktop/src/main.rs) | 唯一正式入口 `exa`，启用 `desktop`。负责 Windows 和 Linux 窗口、事件、音频设备、菜单装配和退出。 |
+| [client-runtime](crates/client-runtime/src/host.rs) | Controller 协调启动、焦点和虚拟输入，Host 持有会话并调度固定步、插值和场景切换。 |
+| [ui](crates/ui/src/lib.rs)、[renderer](crates/renderer/src/lib.rs) | 分别生成 egui 界面与 wgpu 场景，主线程管理 GPU 资源。 |
+| [client-state](crates/client-state/)、[client-session](crates/client-session/) | 前者负责状态、预测和重放，后者负责会话、Quinn/QUIC、输入提交、插值和 CPU 网格。网络与磁盘工作在后台执行。 |
 | [simulation](crates/simulation/) | 共享 Rapier 运动、体素与实体碰撞、射线、铺管、接罐与水源判定，以及随身制作、装料和领取的预检与结算。只从模型层取得工作区领域数据。 |
 | [protocol](crates/protocol/) | 定义消息和版本，负责序列化适配、设备记录转换与领域类型的兼容导出。 |
-| [model](crates/model/)、[process](crates/process/) | 前者定义时钟、玩家输入与身体状态、背包与物品、网格边界、车辆动作、配方、职业技能、设备事实、几何与设计，后者计算物性、工业过程、蒸馏设计、电网连通和功耗。求解器只读输入快照。 |
+| [model](crates/model/)、[industry](crates/industry/) | 前者定义时钟、玩家输入与身体状态、背包与物品、网格边界、车辆动作、配方、职业技能、设备事实、几何与设计，后者计算物性、工业过程、蒸馏设计、电网连通和功耗。求解器只读输入快照。 |
 | [codec](crates/codec/) | 纯 Rust 二进制编解码。Vest 组合器处理公共归档头和双方共用的网络帧。网络适配器负责流读写，服务端管理文件和映射生命周期。 |
 | [server](crates/server/) | `serve_world` 独占权威世界，处理命令、hecs 实体、战斗、制作计时与提交、生成、同步、工业调度、供电与库存记账和保存。单人通过回环 QUIC 使用同一服务端逻辑。 |
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
-| [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
-| [terrain-display](crates/terrain-display/) | [正式客户端](crates/native-client/src/terrain.rs)使用 [Display](crates/terrain-display/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。 |
-| [本地 MCP](crates/native-desktop/src/mcp.rs) | [Linux 验收脚本](scripts/acceptance.rs)通过标准输入输出驱动实际桌面客户端。Windows [启动器](crates/native-desktop/examples/acceptance.rs)负责非输入桌面、进程回收和结果复核。发布包只在外部验证。 |
+| [item-catalog](crates/item-catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
+| [terrain-display](crates/terrain-display/) | [正式客户端](crates/client-runtime/src/terrain.rs)使用 [Display](crates/terrain-display/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。 |
+| [本地 MCP](crates/desktop/src/mcp.rs) | [Linux 验收脚本](scripts/acceptance.rs)通过标准输入输出驱动实际桌面客户端。Windows [启动器](crates/desktop/examples/acceptance.rs)负责非输入桌面、进程回收和结果复核。发布包只在外部验证。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。快照夹具只依赖协议，连接、时钟推进和断言由各层负责。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
 ### 依赖与单人服边界
 
 - [依赖规则](scripts/layers.json)与[检查器](scripts/check_layers.rs)（`just layers`）校验全特性、全平台的直接与传递依赖；[CI](.github/workflows/verus.yml) 同时对比合并基线。`exa-simulation` 的工作区生产依赖限于 `exa-model`；客户端状态、会话、控制器、UI 与渲染器的生产依赖树均不得引入 `exa-server`、`exa-local-server` 或 `TestSupport` 层夹具。详见[依赖检查](AGENTS.md#依赖检查)与[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
-- 桌面通过 [`Controller::open_with_launcher`](crates/native-client/src/controller/startup.rs) 注入本地服启动函数，单人与多人共用同一 QUIC 客户端和权威模拟，离线漫游仅加载本地只读演示。[连接生命周期](crates/client/src/session/connection.rs)将本地服保存与网络线程退出解耦，主动断开立即停止收发并丢弃旧事件，保存完成前禁止切换本地世界。
+- 桌面通过 [`Controller::open_with_launcher`](crates/client-runtime/src/controller/startup.rs) 注入本地服启动函数，单人与多人共用同一 QUIC 客户端和权威模拟，离线漫游仅加载本地只读演示。[连接生命周期](crates/client-session/src/session/connection.rs)将本地服保存与网络线程退出解耦，主动断开立即停止收发并丢弃旧事件，保存完成前禁止切换本地世界。
 
 ### 世界流送、设备与空间查询
 
@@ -56,7 +56,7 @@
 ### 权威模拟、同步与存档
 
 - **输入、整帧校验与限流**：保持 30 Hz 固定步长，输入进入有界发送队列后才更新预测；`World3d.seq` 确认最后已执行输入，快照通过[整帧校验](crates/protocol/src/frontier/frame.rs)（含匹配的分页地面物品基线）后原子发布并重放未确认输入。[权威服](crates/server/src/voxel/delivery.rs)按连接维护 64 槽实时队列与 2 槽远景队列，实时快照整批预留槽位，关键回执或快照入队失败即断开慢连接。
-- **玩法规则与工业求解**：编译期嵌入的 [`gameplay.toml`](crates/server/assets/gameplay.toml) 与登录下发的物品/配方目录由权威服统一结算；持续动作（短休、包扎、制作）互斥，每步先结算伤害与死亡再推进动作。[process](crates/process/) 独立求解 PR78 物性、水力、双流换热、工艺单元、二元稳态蒸馏设计与六邻接电缆电网（生存模式优先保障管组泵功，再按设备 ID 分配取水与净水余电；含塔管组仍暂停运行），服务端审计组身份与物料能量守恒后才提交权威状态。
+- **玩法规则与工业求解**：编译期嵌入的 [`gameplay.toml`](crates/server/assets/gameplay.toml) 与登录下发的物品/配方目录由权威服统一结算；持续动作（短休、包扎、制作）互斥，每步先结算伤害与死亡再推进动作。[industry](crates/industry/) 独立求解 PR78 物性、水力、双流换热、工艺单元、二元稳态蒸馏设计与六邻接电缆电网（生存模式优先保障管组泵功，再按设备 ID 分配取水与净水余电；含塔管组仍暂停运行），服务端审计组身份与物料能量守恒后才提交权威状态。
 - **原子存档**：[归档写入](crates/server/src/archive_io.rs)以 `write_all` 顺序写出文件头与载荷并执行 `sync_all`，重命名[世界 v29 清单](crates/server/src/voxel/regions.rs)是唯一提交点，共同绑定区块 v3、玩家 v1、实体 v2、[工业 v8](crates/server/src/industry_data.rs)（库存须与交换账目平衡）和[车辆居民 v1](crates/server/src/frontier_data.rs)。发布前复用读档校验，失败仅清理本次排他新建文件。
 
 ## 兼容边界

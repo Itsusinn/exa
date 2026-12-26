@@ -1,4 +1,4 @@
-use exa_client::session::Session;
+use exa_client_session::session::Session;
 use exa_protocol::{GameMode, PlayerInput};
 use std::{
     path::PathBuf,

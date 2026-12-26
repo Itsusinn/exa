@@ -16,9 +16,9 @@ pub mod coordinates;
 #[path = "../crates/protocol/src/distant/layout.rs"]
 pub mod layout;
 pub use layout::*;
-#[path = "../crates/client/src/mesh.rs"]
+#[path = "../crates/client-session/src/mesh.rs"]
 pub mod mesh;
-#[path = "../crates/client-core/src/distant/receive.rs"]
+#[path = "../crates/client-state/src/distant/receive.rs"]
 pub mod receive;
-#[path = "../crates/client/src/distant/slot.rs"]
+#[path = "../crates/client-session/src/distant/slot.rs"]
 pub mod slot;

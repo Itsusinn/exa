@@ -13,7 +13,7 @@ pub mod recipes;
 pub mod voxel;
 
 // Keep existing host and client code on the original public module paths.
-pub use exa_process::{distillation, power, process, thermo};
+pub use exa_industry::{distillation, power, process, thermo};
 
 #[cfg(test)]
 fn test_dir(suite: &str) -> tempfile::TempDir {

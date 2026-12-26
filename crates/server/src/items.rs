@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-pub use exa_catalog::registry;
+pub use exa_item_catalog::registry;
 use exa_model::item::ItemInstance;
 #[cfg(test)]
 use exa_model::item::{ItemDefinition, ItemRegistry};

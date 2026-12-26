@@ -332,7 +332,7 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
 #[test]
 fn max_sync_batch_reserves_exactly_twenty_seven_live_slots() {
     let mut w = world(MAX_ITEMS);
-    // Optional input for the separate exa-client Session/QUIC integration run.
+    // Optional input for the QUIC integration tests in exa-client-session.
     // Use a fresh directory even when the environment variable is inherited.
     if std::env::var_os("EXA_EXPORT_GROUND_FIXTURE").is_some() {
         let dir = tempfile::tempdir().unwrap();

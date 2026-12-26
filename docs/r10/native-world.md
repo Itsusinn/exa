@@ -65,8 +65,8 @@ if ($LASTEXITCODE) { throw 'Survival capture review failed' }
 
 ## 审核依据
 
-- [启动器](../../crates/native-desktop/examples/acceptance/desktop.rs)固定运行本树 `target/debug/exa.exe`，核对 `.build.json` 的产物路径、`desktop`、`mcp` 与 `window-check` 特性、SHA-256 及 `exa-native-world-v1` 标记，传入六个隔离目录、五个文件路径与 `EXA_R10_NATIVE_WORLD=1`。身份、世界和锁位于 `user/` 下，设置、设计及落盘证书文件不应生成。控制器限时 90 秒，Job 限时 240 秒。
-- [逐帧审核](../../crates/native-desktop/examples/acceptance/desktop/world/route.rs)按固定路线消费 `out/events.jsonl`（上限 64 MiB、单行 8192 字节、至多 64 批虚拟输入），核对呈现号、输入前后控制权、实际字形点击坐标、焦点、捕获、连接、面板与退出。
-- [权威记录](../../crates/native-desktop/examples/acceptance/desktop/world/authority.rs)按连接核对玩家、生命代、tick、ACK、选格、物品及地形修订；聊天框编辑期间按住 W 跨权威 tick，预测与权威水平位置须保持不变，且只收到一次本人测试消息回显。
-- [落盘核对](../../crates/native-desktop/examples/acceptance/desktop/world/files.rs)退出后检查 v29 清单头、同批次五类归档文件头、UUID v4 格式，以及两次停服边界的身份一致、清单变化与世界锁/身份锁释放。
-- [画面审核](../../crates/native-desktop/examples/acceptance/desktop/world/images.rs)要求六张图均为 1280×800 不透明非纯色 sRGB RGBA8，近区 49 列 392 段就绪、待处理为零且有实体地形与照片材质绘制，仍需人工逐图确认中文字形清晰无遮挡。
+- [启动器](../../crates/desktop/examples/acceptance/desktop.rs)固定运行本树 `target/debug/exa.exe`，核对 `.build.json` 的产物路径、`desktop`、`mcp` 与 `window-check` 特性、SHA-256 及 `exa-native-world-v1` 标记，传入六个隔离目录、五个文件路径与 `EXA_R10_NATIVE_WORLD=1`。身份、世界和锁位于 `user/` 下，设置、设计及落盘证书文件不应生成。控制器限时 90 秒，Job 限时 240 秒。
+- [逐帧审核](../../crates/desktop/examples/acceptance/desktop/world/route.rs)按固定路线消费 `out/events.jsonl`（上限 64 MiB、单行 8192 字节、至多 64 批虚拟输入），核对呈现号、输入前后控制权、实际字形点击坐标、焦点、捕获、连接、面板与退出。
+- [权威记录](../../crates/desktop/examples/acceptance/desktop/world/authority.rs)按连接核对玩家、生命代、tick、ACK、选格、物品及地形修订；聊天框编辑期间按住 W 跨权威 tick，预测与权威水平位置须保持不变，且只收到一次本人测试消息回显。
+- [落盘核对](../../crates/desktop/examples/acceptance/desktop/world/files.rs)退出后检查 v29 清单头、同批次五类归档文件头、UUID v4 格式，以及两次停服边界的身份一致、清单变化与世界锁/身份锁释放。
+- [画面审核](../../crates/desktop/examples/acceptance/desktop/world/images.rs)要求六张图均为 1280×800 不透明非纯色 sRGB RGBA8，近区 49 列 392 段就绪、待处理为零且有实体地形与照片材质绘制，仍需人工逐图确认中文字形清晰无遮挡。

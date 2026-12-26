@@ -36,4 +36,4 @@ if ($LASTEXITCODE) { throw 'Industrial capture review failed' }
 
 - **选址与放置等待**：玩家原地转向，先找受阻预览，再找可建造位置，逐帧核对选格、规格、绘制调用、预览部件、眼位和表座朝向。右键放置后等待邻近地形植被锚点刷新清零、满七个世界 tick 且权威设备、扣料和绘制均就绪，期间不得派发输入或截图。
 - **仪表取景与投影**：近看前等储罐预览消失，保持 E 指向同一储罐，五行投影须位于横坐标 660 右侧、纵坐标 160 至 380 之间且至少 60×24 像素。暂停和设置按罐 ID 比对铭牌、百分比、体积、绝压和量程，表座位置、五行排版及字形数须与近看一致。
-- **进程与落盘校验**：[启动器](../../crates/native-desktop/examples/acceptance/desktop.rs)核对 `exa-native-industry-v1` 标记与独占变量 `EXA_R10_NATIVE_INDUSTRY=1`（子进程限时 210 秒，Job 限时 240 秒）。[独立审核](../../crates/native-desktop/examples/acceptance/desktop/industry.rs)读取 `events.jsonl`（限 64 MiB、256 批输入）与 `result.json`，退出后检查 `user/world3d.bin` 的 v29 头、同批次五份归档头、玩家 UUID、工业归档设备名称、`column-design.json` 参数及双锁释放，拒绝重解析点、临时文件、落盘证书和意外用户文件。
+- **进程与落盘校验**：[启动器](../../crates/desktop/examples/acceptance/desktop.rs)核对 `exa-native-industry-v1` 标记与独占变量 `EXA_R10_NATIVE_INDUSTRY=1`（子进程限时 210 秒，Job 限时 240 秒）。[独立审核](../../crates/desktop/examples/acceptance/desktop/industry.rs)读取 `events.jsonl`（限 64 MiB、256 批输入）与 `result.json`，退出后检查 `user/world3d.bin` 的 v29 头、同批次五份归档头、玩家 UUID、工业归档设备名称、`column-design.json` 参数及双锁释放，拒绝重解析点、临时文件、落盘证书和意外用户文件。

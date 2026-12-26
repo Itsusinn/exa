@@ -42,7 +42,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
         frame::MAX_BODY - PAGE_BOUND
     );
 
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let expected = state(LAST_TICK, MAX_ITEMS);
     let key = format!("legacy:{}", "x".repeat(128));
     assert_eq!(key.len(), MAX_ITEM_KEY);
@@ -100,7 +100,7 @@ fn full_legacy_and_tool_pages_inline_and_sixteen_pickups_fit() {
 
 #[test]
 fn saved_limit_roundtrips_in_original_order_one_page_at_a_time() {
-    let catalog = exa_catalog::registry().unwrap();
+    let catalog = exa_item_catalog::registry().unwrap();
     let mut source = rows(MAX_ITEMS);
     source[PAGE_SIZE - 1] = tool(0);
     source[PAGE_SIZE] = tool(1);
