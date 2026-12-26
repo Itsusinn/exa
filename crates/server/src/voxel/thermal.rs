@@ -242,6 +242,42 @@ mod tests {
     }
 
     #[test]
+    fn night_starts_at_nineteen_and_ends_at_six_even_under_cover() {
+        let mut clock = WorldClock::default();
+        let hour = 3600 * TICKS_PER_SECOND;
+        for (ticks, night) in [
+            (11 * hour - 1, false),
+            (11 * hour, true),
+            (16 * hour, true),
+            (22 * hour - 1, true),
+            (22 * hour, false),
+        ] {
+            while clock.elapsed_ticks() < ticks {
+                clock.advance_tick();
+            }
+            for (roof, walls, shelter) in [
+                (AIR, 3, Shelter::Open),
+                (LEAVES, 3, Shelter::Covered),
+                (PLANK, 2, Shelter::Covered),
+                (PLANK, 3, Shelter::Enclosed),
+            ] {
+                let sides = [[-5, 71, 0], [5, 71, 0], [0, 71, -5]];
+                let e = Exposure::sample([0., 70., 0.], clock, |cell| {
+                    if cell == [0, 79, 0] {
+                        roof
+                    } else if sides[..walls].contains(&cell) {
+                        PLANK
+                    } else {
+                        AIR
+                    }
+                });
+                assert_eq!((e.night, e.shelter), (night, shelter));
+                assert_eq!(e.exchange(true).0 == NORMAL, shelter == Shelter::Enclosed);
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_night_plateau_cold_thresholds_and_time_to_rescue() {
         let mut clock = WorldClock::default();
         for _ in 0..11 * 3600 * TICKS_PER_SECOND {

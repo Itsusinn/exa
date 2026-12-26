@@ -26,6 +26,8 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 生存模式的 [F1 开局目标](crates/native-ui/src/hud/goals.rs)依次引导移动、采木、打开背包、制板和制刀。随身材料允许跳步，持有石刀或收到对应制刀动作的成功完工回执后自动收起。临时进度按会话和角色世代隔离，仅将教学完成标记写入[本机设置](crates/native-client/src/settings/storage.rs)。[单人回环](crates/native-desktop/src/ui/world/tests/station/drive/practice.rs)验证自然采集、制刀、收纳和重开，Vulkan 回读另用持刀夹具检查 F1 回顾和窄屏布局。
 
+教学完成后，[F1 生存建议](crates/native-ui/src/hud/survival.rs)根据随身物资、同步时刻和庇护读数变化。17:00 开始提醒备好庇护，夜间沿用 19:00 至次日 06:00 的体温规则。单人回环核对重开前后的物资、雪地补顶和短休，双人 QUIC 验证拆墙后庇护变化。[受控时刻测试](crates/native-ui/src/hud/tests/goals/survival.rs)覆盖天亮、恢复白天提示及观察中断。跨时段 Vulkan 回读使用模拟快照，未在真实世界等待整夜。
+
 [游戏画面](crates/native-ui/src/hud/display.rs)左上角显示生命、食水、疲劳与短暂反馈，右上角显示时刻、同帧天气与目标。玩家编号和世代移到行动记录，身体页保留精确读数。[准星提示](crates/native-ui/src/hud/readings.rs)优先显示当前目标的操作与放置成本。[生存预警](crates/native-ui/src/hud/alerts.rs)在流血与两项伤害倒计时并发时合并倒计时，保留包扎建议。以上状态不写入世界存档。
 
 [食水预览](crates/native-client/src/host/inventory/body.rs)按登录物品表和本人状态计算一份的实得与溢出。超过 95% 时收起对应饮食建议，超过 65% 时不推荐会溢出的随身食水。两项阈值只影响提示。[身体页与 HUD](crates/native-ui/src/vitals.rs)分别显示个人采果倒计时、上次采集点在尝试时的综合等待和出生区补给冷却。Linux 单人重开与双人 QUIC 验证食水操作，满值和更换采集点用夹具覆盖，Vulkan 回读检查了 430×370 下的预览与倒计时。

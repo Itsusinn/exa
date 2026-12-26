@@ -552,9 +552,11 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             menu_visible: false,
             gi_ready: false,
         };
-        view.weather = weather
-            .present(&d.game, options, 0., None)
-            .map(|p| p.weather);
+        if frame.world.calendar == d.game.frame().world.calendar {
+            view.weather = weather
+                .present(&d.game, options, 0., None)
+                .map(|p| p.weather);
+        }
         let mut pass = d.hud.begin(&ctx, &frame, &mut raw, view);
         let mut output = d.menu.run_with(&ctx, raw, &frame, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0, theme::SURFACE);
@@ -600,7 +602,12 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             "working" => visible("制作中 · 剩余") && !visible("已完成"),
             "done" | "narrow" => visible("已完成 · 木板 ×4"),
             "knife" => !visible("向树") && !visible("做石刀"),
-            "review" => visible("开局目标 5/5") && visible("F1 收起"),
+            "review" | "review-small" => visible("开局目标 5/5") && visible("F1 收起"),
+            "evening" => visible("傍晚") && visible("仅遮顶") && !visible("Z 短休"),
+            "night" => visible("夜间") && visible("庇护") && !visible("天亮了"),
+            "night-small" => visible("夜间") && visible("仅遮顶") && visible("体温下降"),
+            "night-danger" => visible("流血") && !visible("三面墙") && !visible("制板"),
+            "dawn" => visible("天亮了") && visible("道路与村庄"),
             _ => true,
         };
         if name.starts_with("risk-") {
@@ -858,7 +865,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         Panel::None,
         "review",
         [1280, 800],
-        "食水和绷带",
+        "食物 2  饮用水 2  绷带 2",
         Some(&knife),
     )?;
     capture(
@@ -866,12 +873,70 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         Panel::None,
         "review-small",
         [430, 370],
-        "天黑前",
+        "食物 2  饮用水 2  绷带 2",
         Some(&knife),
+    )?;
+    // Controlled calendar and thermal readings. The server continues at normal speed.
+    knife.inventory = d.game.frame().world.inventory.clone();
+    assert_eq!(click(&mut d.game, input::Button::Left), None);
+    let mut clock = exa_protocol::WorldClock::default();
+    let dawn = 22 * 3600 * TICKS_PER_SECOND;
+    for (ticks, shelter, name, size, expected) in [
+        (
+            11 * 3600 * TICKS_PER_SECOND - 1,
+            exa_protocol::Shelter::Covered,
+            "evening",
+            [430, 370],
+            "三面墙",
+        ),
+        (
+            11 * 3600 * TICKS_PER_SECOND,
+            exa_protocol::Shelter::Covered,
+            "night-small",
+            [430, 370],
+            "三面墙",
+        ),
+        (
+            dawn - 1,
+            exa_protocol::Shelter::Enclosed,
+            "night",
+            [1280, 800],
+            "站稳按 Z 短休",
+        ),
+        (
+            dawn,
+            exa_protocol::Shelter::Enclosed,
+            "dawn",
+            [430, 370],
+            "规划供水",
+        ),
+    ] {
+        while clock.elapsed_ticks() < ticks {
+            clock.advance_tick();
+        }
+        knife.calendar.as_mut().unwrap().1 = clock;
+        let t = &mut knife.survival.as_mut().unwrap().needs.thermal;
+        t.shelter = shelter;
+        t.night = !(6..19).contains(&clock.calendar().1);
+        t.change = if name == "night-small" { -1 } else { 0 };
+        t.snow = name == "night-small";
+        t.temperature = if t.snow { 3660 } else { 3680 };
+        capture(&mut d, Panel::None, name, size, expected, Some(&knife))?;
+        if name == "night-small" {
+            risk.calendar = knife.calendar;
+            risk.survival.as_mut().unwrap().needs.thermal.night = true;
+        }
+    }
+    capture(
+        &mut d,
+        Panel::None,
+        "night-danger",
+        [430, 370],
+        "失温 · 2 秒后扣血",
+        Some(&risk),
     )?;
     // Aim at a real forage surface in the same world. Observe one server receipt at both scales.
     d.hud = hud::Hud::default();
-    assert_eq!(click(&mut d.game, input::Button::Left), None);
     let scope = d.game.frame().scope;
     assert_eq!(
         d.game.dispatch(scope, Command::SelectSlot(0)).dispatch,

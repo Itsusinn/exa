@@ -172,6 +172,28 @@ impl Ledger {
     }
 }
 
+fn review(r: &mut Run) -> Result<()> {
+    use winit::keyboard::{Key, NamedKey};
+    ensure!(r.frame()?.has("F1 开局回顾"));
+    for expanded in [true, false] {
+        let ui = &mut r.c.ui;
+        for pressed in [true, false] {
+            ui.input.key(
+                &Key::Named(NamedKey::F1),
+                None,
+                pressed,
+                false,
+                false,
+                &ui.platform,
+            );
+        }
+        let layout = r.frame()?;
+        ensure!(layout.has("食物 2  饮用水 2  绷带 2") == expanded);
+        ensure!(layout.has("F1 开局回顾") != expanded && !layout.has("天亮了"));
+    }
+    Ok(())
+}
+
 fn play(r: &mut Run, save: &Path) -> Result<()> {
     r.enter(0)?;
     ensure!(r.frame()?.has("开局目标 0/5"));
@@ -184,7 +206,7 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
     }
     ledger.verify(r)?;
     ledger.practice(r)?;
-    ensure!(r.frame()?.has("F1 开局回顾"));
+    review(r)?;
     ensure!(r.c.ui.file.values.survival_tutorial_complete);
     storage::round_trip(r)?;
     ledger.verify(r)?;
@@ -210,7 +232,7 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
     let effects = r.c.game.start(&r.start, Mode::Survival)?;
     r.c.apply(effects, &Forbidden);
     r.enter(0)?;
-    ensure!(r.frame()?.has("F1 开局回顾"));
+    review(r)?;
     let f = r.c.game.frame();
     ensure!(
         f.generation > generation

@@ -13,6 +13,7 @@ struct Supplies {
 
 #[derive(Default)]
 pub(super) struct Goals {
+    pub daylight: super::survival::Daylight,
     origin: Option<[f32; 3]>,
     moved: bool,
     bag: bool,
@@ -60,6 +61,9 @@ pub(crate) fn opening_recipe(frame: &Frame<'_>) -> Option<&'static str> {
 
 impl Goals {
     pub fn observe(&mut self, frame: &Frame<'_>, panel: Panel, learned: bool) {
+        if let Some((_, clock)) = frame.world.calendar {
+            self.daylight.observe(clock);
+        }
         if self.complete {
             return;
         }
@@ -122,18 +126,11 @@ impl Pass<'_, '_> {
         {
             return None;
         }
-        if g.folded {
-            return (panel == Panel::None).then(|| {
-                if g.complete {
-                    "F1 开局回顾"
-                } else {
-                    "F1 开局目标"
-                }
-                .into()
-            });
-        }
         if g.complete {
-            return Some("备好食水和绷带，天黑前找有屋顶的庇护处".into());
+            return None;
+        }
+        if g.folded {
+            return (panel == Panel::None).then(|| "F1 开局目标".into());
         }
         let world = self.frame.world;
         let craft = world.craft_view();

@@ -64,9 +64,11 @@ impl Pass<'_, '_> {
         format!("流血 · {step}")
     }
 
-    fn rest_step(&self) -> &'static str {
+    fn rest_step(&self, n: &NeedsView) -> &'static str {
         if let Some(step) = vitals::care_blocker(self.frame) {
             step
+        } else if self.hud.goals.daylight.seek_shelter(n) {
+            "先找庇护再短休"
         } else if self.controlling() {
             "站稳按 Z 短休"
         } else {
@@ -232,7 +234,7 @@ impl Pass<'_, '_> {
         }
         let can_treat = injured && n.rest.is_none() && vitals::healing(n).is_none();
         if can_treat {
-            push(format!("伤势 · {}", self.rest_step()), ACCENT);
+            push(format!("伤势 · {}", self.rest_step(n)), ACCENT);
         } else if !bleeding && !injured && hurt {
             push("受伤".into(), DANGER);
         }
@@ -246,7 +248,7 @@ impl Pass<'_, '_> {
         }
         if n.fatigue >= 5500 && n.rest.is_none() && !bleeding && !can_treat {
             let (stage, color) = vitals::fatigue(n.fatigue);
-            push(format!("{stage} · {}", self.rest_step()), color);
+            push(format!("{stage} · {}", self.rest_step(n)), color);
         }
         rows
     }

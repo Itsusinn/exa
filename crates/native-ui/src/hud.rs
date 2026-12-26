@@ -16,6 +16,7 @@ mod display;
 mod goals;
 pub(crate) use goals::opening_recipe;
 mod readings;
+mod survival;
 #[cfg(test)]
 mod tests;
 mod utility;
@@ -216,6 +217,9 @@ impl Hud {
         focused: bool,
     ) -> Option<controller::Ui> {
         let owner = identity(frame);
+        if !focused || !utility::eligible(frame) {
+            self.goals.daylight = Default::default();
+        }
         let stale = self.modal_scope.is_some_and(|scope| scope != frame.scope);
         if self.owner != owner
             || self.focused != focused

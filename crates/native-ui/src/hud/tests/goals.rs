@@ -1,6 +1,8 @@
 use super::*;
 use exa_protocol::{CraftActionView, CraftResult, CraftStatus, CraftView, Progression, Snapshot3d};
 
+mod survival;
+
 fn stack(id: &str) -> InventoryEntry {
     InventoryEntry {
         item_id: id.into(),
@@ -171,15 +173,15 @@ fn held_or_stored_knife_folds_once_and_f1_reviews_learned_steps() {
         d.world.inventory.slots[slot] = None;
         let _ = d.send(key(Key::F1));
         d.idle();
-        assert!(d.labels.contains("开局目标 5/5") && d.labels.contains("食水和绷带"));
-        assert!(d.labels.contains("庇护") && !d.labels.contains("做石刀"));
+        assert!(d.labels.contains("开局目标 5/5") && d.labels.contains("食物 0  饮用水 0  绷带 0"));
+        assert!(d.labels.contains("按 H 采果") && !d.labels.contains("做石刀"));
     }
     d.settings.survival_tutorial_complete = true;
     d.world.survival.as_mut().unwrap().life.generation += 1;
     d.idle();
     assert!(d.labels.contains("F1 开局回顾"));
     let _ = d.send(key(Key::F1));
-    assert!(d.labels.contains("食水和绷带"));
+    assert!(d.labels.contains("食物 0  饮用水 0  绷带 0"));
     d.generation += 1;
     d.idle();
     assert!(d.labels.contains("F1 开局回顾"));

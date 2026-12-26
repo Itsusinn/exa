@@ -338,7 +338,9 @@ impl Pass<'_, '_> {
                     && alerts.is_empty()
                 {
                     hp.push_str("    K 领食水与绷带");
-                } else {
+                } else if !self.hud.goals.daylight.seek_shelter(n)
+                    && (self.hud.goals.folded || !self.hud.goals.complete)
+                {
                     hp.push_str("    Z 短休");
                 }
             }
@@ -388,7 +390,11 @@ impl Pass<'_, '_> {
         let top_rows = lines.len().max(left_rows);
         let count = top_rows + alerts.len() + status.len() + usize::from(message.is_some());
         let pitch = ((area.height() * 0.5 - 14.) / count as f32).min(26.);
-        let rect = Rect::from_min_size(area.min, vec2(left, left_rows as f32 * pitch - 2.));
+        // Cap the compact review at four normal rows. Extra goal lines can share
+        // their vertical space with the vitals without shrinking HP and food text.
+        let top_height = (top_rows as f32 * pitch).min(4. * 26.);
+        let left_height = top_height.min(left_rows as f32 * 26.);
+        let rect = Rect::from_min_size(area.min, vec2(left, left_height - 2.));
         self.vitals(ui, rect, &hp);
         let width = lines
             .iter()
@@ -397,14 +403,14 @@ impl Pass<'_, '_> {
             .min(right.width());
         let rect = Rect::from_min_size(
             right.right_top() - vec2(width, 0.),
-            vec2(width, pitch * lines.len() as f32 - 2.),
+            vec2(width, (pitch * lines.len() as f32).min(top_height) - 2.),
         );
         self.plate(ui, rect);
         for (i, (text, color)) in lines.iter().enumerate() {
             reading(ui, row(rect, i, lines.len()), text, *color, 15.);
         }
 
-        let mut y = area.top() + top_rows as f32 * pitch;
+        let mut y = area.top() + top_height;
         for (text, color, alpha) in alerts
             .into_iter()
             .map(|a| (a.text, a.color, 1.))
@@ -421,11 +427,37 @@ impl Pass<'_, '_> {
     fn clock_and_goal(&self, width: f32, urgent: bool) -> Vec<(String, Color32)> {
         let heading = readings::heading(self.frame, self.view.weather);
         let mut lines = vec![(heading, PAPER)];
+        let goals = &self.hud.goals;
+        let narrow = width < 235.;
+        if goals.complete && super::utility::eligible(self.frame) {
+            let Some(n) = self.needs() else { return lines };
+            let busy = self.view.craft_pending || vitals::care_blocker(self.frame).is_some();
+            let toggle = if goals.folded {
+                format!("F1 开局回顾 · {}", goals.daylight.phase())
+            } else {
+                "开局目标 5/5   F1 收起".into()
+            };
+            if narrow {
+                lines.push((toggle, MUTED));
+            } else {
+                lines[0].0.push_str(&format!("    ·    {toggle}"));
+            }
+            if !goals.folded && !urgent && !busy {
+                let steps = if narrow {
+                    "移动 采木 背包 制板 制刀"
+                } else {
+                    "WASD 移动 → 左键采木 → Tab 背包 → C 制板 → 石刀"
+                };
+                let (state, action) = self.survival_plan(n);
+                lines.push((steps.into(), GOOD));
+                lines.push((state, PAPER));
+                lines.push((action.into(), ACCENT));
+            }
+            return lines;
+        }
         let Some(tip) = self.goal_tip() else {
             return lines;
         };
-        let goals = &self.hud.goals;
-        let narrow = width < 235.;
         let toggle = if goals.folded {
             tip.as_str()
         } else {
@@ -446,18 +478,7 @@ impl Pass<'_, '_> {
         if narrow {
             lines.push((format!("{title}  {toggle}"), MUTED));
         }
-        if goals.complete {
-            if narrow {
-                lines.push(("移动 → 采木 → 制板 → 石刀".into(), GOOD));
-                lines.push(("备食水和绷带，天黑前找庇护".into(), ACCENT));
-            } else {
-                lines.push((
-                    format!("{title}   ·   WASD 移动 → 左键采木 → Tab 背包 → C 制板 → 石刀"),
-                    GOOD,
-                ));
-                lines.push((tip, ACCENT));
-            }
-        } else if !urgent {
+        if !urgent {
             lines.push((
                 if narrow {
                     tip

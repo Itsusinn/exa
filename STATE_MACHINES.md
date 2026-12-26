@@ -58,6 +58,7 @@
 | 菜单与焦点 | [菜单](crates/native-ui/src/menu.rs)管理页面与设置草稿，[桌面宿主](crates/native-desktop/src/ui/bridge.rs)消费 Start、Disconnect、RequestExit 和设置动作 | 登录可取消，停服等待保存完成。关闭菜单时保持光标自由 |
 | 世界输入 | [Input](crates/native-client/src/input.rs)仅在玩家主动左击后申请捕获，[Owner](crates/native-desktop/src/lib.rs)核对请求编号并释放指针 | 首击只接管视角。失焦、死亡或打开界面清空按键和动作。虚拟输入不操作桌面指针 |
 | 背包、聊天和箱子 | [世界面板](crates/native-desktop/src/ui/world.rs)与控制器同步当前界面。[背包](crates/native-client/src/host/inventory.rs)区分等待箱子和已打开箱子 | 只接受请求位置的新快照。等候超过 3 秒、访问丢失或位置变化时关闭。旧快照不能重开 |
+| 生存教学与清晨提示 | [开局教学](crates/native-ui/src/hud/goals.rs)只在本机记住是否学过。制刀后按 F1 查看[当前物资与庇护建议](crates/native-ui/src/hud/survival.rs)。同一存活角色连续看到夜间跨入 06:00 时显示远行建议，07:00 恢复白天提示 | 相邻同步时刻须单调且相差不超过 30 步。换人、重连、失焦、死亡或退出生存 HUD 时清除观察记录。学习标记不提供物资或过夜证明 |
 | 容器存取 | [跨页选择](crates/native-client/src/host/inventory/slots.rs)保留来源、数量和两侧版本。提交后仅在背包和容器版本各推进一次、同一物品或工具实例的两侧数量变化吻合时才[显示存取结果](crates/native-ui/src/inventory/transfer.rs) | 存取没有独立回执号。服务端错误优先，证据不足提示核对，不自动重试。已观察到的成功结果不会因另一玩家随后操作而退回未确认状态 |
 | 随身制作 | 生存背包按 C 进入[制作页](crates/native-ui/src/crafting.rs)，选择配方、修理或拆解目标格后确认。[控制器](crates/native-client/src/host/crafting.rs)校验本次选择并提交 | 重选、离开或失焦清除未提交操作。收起界面后已开始的动作继续，死亡或切换会话时清理界面 |
 | [连续制作](crates/native-ui/src/crafting/batch.rs) | 普通制作一次确认 1–10 次。只有当前请求成功完工、没有其他待确认或活动请求时，才用最新目录重新准备并提交下一次 | 材料不足、拒绝、中断、切换配方、停止后续、失焦或离页均停止续做。当前提交仍由服务端结算。[浏览状态](crates/native-ui/src/crafting/browser.rs)只在同一会话和角色内恢复，不恢复操作或确认 |
