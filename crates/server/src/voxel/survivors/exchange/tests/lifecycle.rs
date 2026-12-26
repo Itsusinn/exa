@@ -196,6 +196,80 @@ fn access_is_explicit_target_specific_and_rechecked_on_refresh_and_mutation() {
 }
 
 #[test]
+fn denial_for_another_resident_consumes_the_request_but_preserves_the_open_quote() {
+    let (mut roster, [medic, other, ..]) = setup(0);
+    let mut p = Player::new(&roster, A);
+    p.bag.slots[0] = Some(stack(Good::Plank, 3));
+    let before = p.bag.clone();
+    let previous = p.open(&mut roster, 0, other);
+    let current = p.open(&mut roster, 0, medic);
+    let access = Access::Granted(medic);
+    let purchase = trade(previous, Trade::Basic, 0);
+    for (granted, action, reason) in [
+        (
+            Access::Denied,
+            Action::View {
+                id: other.network_id,
+            },
+            DENIED,
+        ),
+        (access, purchase, DENIED),
+        (Access::Granted(other), purchase, STALE),
+    ] {
+        let failed = p.send(&mut roster, 1, granted, action);
+        assert!(!failed.success);
+        assert_eq!(failed.message, reason);
+        assert_eq!(failed.id, other.network_id);
+        let replay = p.request(failed.request_id, trade(current, Trade::Basic, 0));
+        assert!(p
+            .session
+            .handle(p.who, access, clock(1), &mut roster, &mut p.bag, replay)
+            .is_none());
+        assert_eq!(p.session.receipt(p.who), Some(&failed));
+        assert_eq!(p.view(), current);
+        assert_eq!(p.bag, before);
+    }
+    p.exchange(&mut roster, 1, medic, barter::Choice::Trade(Offer::Basic));
+}
+
+#[test]
+fn closed_quote_cannot_reopen_on_replay_or_close_a_fresh_view() {
+    let (mut roster, [medic, ..]) = setup(0);
+    let mut p = Player::new(&roster, A);
+    let access = Access::Granted(medic);
+    let first = p.open(&mut roster, 0, medic);
+    let close = Action::Close { panel: first.key };
+    let closed = p.send(&mut roster, 0, Access::Denied, close);
+    assert!(closed.success);
+    let replay = p.request(
+        closed.request_id,
+        Action::View {
+            id: medic.network_id,
+        },
+    );
+    assert!(p
+        .session
+        .handle(p.who, access, clock(0), &mut roster, &mut p.bag, replay)
+        .is_none());
+    assert_eq!(p.session.receipt(p.who), Some(&closed));
+    assert!(p.session.panel(p.who).is_none());
+
+    let fresh = p.open(&mut roster, 0, medic);
+    assert_ne!(first.key.token, fresh.key.token);
+    assert_eq!(first.key.revision, fresh.key.revision);
+    let stale_close = p.send(&mut roster, OFFER_TICKS, Access::Denied, close);
+    assert!(!stale_close.success && stale_close.message == STALE);
+    assert_eq!(p.view(), fresh);
+
+    // Unlike a stale close, a stale mutation for the open resident refreshes time.
+    let stale_claim = p.send(&mut roster, OFFER_TICKS, access, accept(first));
+    assert!(!stale_claim.success && stale_claim.message == STALE);
+    assert_eq!(p.view().tick, OFFER_TICKS);
+    assert!(matches!(p.view().phase, Phase::Waiting { .. }));
+    assert_eq!(roster.pending(p.who.owner).count(), 0);
+}
+
+#[test]
 fn tick_only_refresh_preserves_key_but_close_reopen_and_switch_invalidate_it() {
     let (mut roster, [medic, other, ..]) = setup(0);
     let mut p = Player::new(&roster, A);

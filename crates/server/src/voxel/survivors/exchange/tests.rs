@@ -376,6 +376,62 @@ fn full_bag_delivery_requires_complete_reward_and_preserves_claim_on_failure() {
 }
 
 #[test]
+fn delivery_checks_the_claim_before_the_bag_and_requires_a_new_id_after_either_failure() {
+    let (mut roster, [medic, ..]) = setup(0);
+    let access = Access::Granted(medic);
+    let mut p = Player::new(&roster, A);
+    p.bag.slots[0] = Some(stack(Good::Drink, 2));
+    let posted = p.open(&mut roster, 0, medic);
+    assert!(p.send(&mut roster, 0, access, accept(posted)).success);
+    let mine = p.view();
+    let before = p.bag.clone();
+    let ledger = roster
+        .panel(clock(0), medic.network_id, p.who.owner)
+        .unwrap();
+    for (serial, reason) in [
+        (mine.serial + 1, "委托已失效"),
+        (mine.serial, "背包已变化，请重新确认"),
+    ] {
+        let action = Action::Deliver {
+            panel: mine.key,
+            serial,
+            expected_inventory_revision: before.revision + 1,
+        };
+        let failed = p.send(&mut roster, 0, access, action);
+        assert!(!failed.success);
+        assert_eq!(failed.message, reason);
+        let replay = p.request(failed.request_id, deliver(mine, before.revision));
+        assert!(p
+            .session
+            .handle(p.who, access, clock(0), &mut roster, &mut p.bag, replay)
+            .is_none());
+        assert_eq!(p.session.receipt(p.who), Some(&failed));
+        assert_eq!(p.view(), mine);
+        assert_eq!(p.bag, before);
+        assert_eq!(
+            roster
+                .panel(clock(0), medic.network_id, p.who.owner)
+                .unwrap(),
+            ledger
+        );
+        assert_eq!(
+            roster.pending(p.who.owner).collect::<Vec<_>>(),
+            [medic.network_id]
+        );
+    }
+    p.exchange(
+        &mut roster,
+        0,
+        medic,
+        barter::Choice::Deliver {
+            serial: mine.serial,
+        },
+    );
+    assert_eq!(p.view().scores.valley_aid, 1);
+    assert_eq!(roster.pending(p.who.owner).count(), 0);
+}
+
+#[test]
 fn two_sessions_contest_one_claim_and_cannot_deliver_twice() {
     let (mut roster, [medic, ..]) = setup(0);
     let access = Access::Granted(medic);

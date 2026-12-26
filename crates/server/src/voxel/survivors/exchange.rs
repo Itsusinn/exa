@@ -5,14 +5,13 @@ use super::{
     roster::{self, Roster},
     Identity,
 };
-use exa_model::{
-    community::TradeError,
-    relief::{self, Character},
-};
+use exa_model::relief::Character;
 use exa_protocol::{community as wire, CharacterLife, PlayerInventory, WorldClock};
-use exa_simulation::{barter, crafting::CraftError};
+use exa_simulation::barter;
+use settlement::Settlement;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod settlement;
 #[cfg(test)]
 mod tests;
 
@@ -34,8 +33,8 @@ impl Recipient {
 }
 
 /// Recompute for this one operation under exclusive world access. Require a
-/// living, available player, current nearby target, aim, range, unobstructed
-/// terrain and Patrol::can_interact with fresh Local. Greeting alone is insufficient.
+/// living, available player and confirm the target with Patrol::targeted_by
+/// on fresh local data. A greeting alone is insufficient.
 #[derive(Clone, Copy)]
 pub enum Access {
     Denied,
@@ -49,7 +48,7 @@ impl Access {
     }
 }
 
-struct Open {
+struct Quote {
     real: roster::Panel,
     view: wire::Panel,
 }
@@ -67,19 +66,20 @@ fn issue(counter: &AtomicU64) -> Option<u64> {
         .map(|last| last + 1)
 }
 
-impl Open {
+impl Quote {
+    // A tick alone preserves the quote. A change in either faction's score
+    // may come from another resident without changing this ledger's revision.
+    fn still_valid(&self, real: &roster::Panel) -> bool {
+        self.real.identity == real.identity
+            && self.real.revision == real.revision
+            && self.real.actor == real.actor
+    }
+
     fn display(real: roster::Panel, previous: Option<&Self>) -> Option<Self> {
-        let token = match previous {
-            Some(old)
-                if old.real.identity == real.identity
-                    && old.real.revision == real.revision
-                    && old.real.actor == real.actor =>
-            {
-                old.view.key.token
-            }
-            _ => issue(&LAST_TOKEN)?,
-        };
-        // Roster increments revision for every ledger change except tick.
+        let token = previous
+            .filter(|old| old.still_valid(&real))
+            .map(|old| old.view.key.token)
+            .or_else(|| issue(&LAST_TOKEN))?;
         let key = wire::PanelKey {
             id: real.identity.network_id,
             revision: real.revision,
@@ -92,7 +92,7 @@ impl Open {
 
 pub struct Session {
     recipient: Recipient,
-    open: Option<Open>,
+    open: Option<Quote>,
     // Also the high-water mark, including the last rejected genuine request.
     latest: Option<wire::Receipt>,
 }
@@ -147,8 +147,21 @@ impl Session {
     fn update(&mut self, id: u32, clock: WorldClock, roster: &mut Roster) -> Option<wire::Panel> {
         let old = self.open.take();
         let real = roster.panel(clock, id, self.recipient.owner).ok()?;
-        self.open = Open::display(real, old.as_ref());
+        self.open = Quote::display(real, old.as_ref());
         self.panel(self.recipient)
+    }
+
+    // Only genuine, new requests advance the watermark, even on rejection.
+    fn admits(&self, current: Recipient, roster: &Roster, request: &wire::Request) -> bool {
+        current == self.recipient
+            && request.validate().is_ok()
+            && request.player_id == current.player_id
+            && request.generation == current.owner.generation()
+            && self
+                .latest
+                .as_ref()
+                .is_none_or(|last| request.request_id > last.request_id)
+            && current.living(roster)
     }
 
     /// Call synchronously with the current connection's real bag. No callbacks,
@@ -163,16 +176,7 @@ impl Session {
         bag: &mut PlayerInventory,
         request: wire::Request,
     ) -> Option<&wire::Receipt> {
-        if current != self.recipient
-            || request.validate().is_err()
-            || request.player_id != current.player_id
-            || request.generation != current.owner.generation()
-            || self
-                .latest
-                .as_ref()
-                .is_some_and(|r| request.request_id <= r.request_id)
-            || !current.living(roster)
-        {
+        if !self.admits(current, roster, &request) {
             return None;
         }
         let outcome = self.process(access, clock, roster, bag, request.action);
@@ -195,38 +199,63 @@ impl Session {
         bag: &mut PlayerInventory,
         action: wire::Action,
     ) -> Outcome {
+        use wire::Action;
+
         let id = action.id();
-        if let wire::Action::Close { panel } = action {
-            if self.open.as_ref().is_some_and(|o| o.view.key == panel) {
+        let open = self.open.as_ref().filter(|quote| quote.view.key.id == id);
+        let (key, settlement) = match action {
+            Action::Close { panel } => {
+                // Closing needs the exact key but no longer requires line of sight.
+                if open.is_none_or(|quote| quote.view.key != panel) {
+                    return Err(STALE);
+                }
                 self.revoke();
                 return Ok("已关闭居民面板");
             }
-            return Err(STALE);
-        }
-        if !access.allows(roster, id) {
-            if self.open.as_ref().is_some_and(|o| o.view.key.id == id) {
-                self.revoke();
+            _ if !access.allows(roster, id) => {
+                if open.is_some() {
+                    self.revoke();
+                }
+                return Err(DENIED);
             }
-            return Err(DENIED);
-        }
-        if matches!(action, wire::Action::View { .. }) {
-            // Explicit View starts a new interaction, even at the same target.
-            // Ordinary tick updates use refresh and can keep the existing key.
-            self.revoke();
-            return self
-                .update(id, clock, roster)
-                .map(|_| "已查看居民物资")
-                .ok_or("暂时无法显示居民面板");
-        }
+            Action::View { .. } => {
+                // Every explicit view starts a new interaction, even at the same target.
+                self.revoke();
+                return self
+                    .update(id, clock, roster)
+                    .map(|_| "已查看居民物资")
+                    .ok_or("暂时无法显示居民面板");
+            }
+            Action::Accept { panel, serial } => (panel, Settlement::Accept(serial)),
+            Action::Trade {
+                panel,
+                offer,
+                expected_inventory_revision,
+            } => (
+                panel,
+                Settlement::Barter(barter::Request {
+                    choice: barter::Choice::Trade(offer.into()),
+                    expected_revision: expected_inventory_revision,
+                }),
+            ),
+            Action::Deliver {
+                panel,
+                serial,
+                expected_inventory_revision,
+            } => (
+                panel,
+                Settlement::Barter(barter::Request {
+                    choice: barter::Choice::Deliver { serial },
+                    expected_revision: expected_inventory_revision,
+                }),
+            ),
+        };
 
-        let open = self.open.as_ref().ok_or(STALE)?;
-        if open.view.key.id != id {
-            return Err(STALE);
-        }
-        // Never refresh before prepare. A mismatch (even just a score change
-        // from a different resident) must invalidate the displayed quote.
-        let outcome = if action.expected_panel() == Some(open.view.key) {
-            settle(roster, clock, self.recipient.owner, open.real, bag, action)
+        // A request for some other resident must leave the open quote alone.
+        // Check the displayed facts before refreshing, even if only scores changed.
+        let quote = open.ok_or(STALE)?;
+        let outcome = if key == quote.view.key {
+            settlement.commit(roster, clock, self.recipient.owner, quote.real, bag)
         } else {
             Err(STALE)
         };
@@ -234,107 +263,5 @@ impl Session {
         // panel but cannot turn a committed success into a failed transaction.
         let _ = self.update(id, clock, roster);
         outcome
-    }
-}
-
-fn settle(
-    roster: &mut Roster,
-    clock: WorldClock,
-    owner: Character,
-    expected: roster::Panel,
-    bag: &mut PlayerInventory,
-    action: wire::Action,
-) -> Outcome {
-    use wire::Action;
-    let (change, request, success) = match action {
-        Action::Accept { serial, .. } => {
-            let claim = roster
-                .prepare(clock, owner, expected, roster::Action::Accept(serial))
-                .map_err(roster_error)?;
-            roster.commit(clock, owner, claim).map_err(roster_error)?;
-            return Ok("已接下求援委托");
-        }
-        Action::Trade {
-            offer,
-            expected_inventory_revision,
-            ..
-        } => (
-            roster::Action::Trade(offer.into()),
-            barter::Request {
-                choice: barter::Choice::Trade(offer.into()),
-                expected_revision: expected_inventory_revision,
-            },
-            "易货成功",
-        ),
-        Action::Deliver {
-            serial,
-            expected_inventory_revision,
-            ..
-        } => (
-            roster::Action::Deliver(serial),
-            barter::Request {
-                choice: barter::Choice::Deliver { serial },
-                expected_revision: expected_inventory_revision,
-            },
-            "交付成功，奖励已入包",
-        ),
-        Action::View { .. } | Action::Close { .. } => return Err(STALE),
-    };
-    let prepared = roster
-        .prepare(clock, owner, expected, change)
-        .map_err(roster_error)?;
-    let source = prepared.source();
-    let items = crate::items::registry().map_err(|_| "物品目录不可用")?;
-    let candidate = request
-        .apply(
-            source.ledger.fields().tick,
-            source.ledger,
-            source.actor,
-            bag,
-            items,
-        )
-        .map_err(bag_error)?;
-    if prepared.deal() != Some(candidate.deal) || prepared.standing_after() != candidate.standing {
-        return Err("结算核对失败");
-    }
-    roster
-        .commit(clock, owner, prepared)
-        .map_err(roster_error)?;
-    *bag = candidate.inventory;
-    Ok(success)
-}
-
-fn roster_error(error: roster::Error) -> &'static str {
-    match error {
-        roster::Error::Stale => STALE,
-        roster::Error::InvalidLife => "角色已失效",
-        roster::Error::Relief(reason) => relief_error(reason),
-        _ => "居民账本暂不可用",
-    }
-}
-
-fn relief_error(error: relief::Error) -> &'static str {
-    use relief::Error;
-    match error {
-        Error::StaleRequest => "委托已失效",
-        Error::AlreadyClaimed => "委托已被接取",
-        Error::NotClaimed => "请先接取委托",
-        Error::WrongOwner => "该委托由他人接取",
-        Error::Reserved => "余货已预留给求援委托",
-        Error::Trade(TradeError::TrustRequired) => "信任不足，无法使用优惠",
-        Error::Trade(TradeError::Insufficient(_)) => "居民货物不足",
-        Error::Trade(TradeError::Full(_)) => "居民无法再收货",
-        _ => "委托或报价异常",
-    }
-}
-
-fn bag_error(error: barter::Error) -> &'static str {
-    match error {
-        barter::Error::Shortfall { .. } => "随身物资不足",
-        barter::Error::Relief(reason) => relief_error(reason),
-        barter::Error::Inventory(CraftError::RevisionMismatch) => "背包已变化，请重新确认",
-        barter::Error::Inventory(CraftError::NoSpace) => "背包空间不足",
-        barter::Error::Inventory(CraftError::RevisionExhausted) => "背包修订已达上限",
-        _ => "物品或背包异常",
     }
 }
