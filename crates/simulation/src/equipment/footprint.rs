@@ -63,6 +63,17 @@ impl Footprint {
         (0..3).all(|i| self.first[i].max(other.first[i]) <= self.last[i].min(other.last[i]))
     }
 
+    /// Saturating size for choosing between enumerating a volume and scanning a list.
+    pub fn cell_count(self) -> usize {
+        (0..3).fold(1usize, |size, i| {
+            if self.last[i] < self.first[i] {
+                return 0;
+            }
+            let span = self.first[i].abs_diff(self.last[i]) as usize;
+            size.saturating_mul(span.saturating_add(1))
+        })
+    }
+
     /// Visit cells in Y, Z, X order, with X advancing fastest.
     pub fn cells(self) -> impl Iterator<Item = [i32; 3]> {
         self.positions(1)
@@ -110,11 +121,14 @@ mod tests {
         let p = Footprint::cell([-1, 1, 3]);
         assert_eq!(p.expanded(0), p);
         assert_eq!(p.expanded(2), p.with_border().with_border());
+        assert_eq!(p.expanded(2).cell_count(), 125);
         assert_eq!(p.expanded(2).cells().count(), 125);
+        assert!(p.expanded(u16::MAX).cell_count() > 100_000);
         assert_eq!(p.expanded(2).buckets::<4>().count(), 8);
         let end = Footprint::cell([i32::MIN, 0, i32::MAX]).expanded(2);
         assert_eq!(end.first, [i32::MIN, -2, i32::MAX - 2]);
         assert_eq!(end.last, [i32::MIN + 2, 2, i32::MAX]);
+        assert_eq!(end.cell_count(), 45);
     }
 
     fn reference(device: &Equipment) -> Vec<[i32; 3]> {
@@ -229,6 +243,11 @@ mod tests {
         });
         verify(&tank);
         assert_eq!(Footprint::of(&tank).with_border().cells().count(), 0);
-        assert!(!full.overlaps(Footprint::of(&tank)));
+        let empty = Footprint::of(&tank);
+        assert_eq!(empty.cell_count(), 0);
+        assert!(!full.overlaps(empty));
+        let across_zero = Footprint::cell([0; 3]).expanded(1);
+        assert!(!across_zero.overlaps(empty));
+        assert!(!empty.overlaps(across_zero));
     }
 }

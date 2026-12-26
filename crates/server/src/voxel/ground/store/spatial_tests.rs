@@ -95,6 +95,8 @@ fn bulk_replacement_and_interrupted_restore_do_not_leave_stale_buckets() {
     let point = [16.5, 32.5, -16.1];
     let cell = Footprint::cell([16, 32, -17]);
     assert!(!store.occupies(cell));
+    assert!(store.occupies(Footprint::cell([0; 3]).expanded(u16::MAX)));
+    assert!(!store.occupies(Footprint::cell([i32::MIN; 3]).expanded(u16::MAX)));
     let mut items = store.snapshot();
     items[0].position = point;
     store.replace_items(items);

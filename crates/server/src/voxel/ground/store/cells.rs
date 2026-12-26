@@ -66,7 +66,10 @@ impl GroundStore {
     }
 
     fn first_in(&self, volume: Footprint, matches: impl Fn([f32; 3]) -> bool) -> Option<usize> {
-        let Some(cells) = self.local_index() else {
+        let Some(cells) = self
+            .local_index()
+            .filter(|_| volume.cell_count() <= self.items.len())
+        else {
             return self.items.iter().position(|item| matches(item.position));
         };
         // Each run is sorted by original ordinal, not by item ID or distance.
