@@ -4,8 +4,16 @@
 use super::road_route::{
     plan_road, RoadBounds, RoadRoute, RoadSurface, RoadTile, EARTHWORK, MAX_DETOUR, MAX_DISTANCE,
 };
+use exa_model::{CHUNK_EDGE, WORLD_LIMIT};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
+
+mod job;
+#[cfg(test)]
+mod tests;
+
+use job::Query;
+pub(crate) use job::RoadJob;
 
 type Xz = [i32; 2];
 type Pair = [Xz; 2];
@@ -66,6 +74,14 @@ struct Rect {
 }
 
 impl Rect {
+    fn region(key: Xz) -> Self {
+        let lo = key.map(|v| v * REGION);
+        Self {
+            lo,
+            hi: lo.map(|v| v + REGION - 1),
+        }
+    }
+
     fn between(a: Xz, b: Xz) -> Self {
         Self {
             lo: [a[0].min(b[0]), a[1].min(b[1])],
@@ -89,6 +105,10 @@ impl Rect {
         let [u, v] = bucket(self.hi);
         (x..=u).flat_map(move |i| (z..=v).map(move |j| [i, j]))
     }
+}
+
+pub(crate) fn column_region(column: [i32; 2]) -> [i32; 2] {
+    column.map(|v| v.div_euclid(REGION / CHUNK_EDGE))
 }
 
 fn bucket(p: Xz) -> Xz {
@@ -209,13 +229,33 @@ pub(crate) struct RoadPatch {
 }
 
 impl RoadPatch {
+    // Keep the entire route for inspection, but index only this region's tiles.
+    fn accept(&mut self, pair: Pair, route: &Route) {
+        if let Some(region) = self.region {
+            let bounds = Rect::region(region);
+            for &tile in route.footprint() {
+                let p = horizontal(tile.pos);
+                if bounds.contains(p) {
+                    if let Some(step) = route.riser(tile.pos) {
+                        self.steps.insert(p, step);
+                    }
+                    self.columns
+                        .entry(p.map(|v| v.div_euclid(CHUNK_EDGE)))
+                        .or_default()
+                        .push(tile);
+                }
+            }
+        }
+        self.roads.insert(pair, route.clone());
+    }
+
     pub fn step(&self, p: Xz) -> Option<u8> {
         self.steps.get(&p).copied()
     }
     /// None for a different region or a pair-only inspection. Only a
     /// successful region query can authorize an empty column.
     pub fn in_column(&self, column: Xz) -> Option<&[RoadTile]> {
-        if self.region != Some(column.map(|v| v.div_euclid(REGION / 16))) {
+        if self.region != Some(column_region(column)) {
             return None;
         }
         Some(self.columns.get(&column).map_or(&[], Vec::as_slice))
@@ -243,7 +283,7 @@ impl RoadNetwork {
         world: RoadBounds,
         source: impl RoadSnapshot + 'static,
     ) -> Result<Self, NetworkError> {
-        if !(1..=32768).contains(&world.limit) || world.height < 5 {
+        if !(1..=WORLD_LIMIT).contains(&world.limit) || world.height < 5 {
             return Err(NetworkError::Invalid);
         }
         Ok(Self {
@@ -259,28 +299,17 @@ impl RoadNetwork {
     }
 
     pub fn cached(&self, c: Xz) -> Option<Arc<RoadPatch>> {
-        self.patches.get(c.map(|v| v.div_euclid(REGION / 16)))
+        self.patches.get(column_region(c))
     }
 
     /// Column coordinates, not block origins. A patch covers 12x12 columns.
     pub fn column(&self, column: Xz) -> Result<RoadJob<'_>, NetworkError> {
         let n = self.world.limit;
-        if column
-            .iter()
-            .any(|&c| !((-n).div_euclid(16)..=(n - 1).div_euclid(16)).contains(&c))
-        {
+        let range = (-n).div_euclid(CHUNK_EDGE)..=(n - 1).div_euclid(CHUNK_EDGE);
+        if column.iter().any(|c| !range.contains(c)) {
             return Err(NetworkError::Invalid);
         }
-        let key = column.map(|v| v.div_euclid(REGION / 16));
-        let lo = key.map(|v| v * REGION);
-        Ok(RoadJob::new(
-            self,
-            Rect {
-                lo,
-                hi: lo.map(|v| v + REGION - 1),
-            },
-            Some(key),
-        ))
+        Ok(RoadJob::new(self, Query::Region(column_region(column))))
     }
 
     /// Same eligibility and conflict decisions as a patch, in either order.
@@ -295,9 +324,7 @@ impl RoadNetwork {
         {
             return Err(NetworkError::Invalid);
         }
-        let mut job = RoadJob::new(self, Rect::between(a, b), None);
-        job.only = Some([a.min(b), a.max(b)]);
-        Ok(job)
+        Ok(RoadJob::new(self, Query::Pair([a.min(b), a.max(b)])))
     }
 }
 
@@ -332,43 +359,13 @@ impl Edge {
     }
 }
 
-struct Check {
-    pair: Pair,
-    route: Route,
-    competitors: Option<VecDeque<Edge>>,
-}
-
-/// Per-request progress survives cache eviction. Drop to cancel. A poll
-/// fetches at most 24 new buckets and runs at most one bounded route search.
-pub(crate) struct RoadJob<'a> {
+// Keep the request's site windows across polls, including after FIFO eviction.
+struct Planner<'a> {
     net: &'a RoadNetwork,
-    rect: Rect,
-    key: Option<Xz>,
-    only: Option<Pair>,
     local: BTreeMap<Xz, Sites>,
-    todo: Option<VecDeque<Edge>>,
-    check: Option<Check>,
-    patch: RoadPatch,
-    done: Option<Arc<RoadPatch>>,
 }
-impl<'a> RoadJob<'a> {
-    fn new(net: &'a RoadNetwork, rect: Rect, key: Option<Xz>) -> Self {
-        Self {
-            net,
-            rect,
-            key,
-            only: None,
-            local: BTreeMap::new(),
-            todo: None,
-            check: None,
-            patch: RoadPatch {
-                region: key,
-                ..Default::default()
-            },
-            done: None,
-        }
-    }
 
+impl Planner<'_> {
     fn load(&mut self, window: Rect, reads: &mut usize) -> Result<(), NetworkError> {
         let n = self.net.world.limit;
         let world = Rect {
@@ -379,11 +376,7 @@ impl<'a> RoadJob<'a> {
             if self.local.contains_key(&key) {
                 continue;
             }
-            let lo = key.map(|v| v * REGION);
-            if !world.overlaps(Rect {
-                lo,
-                hi: lo.map(|v| v + REGION - 1),
-            }) {
+            if !world.overlaps(Rect::region(key)) {
                 continue;
             }
             let sites = if let Some(hit) = self.net.sites.get(key) {
@@ -538,100 +531,27 @@ impl<'a> RoadJob<'a> {
             .is_none()
     }
 
-    pub fn poll(&mut self) -> Result<Arc<RoadPatch>, NetworkError> {
-        if let Some(hit) = self
-            .done
-            .clone()
-            .or_else(|| self.key.and_then(|k| self.net.patches.get(k)))
-        {
-            return Ok(hit);
+    // Leave the current gate pair in place on Yield or Unavailable. Only a
+    // definitive failure advances the edge to its next choice.
+    fn raw(&self, edge: &mut Edge, search: &mut bool) -> Result<Option<Route>, NetworkError> {
+        while let Some(&gates) = edge.options.first() {
+            let route = if let Some(hit) = self.net.attempts.get((edge.pair, gates)) {
+                hit
+            } else {
+                if !*search {
+                    return Err(NetworkError::Yield);
+                }
+                *search = false;
+                let route = attempt(self.net, &self.local, edge.pair, gates)?;
+                self.net.attempts.put((edge.pair, gates), route.clone());
+                route
+            };
+            if route.is_some() {
+                return Ok(route);
+            }
+            edge.options.remove(0);
         }
-        let mut reads = 24;
-        let mut search = true;
-        if self.todo.is_none() {
-            let mut edges = self.candidates(self.rect, &mut reads)?;
-            if let Some(pair) = self.only {
-                edges.retain(|e| e.pair == pair);
-            }
-            self.todo = Some(edges);
-        }
-        // Bound cheap warm-cache operations as well as expensive searches.
-        for _ in 0..32 {
-            if self.check.is_none() {
-                let Some(edge) = self.todo.as_mut().and_then(|q| q.front_mut()) else {
-                    let result = Arc::new(std::mem::take(&mut self.patch));
-                    if let Some(key) = self.key {
-                        self.net.patches.put(key, result.clone());
-                    }
-                    self.done = Some(result.clone());
-                    return Ok(result);
-                };
-                let route = raw(self.net, &self.local, edge, &mut search)?;
-                let pair = edge.pair;
-                self.todo.as_mut().unwrap().pop_front();
-                if let Some(route) = route {
-                    if self.only.is_some()
-                        || route
-                            .footprint()
-                            .iter()
-                            .any(|t| self.rect.contains(horizontal(t.pos)))
-                    {
-                        self.check = Some(Check {
-                            pair,
-                            route,
-                            competitors: None,
-                        });
-                    }
-                }
-                continue;
-            }
-            let check = self.check.as_ref().unwrap();
-            if check.competitors.is_none() {
-                let pair = check.pair;
-                let mut bounds = Rect::between(pair[0], pair[0]);
-                for tile in check.route.footprint() {
-                    let p = horizontal(tile.pos);
-                    for (i, v) in p.into_iter().enumerate() {
-                        bounds.lo[i] = bounds.lo[i].min(v);
-                        bounds.hi[i] = bounds.hi[i].max(v);
-                    }
-                }
-                let mut earlier = self.candidates(bounds, &mut reads)?;
-                earlier.retain(|e| rank(e.pair) < rank(pair));
-                self.check.as_mut().unwrap().competitors = Some(earlier);
-            }
-            let check = self.check.as_mut().unwrap();
-            let earlier = check.competitors.as_mut().unwrap();
-            // Compare whole raw routes, never previously accepted columns.
-            // A better raw edge vetoes the entire lower-priority edge even
-            // if it too loses elsewhere. This keeps the dependency one hop.
-            if let Some(edge) = earlier.front_mut() {
-                let other = raw(self.net, &self.local, edge, &mut search)?;
-                earlier.pop_front();
-                if other.is_some_and(|r| conflict(&check.route, &r)) {
-                    self.check = None;
-                }
-                continue;
-            }
-            let check = self.check.take().unwrap();
-            if self.key.is_some() {
-                for &tile in check.route.footprint() {
-                    let p = horizontal(tile.pos);
-                    if self.rect.contains(p) {
-                        if let Some(b) = check.route.riser(tile.pos) {
-                            self.patch.steps.insert(p, b);
-                        }
-                        self.patch
-                            .columns
-                            .entry(p.map(|v| v.div_euclid(16)))
-                            .or_default()
-                            .push(tile);
-                    }
-                }
-            }
-            self.patch.roads.insert(check.pair, check.route);
-        }
-        Err(NetworkError::Yield)
+        Ok(None)
     }
 }
 
@@ -651,32 +571,6 @@ fn conflict(a: &RoadRoute, b: &RoadRoute) -> bool {
         }
     }
     false
-}
-
-fn raw(
-    net: &RoadNetwork,
-    local: &BTreeMap<Xz, Sites>,
-    edge: &mut Edge,
-    search: &mut bool,
-) -> Result<Option<Route>, NetworkError> {
-    while let Some(&gates) = edge.options.first() {
-        let route = if let Some(hit) = net.attempts.get((edge.pair, gates)) {
-            hit
-        } else {
-            if !*search {
-                return Err(NetworkError::Yield);
-            }
-            *search = false;
-            let route = attempt(net, local, edge.pair, gates)?;
-            net.attempts.put((edge.pair, gates), route.clone());
-            route
-        };
-        if route.is_some() {
-            return Ok(route);
-        }
-        edge.options.remove(0);
-    }
-    Ok(None)
 }
 
 fn attempt(
@@ -748,376 +642,4 @@ fn attempt(
     }
     // Only deterministic hard routing failures are negative-cacheable.
     Ok(result.ok().map(Arc::new))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-    use RoadSurface::*;
-
-    const WORLD: RoadBounds = RoadBounds {
-        limit: 32768,
-        height: 128,
-    };
-    const EAST: Xz = [1, 0];
-    const WEST: Xz = [-1, 0];
-    fn site([x, z]: Xz, radius: i32, directions: &[Xz]) -> RoadSite {
-        RoadSite {
-            center: [x, z],
-            radius,
-            exits: directions
-                .iter()
-                .map(|&[dx, dz]| Gate {
-                    at: [x + radius * dx, 25, z + radius * dz],
-                    outward: [dx, dz],
-                })
-                .collect(),
-        }
-    }
-    struct Snapshot {
-        buckets: BTreeMap<Xz, Vec<RoadSite>>,
-        get: Box<dyn Fn(Xz) -> Option<RoadSurface> + Send + Sync>,
-    }
-    impl RoadSnapshot for Snapshot {
-        fn sites(&self, key: Xz) -> Option<Vec<RoadSite>> {
-            Some(self.buckets.get(&key).cloned().unwrap_or_default())
-        }
-        fn surface(&self, p: Xz) -> Option<RoadSurface> {
-            (self.get)(p)
-        }
-    }
-    fn network(
-        seed: u64,
-        sites: Vec<RoadSite>,
-        get: impl Fn(Xz) -> Option<RoadSurface> + Send + Sync + 'static,
-    ) -> RoadNetwork {
-        let mut buckets = BTreeMap::<Xz, Vec<RoadSite>>::new();
-        for s in sites {
-            buckets.entry(bucket(s.center)).or_default().push(s);
-        }
-        RoadNetwork::new(
-            seed,
-            RoadRules::IndependentGuide,
-            WORLD,
-            Snapshot {
-                buckets,
-                get: Box::new(get),
-            },
-        )
-        .unwrap()
-    }
-    fn finish(mut job: RoadJob<'_>) -> Arc<RoadPatch> {
-        for _ in 0..256 {
-            match job.poll() {
-                Ok(p) => return p,
-                Err(NetworkError::Yield) => (),
-                Err(e) => panic!("unexpected snapshot error {e:?}"),
-            }
-        }
-        panic!("bounded fixture did not terminate")
-    }
-
-    #[test]
-    fn negative_seams_bridge_and_whole_edge_reuse() {
-        let pair = [[-230, -16], [111, -16]];
-        for seed in [0, 17, 12345, u64::MAX] {
-            let calls = Arc::new(AtomicUsize::new(0));
-            let count = calls.clone();
-            let n = network(
-                seed,
-                vec![site(pair[1], 24, &[WEST]), site(pair[0], 62, &[EAST])],
-                move |[x, _]| {
-                    count.fetch_add(1, Relaxed);
-                    Some(if (-5..5).contains(&x) {
-                        Water(24)
-                    } else {
-                        Land(25)
-                    })
-                },
-            );
-            let p = finish(n.pair(pair[1], pair[0]).unwrap());
-            let route = &p.roads[&pair];
-            assert!(p.in_column([-1, -1]).is_none());
-            let before = calls.load(Relaxed);
-            assert!(before > 0 && before <= 16384);
-            assert_eq!(
-                route.centerline.iter().filter(|s| s.center.bridge).count(),
-                10
-            );
-            assert_eq!(route.centerline[0].center.pos, [-168, 25, -16]);
-            assert_eq!(route.centerline.last().unwrap().center.pos, [87, 25, -16]);
-            let f = finish(n.pair(pair[0], pair[1]).unwrap());
-            assert!(Arc::ptr_eq(route, &f.roads[&pair]));
-            let mut total = 0;
-            for x in (-11..=5).rev() {
-                for z in [-1, -2] {
-                    let patch = finish(n.column([x, z]).unwrap());
-                    assert!(Arc::ptr_eq(route, &patch.roads[&pair]));
-                    let tiles = patch.in_column([x, z]).unwrap();
-                    assert!(patch.in_column([x + 12, z]).is_none());
-                    assert_eq!(tiles, route.in_column([x, z]).collect::<Vec<_>>());
-                    total += tiles.len();
-                }
-            }
-            assert_eq!(total, route.footprint().len());
-            assert_eq!(calls.load(Relaxed), before);
-        }
-    }
-
-    #[test]
-    fn three_settlements_share_a_town_but_not_an_exit() {
-        let [a, b, c] = [[-110, 10], [0, 10], [105, 10]];
-        let mut sites = vec![
-            site(a, 24, &[EAST]),
-            site(b, 48, &[EAST, WEST]),
-            site(c, 1, &[WEST]),
-        ];
-        let n = network(2, sites.clone(), |_| Some(Land(25)));
-        let p = finish(n.column([0, 0]).unwrap());
-        let q = finish(n.column([-1, 0]).unwrap());
-        assert!(q.roads.contains_key(&[a, b]));
-        assert!(p.roads.contains_key(&[b, c]));
-        assert_eq!(p.roads[&[a, c]], q.roads[&[a, c]]);
-        assert!(p.roads[&[a, c]]
-            .footprint()
-            .iter()
-            .all(|t| !sites[1].bounds().contains(horizontal(t.pos))));
-        sites.reverse();
-        sites[1].exits.reverse();
-        let reversed = network(2, sites, |_| Some(Land(25)));
-        assert_eq!(q.roads, finish(reversed.column([-1, 0]).unwrap()).roads);
-        assert_eq!(p.columns, finish(reversed.column([0, 0]).unwrap()).columns);
-    }
-
-    #[test]
-    fn flat_shared_gate_creates_a_junction() {
-        let [a, b, c] = [[-51, 5], [12, 5], [170, 44]];
-        let sites = vec![
-            site(a, 3, &[EAST]),
-            site(b, 3, &[WEST]),
-            site(c, 3, &[WEST]),
-        ];
-        let n = network(4, sites.clone(), |_| Some(Land(25)));
-        assert!(finish(n.pair(c, a).unwrap()).roads.contains_key(&[a, c]));
-        let earlier = finish(n.pair(a, b).unwrap());
-        assert!(earlier.roads.contains_key(&[a, b]));
-        let p = finish(n.column([10, 2]).unwrap());
-        assert!(!p.in_column([10, 2]).unwrap().is_empty());
-        let other = network(4, sites, |_| Some(Land(25)));
-        assert_eq!(p.columns, finish(other.column([10, 2]).unwrap()).columns);
-        assert!(finish(other.pair(a, c).unwrap())
-            .roads
-            .contains_key(&[a, c]));
-    }
-
-    #[test]
-    fn protected_gate_falls_back_and_non_participating_site_stays_reserved() {
-        let a = [-130, 0];
-        let b = [120, 0];
-        let obstacle = site([0, 0], 12, &[]);
-        let reserved = obstacle.bounds();
-        let sites = vec![site(a, 24, &[EAST, [0, 1]]), obstacle, site(b, 24, &[WEST])];
-        let n = network(7, sites, |p| {
-            Some(if p == [-106, 1] { Blocked } else { Land(25) })
-        });
-        let result = finish(n.pair(a, b).unwrap());
-        let r = &result.roads[&[a, b]];
-        assert_eq!(r.centerline[0].center.pos, [-130, 25, 24]);
-        assert!(r
-            .footprint()
-            .iter()
-            .all(|t| !reserved.contains(horizontal(t.pos))));
-        assert_eq!(n.attempts.0.lock().unwrap().0.len(), 2);
-    }
-
-    #[test]
-    fn temporary_unknown_is_never_published_and_eviction_is_harmless() {
-        let missing = Arc::new(AtomicBool::new(true));
-        let flag = missing.clone();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let counter = calls.clone();
-        let a = [-45, -8];
-        let b = [51, -8];
-        let n = network(
-            9,
-            vec![site(a, 4, &[EAST]), site(b, 4, &[WEST])],
-            move |p| {
-                counter.fetch_add(1, Relaxed);
-                if p == [0, -8] && flag.load(Relaxed) {
-                    None
-                } else {
-                    Some(Land(25))
-                }
-            },
-        );
-        let mut job = n.column([-1, -1]).unwrap();
-        assert!(matches!(job.poll(), Err(NetworkError::Yield)));
-        for _ in 0..16 {
-            if !matches!(job.poll(), Err(NetworkError::Yield)) {
-                break;
-            }
-        }
-        assert!(matches!(job.poll(), Err(NetworkError::Unavailable)));
-        assert!(n.patches.0.lock().unwrap().0.is_empty());
-        assert!(n.attempts.0.lock().unwrap().0.is_empty());
-        missing.store(false, Relaxed);
-        let p = finish(job);
-        let before = calls.load(Relaxed);
-        assert!(Arc::ptr_eq(
-            &p,
-            &n.column([-2, -1]).unwrap().poll().unwrap()
-        ));
-        assert_eq!(before, calls.load(Relaxed));
-        for i in 0..85 {
-            finish(n.column([120 + i * 12, 0]).unwrap());
-        }
-        assert_eq!(n.patches.0.lock().unwrap().0.len(), 64);
-        assert_eq!(n.sites.0.lock().unwrap().0.len(), 576);
-        let q = finish(n.column([-1, -1]).unwrap());
-        assert!(!Arc::ptr_eq(&p, &q));
-        assert_eq!(p.columns, q.columns);
-        assert!(Arc::ptr_eq(&p.roads[&[a, b]], &q.roads[&[a, b]]));
-        assert_eq!(before, calls.load(Relaxed));
-    }
-
-    #[test]
-    fn failures_cached_and_unavailable_sites_retry() {
-        struct Frozen(AtomicUsize, AtomicUsize);
-        impl RoadSnapshot for Arc<Frozen> {
-            fn sites(&self, k: Xz) -> Option<Vec<RoadSite>> {
-                if self.0.fetch_add(1, Relaxed) == 0 {
-                    return None;
-                }
-                Some(if k == [0, 0] {
-                    vec![site([20, 0], 1, &[EAST]), site([70, 0], 1, &[WEST])]
-                } else {
-                    vec![]
-                })
-            }
-            fn surface(&self, p: Xz) -> Option<RoadSurface> {
-                self.1.fetch_add(1, Relaxed);
-                Some(if p == [69, 0] { Blocked } else { Land(25) })
-            }
-        }
-        let source = Arc::new(Frozen(AtomicUsize::new(0), AtomicUsize::new(0)));
-        let n = RoadNetwork::new(1, RoadRules::IndependentGuide, WORLD, source.clone()).unwrap();
-        let mut j = n.pair([20, 0], [70, 0]).unwrap();
-        assert!(matches!(j.poll(), Err(NetworkError::Unavailable)));
-        assert!(finish(j).roads.is_empty());
-        let reads = source.1.load(Relaxed);
-        assert!(reads > 0);
-        assert!(finish(n.pair([70, 0], [20, 0]).unwrap()).roads.is_empty());
-        assert_eq!(source.1.load(Relaxed), reads);
-        let cache = Cache::<usize, Option<usize>, 2>::new();
-        for i in 0..3 {
-            cache.put(i, None);
-        }
-        assert_eq!(cache.get(0), None);
-        assert_eq!(cache.get(1), Some(None));
-    }
-
-    #[test]
-    fn crossing_and_parallel_footprints_consider_shoulders() {
-        let flat = |a, b| plan_road(0, a, b, WORLD, |_, _| Land(25)).unwrap();
-        let road = flat([-130, 25, 0], [130, 25, 0]);
-        let across = flat([30, 25, -70], [30, 25, 110]);
-        assert!(!conflict(&road, &across) && !conflict(&across, &road));
-        let high = plan_road(0, [30, 26, -70], [30, 26, 110], WORLD, |_, _| Land(26)).unwrap();
-        assert!(conflict(&road, &high));
-        assert!(!conflict(&road, &flat([-30, 25, 2], [10, 25, 2])));
-        assert!(!conflict(&road, &flat([-30, 25, 3], [10, 25, 3])));
-    }
-
-    #[test]
-    fn opposite_concurrent_requests_cannot_hold_cache_locks_across_callbacks() {
-        use std::sync::Barrier;
-        let a = [-60, 30];
-        let b = [70, 30];
-        let barrier = Barrier::new(2);
-        let n = network(
-            43,
-            vec![site(a, 3, &[EAST]), site(b, 3, &[WEST])],
-            move |p| {
-                if p == [-57, 30] {
-                    barrier.wait();
-                }
-                Some(Land(25))
-            },
-        );
-        std::thread::scope(|scope| {
-            let one = scope.spawn(|| finish(n.pair(a, b).unwrap()));
-            let other = finish(n.pair(b, a).unwrap());
-            assert_eq!(one.join().unwrap().roads, other.roads);
-            assert_eq!(other.roads.len(), 1);
-        });
-    }
-
-    #[test]
-    fn farther_endpoint_considers_neighbors_beyond_the_requested_region() {
-        let a = [180, 10];
-        let b = [550, 10];
-        let n = network(
-            12,
-            vec![
-                site(a, 1, &[EAST]),
-                site(b, 1, &[WEST]),
-                site([758, 10], 1, &[EAST]),
-                site([820, 10], 1, &[WEST]),
-            ],
-            |_| Some(Land(25)),
-        );
-        // Only the first two sites could paint region zero, yet B's two
-        // nearer neighbors outside its owner window disqualify this edge.
-        let near = finish(n.column([11, 0]).unwrap());
-        assert!(near.in_column([11, 0]).unwrap().is_empty());
-        assert!(finish(n.pair(b, a).unwrap()).roads.is_empty());
-        assert!(!finish(n.column([34, 0]).unwrap())
-            .roads
-            .contains_key(&[a, b]));
-    }
-
-    #[test]
-    fn frozen_columns_and_saved_exits_are_scoped_to_one_snapshot() {
-        let a = [-90, 0];
-        let b = [90, 0];
-        let sites = vec![site(a, 24, &[EAST]), site(b, 24, &[WEST])];
-        let first = network(45, sites.clone(), |_| Some(Land(25)));
-        let r = finish(first.pair(a, b).unwrap());
-        assert!(r.roads[&[a, b]]
-            .footprint()
-            .iter()
-            .any(|t| t.pos == [0, 25, 0]));
-        let second = network(45, sites.clone(), |[x, z]| {
-            Some(if [x.div_euclid(16), z.div_euclid(16)] == [0, 0] {
-                Blocked
-            } else {
-                Land(25)
-            })
-        });
-        let s = finish(second.pair(b, a).unwrap());
-        assert!(s.roads[&[a, b]].in_column([0, 0]).next().is_none());
-        let third = network(45, sites, |p| {
-            Some(if p == [-66, 0] { Land(50) } else { Land(25) })
-        });
-        assert!(finish(third.pair(a, b).unwrap()).roads.is_empty());
-    }
-
-    #[test]
-    fn malformed_inputs_are_not_published_as_empty_patches() {
-        let mut bad = site([5, 5], 1, &[EAST]);
-        bad.exits[0].outward = WEST;
-        let n = network(2, vec![bad], |_| unreachable!());
-        assert!(matches!(
-            n.column([i32::MAX, 0]),
-            Err(NetworkError::Invalid)
-        ));
-        assert!(matches!(
-            n.pair([-200, 0], [200, 0]),
-            Err(NetworkError::Invalid)
-        ));
-        let mut job = n.column([0, 0]).unwrap();
-        assert!((0..16).any(|_| matches!(job.poll(), Err(NetworkError::Invalid))));
-        assert!(n.patches.0.lock().unwrap().0.is_empty());
-    }
 }
