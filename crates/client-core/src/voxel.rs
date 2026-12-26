@@ -111,20 +111,22 @@ impl Client3d {
             }
         }
     }
-    fn dirty_distant_ao(&mut self, column: [i32; 2]) {
+    fn dirty_distant_ao(terrain: &Grid, dirty_chunks: &mut BTreeSet<[i32; 3]>, [cx, cz]: [i32; 2]) {
+        if terrain.blocks.is_empty() {
+            return;
+        }
         // The mesh builder samples fine previews only when the corresponding
         // authority section is missing. Include the vertical halo at a seam.
-        let [cx, cz] = column.map(|v| v * CHUNK_EDGE);
         for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-            if self.terrain.blocks.contains_key(&[cx, y, cz]) {
+            if terrain.blocks.contains_key(&[cx, y, cz]) {
                 continue;
             }
             for z in -1..=1 {
                 for x in -1..=1 {
                     for dy in [-CHUNK_EDGE, 0, CHUNK_EDGE] {
                         let p = [cx + x * CHUNK_EDGE, y + dy, cz + z * CHUNK_EDGE];
-                        if self.terrain.blocks.contains_key(&p) {
-                            self.dirty_chunks.insert(p);
+                        if terrain.blocks.contains_key(&p) {
+                            dirty_chunks.insert(p);
                         }
                     }
                 }
@@ -142,27 +144,10 @@ impl Client3d {
     fn apply_message(&mut self, message: ServerMessage) {
         match message {
             ServerMessage::DistantView { epoch, center } => {
-                let previous_fine: BTreeSet<_> = self
-                    .distant
-                    .desired
-                    .iter()
-                    .filter(|key| key.stride == 1)
-                    .copied()
-                    .collect();
-                if self.distant.view(epoch, center) {
-                    let current_fine: BTreeSet<_> = self
-                        .distant
-                        .desired
-                        .iter()
-                        .filter(|key| key.stride == 1)
-                        .copied()
-                        .collect();
-                    // fine_block filters the desired set. Both removal and returning
-                    // to a cached fine tile change its contribution to near AO.
-                    for key in previous_fine.symmetric_difference(&current_fine) {
-                        self.dirty_distant_ao([key.origin[0] / 16, key.origin[1] / 16]);
-                    }
-                }
+                self.distant
+                    .view_with_fine_changes(epoch, center, |origin| {
+                        Self::dirty_distant_ao(&self.terrain, &mut self.dirty_chunks, origin);
+                    });
             }
             ServerMessage::DistantTile {
                 epoch,
@@ -172,7 +157,7 @@ impl Client3d {
             } => {
                 if self.distant.insert(epoch, key, revision, blocks) && key.stride == 1 {
                     // Never add remote render-only blocks to the gameplay Grid.
-                    self.dirty_distant_ao([key.origin[0] / 16, key.origin[1] / 16]);
+                    Self::dirty_distant_ao(&self.terrain, &mut self.dirty_chunks, key.origin);
                 }
             }
             ServerMessage::UnloadColumn { column } => {
@@ -505,22 +490,42 @@ mod tests {
     fn fine_previews_cannot_requeue_a_fully_known_near_column() {
         let mut model = Client3d::default();
         let key = DistantTileKey {
-            origin: [0, 0],
+            origin: [-16, -16],
             stride: 1,
         };
         model.apply(ServerMessage::DistantView {
             epoch: 1,
             center: [0, 0],
         });
-        for x in [0, 16] {
+        let neighbors = [
+            [-16, -16],
+            [-32, -16],
+            [0, -16],
+            [-16, -32],
+            [-16, 0],
+            [0, 0],
+        ];
+        for [x, z] in neighbors.into_iter().chain([[16, -16]]) {
             for y in (0..WORLD_HEIGHT).step_by(16) {
                 model.apply(ServerMessage::Chunk3d {
-                    origin: [x, y, 0],
+                    origin: [x, y, z],
                     blocks: vec![AIR; 4096],
                 });
             }
         }
         model.dirty_chunks.clear();
+        let coarse = DistantTileKey {
+            origin: [-32, -32],
+            stride: 2,
+        };
+        model.apply(ServerMessage::DistantTile {
+            epoch: 1,
+            key: coarse,
+            revision: 1,
+            blocks: vec![STONE; distant_tile_block_count(coarse).unwrap()],
+        });
+        assert!(model.distant.dirty.contains(&coarse));
+        assert!(model.dirty_chunks.is_empty());
         model.apply(ServerMessage::DistantTile {
             epoch: 1,
             key,
@@ -529,7 +534,8 @@ mod tests {
         });
         assert!(model.dirty_chunks.is_empty());
         // A missing section can contribute to the halo above/below as well.
-        model.terrain.blocks.remove(&[0, 32, 0]);
+        let missing = [-16, 32, -16];
+        model.terrain.blocks.remove(&missing);
         model.apply(ServerMessage::DistantTile {
             epoch: 1,
             key,
@@ -538,13 +544,11 @@ mod tests {
         });
         assert_eq!(
             model.dirty_chunks,
-            BTreeSet::from([
-                [0, 16, 0],
-                [0, 48, 0],
-                [16, 16, 0],
-                [16, 32, 0],
-                [16, 48, 0]
-            ])
+            neighbors
+                .into_iter()
+                .flat_map(|[x, z]| [16, 32, 48].map(|y| [x, y, z]))
+                .filter(|&origin| origin != missing)
+                .collect()
         );
     }
 
@@ -572,21 +576,40 @@ mod tests {
             blocks: vec![STONE; 32768],
         });
         assert_eq!(model.distant.fine_block([15, 1, 1]), STONE);
+        let mesh_revision = model.distant.tiles[&tile].mesh_revision;
+        model.distant.dirty.clear();
         model.dirty_chunks.clear();
+        for (epoch, center) in [(0, [10, 0]), (1, [10, 0]), (2, [2048, 0]), (2, [0, 0])] {
+            model.apply(ServerMessage::DistantView { epoch, center });
+            assert!(model.dirty_chunks.is_empty());
+            assert!(model.distant.dirty.is_empty());
+            assert_eq!(model.distant.fine_block([15, 1, 1]), STONE);
+        }
+        assert_eq!(model.distant.epoch, 2);
         model.apply(ServerMessage::DistantView {
-            epoch: 2,
+            epoch: 3,
             center: [10, 0],
         });
         assert!(model.distant.tiles.contains_key(&tile));
+        assert!(model.distant.dirty.is_empty());
         assert_eq!(model.distant.fine_block([15, 1, 1]), 255);
-        assert!(model.dirty_chunks.contains(&near));
+        assert_eq!(model.dirty_chunks, BTreeSet::from([near]));
         model.dirty_chunks.clear();
         model.apply(ServerMessage::DistantView {
-            epoch: 3,
+            epoch: 2,
             center: [0, 0],
         });
+        assert_eq!(model.distant.epoch, 3);
+        assert!(model.dirty_chunks.is_empty());
+        assert!(model.distant.dirty.is_empty());
+        model.apply(ServerMessage::DistantView {
+            epoch: 4,
+            center: [0, 0],
+        });
+        assert_eq!(model.distant.tiles[&tile].mesh_revision, mesh_revision);
+        assert_eq!(model.distant.dirty, BTreeSet::from([tile]));
         assert_eq!(model.distant.fine_block([15, 1, 1]), STONE);
-        assert!(model.dirty_chunks.contains(&near));
+        assert_eq!(model.dirty_chunks, BTreeSet::from([near]));
         assert_eq!(model.terrain.get([16, 1, 1]), AIR);
         assert!(model.terrain.solid([15, 1, 1]));
     }

@@ -28,6 +28,15 @@ pub struct DistantCache {
 
 impl DistantCache {
     pub fn view(&mut self, epoch: u64, center: [i32; 2]) -> bool {
+        self.view_with_fine_changes(epoch, center, |_| {})
+    }
+
+    pub(crate) fn view_with_fine_changes(
+        &mut self,
+        epoch: u64,
+        center: [i32; 2],
+        mut fine_changed: impl FnMut([i32; 2]),
+    ) -> bool {
         /* Pass the cache header and real planner to the verified transition.
          * Origin Rust: if epoch == 0 || epoch <= self.epoch || !valid_column(center) {
          *             return false;
@@ -55,22 +64,24 @@ impl DistantCache {
         // Retain the raw cache and existing visual coverage, but don't build
         // work the host must reject. Re-entry below always queues it again.
         self.dirty.retain(|key| self.desired.contains(key));
-        for key in self.desired.difference(&previous) {
-            if self.tiles.contains_key(key) {
+        for key in self.desired.symmetric_difference(&previous) {
+            if self.desired.contains(key) && self.tiles.contains_key(key) {
                 self.dirty.insert(*key);
+            }
+            // fine_block gates near AO on membership, in both directions.
+            if key.stride == 1 {
+                fine_changed(key.origin);
             }
         }
         /* The view transition now advances the stamp.
          * Origin Rust: self.clock += 1;
          */
 
-        for (key, tile) in &mut self.tiles {
+        let roots: BTreeSet<_> = self.roots.iter().copied().collect();
+        self.tiles.retain(|key, tile| {
             if self.desired.contains(key) {
                 tile.last_used = self.clock;
             }
-        }
-        let roots: BTreeSet<_> = self.roots.iter().copied().collect();
-        self.tiles.retain(|key, _| {
             roots.contains(&DistantTileKey {
                 origin: key.origin.map(|v| v.div_euclid(512) * 512),
                 stride: 32,
@@ -137,23 +148,37 @@ impl DistantCache {
     }
 
     fn prune(&mut self) {
-        // Membership in the current roots is pruned once per view, not by scanning
-        // every cached tile against 81 roots for each incoming payload.
-        while self.tiles.len() > MAX_CACHED_TILES || self.raw_bytes() > MAX_DISTANT_CACHE_BYTES {
+        // Both collections are public. Reconcile dirty keys and count actual bytes
+        // in one ordered pass, without a tree lookup for every pending mesh.
+        let mut bytes = 0;
+        let mut tiles = self.tiles.iter().peekable();
+        self.dirty.retain(|key| {
+            while let Some((cached, tile)) = tiles.next_if(|(cached, _)| *cached <= key) {
+                bytes += tile.blocks.len();
+                if cached == key {
+                    return true;
+                }
+            }
+            false
+        });
+        bytes += tiles.map(|(_, tile)| tile.blocks.len()).sum::<usize>();
+
+        while self.tiles.len() > MAX_CACHED_TILES || bytes > MAX_DISTANT_CACHE_BYTES {
             let oldest = self
                 .tiles
                 .iter()
                 .filter(|(key, _)| !self.desired.contains(*key))
                 .min_by_key(|(key, tile)| (tile.last_used, **key))
-                .map(|(key, _)| *key);
+                .map(|(key, tile)| (*key, tile.blocks.len()));
             // The protocol plan has <=1024 nodes, each <=32768 bytes; all current
             // tiles therefore fit below both hard limits without evicting coverage.
-            let Some(oldest) = oldest else {
+            let Some((oldest, size)) = oldest else {
                 break;
             };
             self.tiles.remove(&oldest);
+            self.dirty.remove(&oldest);
+            bytes -= size;
         }
-        self.dirty.retain(|key| self.tiles.contains_key(key));
     }
 
     pub fn raw_bytes(&self) -> usize {
@@ -183,6 +208,89 @@ impl DistantCache {
 mod tests {
     use super::*;
     use exa_protocol::{distant_tile_block_count, STONE};
+
+    #[test]
+    fn view_reports_only_changed_fine_origins_even_without_payloads() {
+        let mut cache = DistantCache::default();
+        assert!(cache.view(5, [0, 0]));
+        for (epoch, center) in [(4, [2, 0]), (5, [2, 0]), (6, [-2049, 0])] {
+            assert!(!cache.view_with_fine_changes(epoch, center, |_| panic!("rejected view")));
+        }
+        let mut changes = Vec::new();
+        assert!(cache.view_with_fine_changes(6, [2, 0], |origin| changes.push(origin)));
+        // The fine guard expands to aligned pairs of columns. Two leave on
+        // the west edge and two enter on the east edge.
+        let expected: Vec<_> = [-4, -3, 6, 7]
+            .into_iter()
+            .flat_map(|x| (-4..=5).map(move |z| [x * 16, z * 16]))
+            .collect();
+        assert_eq!(changes, expected);
+        assert!(cache.dirty.is_empty());
+    }
+
+    #[test]
+    fn root_boundary_discards_only_the_negative_child_and_requeues_the_retained_one() {
+        let mut cache = DistantCache::default();
+        let [west, east] = [-16, 0].map(|x| DistantTileKey {
+            origin: [x, 0],
+            stride: 1,
+        });
+        assert!(cache.view(1, [0, 0]));
+        for key in [west, east] {
+            assert!(cache.insert(1, key, 7, vec![STONE; 32768]));
+        }
+        let stamp = cache.tiles[&east].mesh_revision;
+        // The western edge of the root square now falls exactly at x = 0.
+        assert!(cache.view(2, [128, 0]));
+        assert!(!cache.tiles.contains_key(&west));
+        assert!(cache.tiles.contains_key(&east));
+        assert!(cache.dirty.is_empty());
+        assert!(cache.view(3, [0, 0]));
+        assert_eq!(cache.dirty, BTreeSet::from([east]));
+        assert_eq!(cache.tiles[&east].mesh_revision, stamp);
+        assert_eq!(cache.fine_block([-1, 0, 0]), 255);
+        assert_eq!(cache.fine_block([0, 0, 0]), STONE);
+    }
+
+    #[test]
+    fn pruning_reconciles_public_tiles_and_preserves_wanted_and_recent_entries() {
+        let mut cache = DistantCache::default();
+        let key = |x: i32| DistantTileKey {
+            origin: [x * 16, 0],
+            stride: 1,
+        };
+        let tile = Tile {
+            revision: 1,
+            mesh_revision: 2,
+            blocks: vec![AIR; distant_tile_block_count(key(0)).unwrap()].into(),
+            last_used: 2,
+        };
+        for x in 0..MAX_CACHED_TILES as i32 {
+            cache.tiles.insert(key(x), tile.clone());
+        }
+        cache.desired.insert(key(0));
+        cache.tiles.get_mut(&key(1)).unwrap().last_used = 3;
+        cache
+            .dirty
+            .extend([key(-1), key(0), key(2), key(4), key(1600)]);
+        cache.prune();
+        assert_eq!(cache.tiles.len(), MAX_CACHED_TILES);
+        assert_eq!(cache.raw_bytes(), MAX_DISTANT_CACHE_BYTES);
+        assert_eq!(cache.dirty, BTreeSet::from([key(0), key(2), key(4)]));
+
+        // A public replacement can exceed the byte limit without changing
+        // the count. Evict two oldest non-wanted tiles, breaking ties by key.
+        cache.tiles.get_mut(&key(1)).unwrap().blocks = vec![AIR; tile.blocks.len() * 2 + 1].into();
+        cache.prune();
+        assert_eq!(cache.tiles.len(), MAX_CACHED_TILES - 2);
+        assert!(!cache.tiles.contains_key(&key(2)));
+        assert!(!cache.tiles.contains_key(&key(3)));
+        assert_eq!(cache.dirty, BTreeSet::from([key(0), key(4)]));
+        assert_eq!(
+            cache.raw_bytes(),
+            MAX_DISTANT_CACHE_BYTES - tile.blocks.len() + 1
+        );
+    }
 
     #[test]
     fn epochs_bounds_revisions_and_retained_tile_identity() {
