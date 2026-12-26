@@ -1,20 +1,6 @@
 //! Registered only once Session tracks explicit inspection. The earlier
 //! Board/Leave reproductions must also compile against the original entry.
 use super::*;
-use exa_model::vehicle::VehiclePart;
-use exa_protocol::vehicle::VehicleOperation;
-
-fn operation(w: &VoxelWorld, target: VehicleTarget, operation: VehicleOperation) -> VehicleRequest {
-    request(
-        w,
-        1,
-        VehicleAction::Operate {
-            target,
-            inventory_revision: w.players[&1].character.inventory.revision,
-            operation,
-        },
-    )
-}
 
 fn count(w: &VoxelWorld, part: VehiclePart) -> u32 {
     w.players[&1]
@@ -101,50 +87,17 @@ fn placing_and_finishing_a_second_vehicle_requires_fresh_inspection() {
     inspect(&mut w, 1);
     assert!(w.players[&1].actions.garage.inspected);
     let first = target(&w);
-    let p = w.players.get_mut(&1).unwrap();
-    p.character.body.position = [41.5, 7., 33.5];
-    let mounts = [
-        VehicleSlot::FrontAxle,
-        VehicleSlot::RearAxle,
-        VehicleSlot::Seat,
-    ];
-    let parts = std::iter::once(VehiclePart::Frame).chain(mounts.map(VehicleSlot::part));
-    for (i, part) in parts.enumerate() {
-        p.character.inventory.slots[9 + i] = Some(InventoryEntry {
-            item_id: part.item_id().into(),
-            quantity: 1,
-            instance: None,
-        });
-    }
-    let mut place = request(
-        &w,
-        1,
-        VehicleAction::PlaceFrame {
-            ground: [41, 6, 30],
-            source: 9,
-            inventory_revision: w.players[&1].character.inventory.revision,
-        },
-    );
-    place.pitch = -(exa_simulation::EYE_HEIGHT / 3.).atan();
-    w.vehicle_command(1, place);
+    w.players.get_mut(&1).unwrap().character.body.position = [41.5, 7., 33.5];
+    let reply = place_frame(&mut w, [41, 6, 30]);
     let second = VehicleId::new(2).unwrap();
-    let reply = w.vehicle_result(1).unwrap();
-    assert!(reply.success && reply.valid(), "{reply:?}");
     assert_eq!((reply.id, reply.revision), (Some(second.get()), Some(1)));
     assert_eq!(w.players[&1].actions.garage.selected, Some(second));
     assert!(!w.players[&1].actions.garage.inspected);
-    for (i, mount) in mounts.into_iter().enumerate() {
+    for (mount, source) in MOUNTS {
         w.tick += 6;
         let current = w.vehicle_cargo(1).unwrap().target;
         assert_eq!(current.id, second.get());
-        let req = operation(
-            &w,
-            current,
-            VehicleOperation::Install {
-                mount,
-                source: 10 + i as u8,
-            },
-        );
+        let req = operation(&w, current, VehicleOperation::Install { mount, source });
         w.vehicle_command(1, req);
         let reply = w.vehicle_result(1).unwrap();
         assert!(reply.success && reply.valid(), "{reply:?}");

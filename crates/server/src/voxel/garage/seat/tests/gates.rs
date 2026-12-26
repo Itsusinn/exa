@@ -1,4 +1,5 @@
 use super::*;
+use exa_simulation::vehicle::Blocked;
 
 fn deny_board(w: &mut VoxelWorld) {
     let req = board(w);
@@ -31,56 +32,11 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
     // gives the explicit inspection required to enter the driver's seat.
     let (mut w, _rx) = world();
     w.frontier.fleet = fleet::Fleet::default();
-    let p = w.players.get_mut(&1).unwrap();
-    p.character.body.position[2] = 33.5;
-    for (i, part) in [
-        exa_model::vehicle::VehiclePart::Frame,
-        VehicleSlot::FrontAxle.part(),
-        VehicleSlot::RearAxle.part(),
-        VehicleSlot::Seat.part(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        p.character.inventory.slots[9 + i] = Some(InventoryEntry {
-            item_id: part.item_id().into(),
-            quantity: 1,
-            instance: None,
-        });
-    }
-    let mut place = request(
-        &w,
-        1,
-        VehicleAction::PlaceFrame {
-            ground: [37, 6, 30],
-            source: 9,
-            inventory_revision: w.players[&1].character.inventory.revision,
-        },
-    );
-    place.pitch = -(exa_simulation::EYE_HEIGHT / 3.).atan();
-    w.vehicle_command(1, place);
-    assert!(w.vehicle_result(1).unwrap().success);
-    for (i, mount) in [
-        VehicleSlot::FrontAxle,
-        VehicleSlot::RearAxle,
-        VehicleSlot::Seat,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    w.players.get_mut(&1).unwrap().character.body.position[2] = 33.5;
+    place_frame(&mut w, [37, 6, 30]);
+    for (mount, source) in MOUNTS {
         w.tick += 6;
-        let req = request(
-            &w,
-            1,
-            VehicleAction::Operate {
-                target: target(&w),
-                inventory_revision: w.players[&1].character.inventory.revision,
-                operation: exa_protocol::vehicle::VehicleOperation::Install {
-                    mount,
-                    source: 10 + i as u8,
-                },
-            },
-        );
+        let req = operation(&w, target(&w), VehicleOperation::Install { mount, source });
         w.vehicle_command(1, req);
         assert!(w.vehicle_result(1).unwrap().success);
     }
@@ -284,11 +240,7 @@ fn no_delayed_intent_or_busy_action_can_be_carried_aboard() {
     let p = w.players.get_mut(&1).unwrap();
     assert!(p.actions.dressing().is_some());
     p.interrupt_dressing("test interruption");
-    p.character.inventory.slots[9] = Some(InventoryEntry {
-        item_id: "exa:wood".into(),
-        quantity: 1,
-        instance: None,
-    });
+    p.character.inventory.slots[9] = Some(stack("exa:wood", 1));
     let revision = p.character.inventory.revision;
     w.craft_request(
         1,
@@ -360,10 +312,10 @@ fn no_exit_does_not_fall_back_to_spawn_or_consume_the_input() {
     queue(&mut w, 1, PlayerInput::default());
     let mut blockers = Vec::new();
     for i in 0..4 {
-        let at = exit(&w).unwrap();
+        let at = driving::exit(&w, 1).unwrap();
         blockers.push(w.spawn_test_npc(i + 10, at));
     }
-    assert_eq!(exit(&w), Err(Blocked::NoExit));
+    assert_eq!(driving::exit(&w, 1), Err(Blocked::NoExit));
     let req = request(&w, 1, LEAVE);
     reject(&mut w, req);
     w.npcs.despawn(blockers.pop().unwrap());
