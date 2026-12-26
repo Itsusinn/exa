@@ -276,16 +276,15 @@ impl<'a> PendingCheckpoint<'a> {
         };
         let bytes = rkyv::to_bytes::<Error>(&index).context("serialize region index")?;
         let dest = |extension| archive_path(self.path, extension, expected.generation);
-        self.rollback.create_new(dest("chunks"), |path| {
+        self.rollback.create_new(dest(CHUNKS), |path| {
             archive_io::write_new(path, INDEX_MAGIC, &bytes)
         })?;
-        self.rollback.create_new(dest("players"), |path| {
-            player_data::write_new(path, players)
-        })?;
-        self.rollback.create_new(dest("entities"), |path| {
+        self.rollback
+            .create_new(dest(PLAYERS), |path| player_data::write_new(path, players))?;
+        self.rollback.create_new(dest(ENTITIES), |path| {
             entity_data::write_new(path, entities)
         })?;
-        self.rollback.create_new(dest("industry"), |path| {
+        self.rollback.create_new(dest(INDUSTRY), |path| {
             industry_data::write_new(path, industry)
         })?;
         fs::create_dir_all(self.path.with_extension(FRONTIER))

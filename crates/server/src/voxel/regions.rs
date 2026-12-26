@@ -25,8 +25,12 @@ use std::{
 
 pub(super) const WORLD_VERSION: u32 = 29;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
-const CHECKPOINT_ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
+const CHUNKS: &str = "chunks";
+pub(super) const PLAYERS: &str = "players";
+pub(super) const ENTITIES: &str = "entities";
+pub(super) const INDUSTRY: &str = "industry";
 const FRONTIER: &str = "frontier";
+const CHECKPOINT_ARCHIVES: [&str; 4] = [CHUNKS, PLAYERS, ENTITIES, INDUSTRY];
 
 pub(super) fn archive_directories() -> impl Iterator<Item = &'static str> {
     CHECKPOINT_ARCHIVES.into_iter().chain([FRONTIER])
@@ -48,7 +52,7 @@ struct Reference {
 impl Reference {
     fn path(&self, path: &Path) -> PathBuf {
         let [x, z] = self.key;
-        path.with_extension("chunks")
+        path.with_extension(CHUNKS)
             .join(format!("r-{x}-{z}-{}.rkyv", self.generation))
     }
 }
@@ -61,13 +65,13 @@ struct Index {
     regions: Vec<Reference>,
 }
 
-fn archive_path(path: &Path, extension: &str, generation: &str) -> PathBuf {
+pub(super) fn archive_path(path: &Path, extension: &str, generation: &str) -> PathBuf {
     path.with_extension(extension)
         .join(format!("{generation}.rkyv"))
 }
 
 fn read_index(path: &Path, generation: &str) -> Result<Index> {
-    let file = MappedArchive::open(&archive_path(path, "chunks", generation), INDEX_MAGIC)?;
+    let file = MappedArchive::open(&archive_path(path, CHUNKS, generation), INDEX_MAGIC)?;
     let index = rkyv::from_bytes::<Index, Error>(file.payload()).context("decode region index")?;
     anyhow::ensure!(
         index.generation == generation && index.tick <= i64::MAX as u64,

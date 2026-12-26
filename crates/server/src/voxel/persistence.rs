@@ -117,11 +117,8 @@ impl VoxelWorld {
     }
 
     pub(super) fn load_entity_checkpoint(&mut self, path: &Path, generation: &str) -> Result<()> {
-        let archive = crate::entity_data::read(
-            &path
-                .with_extension("entities")
-                .join(format!("{generation}.rkyv")),
-        )?;
+        let archive =
+            crate::entity_data::read(&regions::archive_path(path, regions::ENTITIES, generation))?;
         anyhow::ensure!(
             archive.generation == generation
                 && archive.seed == self.world_seed
@@ -295,20 +292,11 @@ impl VoxelWorld {
     pub(super) fn load_player_checkpoint(
         &mut self,
         path: &Path,
-        generation: String,
+        generation: &str,
         items: Vec<GroundItem3d>,
     ) -> Result<()> {
-        let id =
-            uuid::Uuid::parse_str(&generation).context("invalid player checkpoint reference")?;
-        anyhow::ensure!(
-            id.to_string() == generation,
-            "noncanonical player checkpoint reference"
-        );
-        let archive = player_data::read(
-            &path
-                .with_extension("players")
-                .join(format!("{generation}.rkyv")),
-        )?;
+        let archive =
+            player_data::read(&regions::archive_path(path, regions::PLAYERS, generation))?;
         let mut ids = std::collections::HashSet::new();
         anyhow::ensure!(items.len() <= 100_000, "too many saved ground items");
         for item in &items {

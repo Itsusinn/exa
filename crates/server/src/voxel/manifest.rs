@@ -106,7 +106,7 @@ impl VoxelWorld {
 
         let mut world = Self::with_towns(saved.seed, decoded.terrain, Some(saved.towns))?;
         world.restore_containers(decoded.containers)?;
-        world.load_player_checkpoint(path, saved.generation, decoded.items)?;
+        world.load_player_checkpoint(path, &saved.generation, decoded.items)?;
         ensure!(
             saved.clock.elapsed_ticks() <= tick,
             "world calendar exceeds simulation tick"
@@ -115,8 +115,8 @@ impl VoxelWorld {
         world.mode = saved.mode;
         world.tick = tick;
         world.checkpoints = checkpoints;
-        world.load_entity_checkpoint(path, &saved.frontier.generation)?;
-        world.load_industry_checkpoint(path, &saved.frontier.generation)?;
+        world.load_entity_checkpoint(path, &saved.generation)?;
+        world.load_industry_checkpoint(path, &saved.generation)?;
         world.restore_survival(saved.survival)?;
         world.restore_item_ids()?;
         world.load_frontier_checkpoint(path, saved.frontier)?;

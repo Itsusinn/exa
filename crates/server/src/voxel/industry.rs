@@ -678,9 +678,7 @@ impl VoxelWorld {
     }
 
     pub(super) fn load_industry_checkpoint(&mut self, path: &Path, generation: &str) -> Result<()> {
-        let archive_path = path
-            .with_extension("industry")
-            .join(format!("{generation}.rkyv"));
+        let archive_path = regions::archive_path(path, regions::INDUSTRY, generation);
         use crate::industry_data;
         let archive = industry_data::read(&archive_path)?;
         anyhow::ensure!(
