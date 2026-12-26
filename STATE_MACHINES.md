@@ -27,7 +27,9 @@
 | 设备订阅 | 每个连接比较已入队的列、按编号去重的可见设备和上次检查的工业修订。列集合变化时发完整列表，即使列表为空 | 只有远处设备变化时只推进检查进度。消息入队失败保留原基线，广播结束后断开该连接 |
 | 本人死因 | [hurt](crates/server/src/voxel/injury.rs) 首次归零时确定来源。坠出世界 → 食水（同时空时脱水）→ 失温 → 失血 → 战斗。只有 Fatal 进入一次结算，AwaitingSuccessor 冻结死因和身体 | [生存清单](crates/server/src/voxel/survival.rs) 只给当前死者保存匹配世代的记录。断线和重开保留，继任清除。运动包包含世代，旧包只校验接收序号，不执行移动、攻击或拾取，不改变 World3d.seq |
 | 暂停和死亡 | [Activity、Pursuit](crates/server/src/voxel/mod.rs) 与 [LifePhase](crates/server/src/voxel/player.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](crates/server/src/voxel/survival.rs)，按世代确认下一角色 |
-| 聚落丧尸 | [首次提交列](crates/server/src/voxel/terrain.rs)在道路绘制及完整性、容器与工具校验后，以本列新生成的储物点和暂存地形[选择至多一只](crates/server/src/voxel/population.rs)。出生选址未完成时跳过。校验失败则整列拒绝，位置不安全、身份冲突或满员只跳过丧尸 | 已探索列即为一次性记录。迁出或击杀后保留空列，预览、重访与加载不再抽取。网络 ID 和 UUID 索引随 hecs 插入、移除、清空和恢复同步更新。[权威路径测试](crates/server/src/voxel/population/authority.rs) |
+| 区域道路 | [RoadJob](crates/server/src/voxel/road_network/job.rs) 发现候选、选择出口、找出竞争线路、逐条比较，再处理下一条候选。预算耗尽或地表暂不可用时保留待处理项 | 只有全部候选处理完才能缓存整个区域。没有可行路线的区域仍可完成。绘制前先检查目标列是否属于该区域 |
+| 区块生成 | [GeneratedColumn](crates/server/src/voxel/terrain/column.rs) 共用地形、建筑和道路绘制。预览只返回方块。实时探索等后台准备好路网后再生成库存 | 校验八段地形、容器位置和工具身份后才提交。重复位置、与归档工具冲突或居民生成出错都不得留下部分探索记录 |
+| 聚落丧尸 | [首次提交列](crates/server/src/voxel/terrain/column.rs)在道路绘制及完整性、容器与工具校验后，以本列新生成的储物点和暂存地形[选择至多一只](crates/server/src/voxel/population.rs)。出生选址未完成时跳过。校验失败则整列拒绝，位置不安全、身份冲突或满员只跳过丧尸 | 已探索列即为一次性记录。迁出或击杀后保留空列，预览、重访与加载不再抽取。网络 ID 和 UUID 索引随 hecs 插入、移除、清空和恢复同步更新。[权威路径测试](crates/server/src/voxel/population/authority.rs) |
 | 丧尸调度与同步 | [Npcs](crates/server/src/voxel/npcs.rs) 在玩家移动和近战后，按存活玩家三维距离取并集。≤16 米每步更新，(16, 32] 米按协议 ID 分六组轮转，再远休眠。每步按协议 ID 依次结算，距离相同的目标按玩家 ID 选择 | 移动跨格立即迁移索引，击杀立即移除，读档从 hecs 实体重建。休眠不补步，绝对攻击时刻保留。碰撞和占位独立查询。每步以接收者当前脚位重算 X/Z 各 ±48 米的快照，传送和重连不沿用旧集合 |
 | 动作发声与听觉 | [Emitter → Npcs::listen](crates/server/src/voxel/npcs/hearing.rs) 从贴地位移、已出手近战和已提交建拆、铺管取样。每人最多暂存四声，满六步丢弃。玩家按 ID 轮转，每步最多八声、16,384 次读格。每声轮查至多 512 个局部候选，向 [propagate](crates/server/src/voxel/acoustics.rs) 交至多 128 个听者 | 仅确定听见时更新单个静态声源，按发声步较新、剩余强度较大、玩家 ID 较小选取。与调度相位无关，不提前移动或唤醒。死亡、成功传送、离线清空待发声和步距。已消费或被视觉覆盖的旧声音不重放。[听觉回归](crates/server/src/voxel/npcs/hearing/tests.rs) |
 | 丧尸感知与调查 | [decide → Intent](crates/server/src/voxel/npcs.rs) 只处理本步调度的丧尸。按三维距离和玩家 ID 选择 13 米内最近可见的存活玩家。仅本步可见目标可受击。优先级为当前可见、静态目击点、静态声源、待机。前两者丢弃听觉记录 | 到点 ≤0.25 米、目击满 120 步或声音满 960 步后放弃对应记录。按世界 tick 检查，唤醒不续期。玩家死亡、传送成功或离线使旧记录失效，实体移除或读档丢弃记忆。[视线回归](crates/server/src/voxel/npcs/tests/vision.rs) |
@@ -131,7 +133,7 @@
 | --- | --- | --- |
 | 权威近区 | [StreamStep](crates/server/src/voxel/streaming.rs) 每步由位置、已发送列和剩余容量选择卸载、整列加载、暂缓或已同步 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
 | 近区网格 | [Near](crates/client/src/presentation/near/scheduler.rs)在后台构建 CPU 网格，[Terrain](crates/native-client/src/terrain.rs)用票据交接主线程上传 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
-| 村庄储藏箱 | [权威列生成](crates/server/src/voxel/terrain.rs)只在整列未知时创建方块和[库存](crates/server/src/voxel/loot.rs)。打开和转移共用[箱子事务](crates/server/src/voxel/containers.rs)，检查世代、可达性及箱子和背包两个版本 | 搜空仍保存箱子，拆除后列仍已探索。同次服务端运行中保留已拆箱子的末次版本，原地重建从下一版开始。断线后旧会话请求失效 |
+| 村庄储藏箱 | [权威列生成](crates/server/src/voxel/terrain/column.rs)只在整列未知时创建方块和[库存](crates/server/src/voxel/loot.rs)。打开和转移共用[箱子事务](crates/server/src/voxel/containers.rs)，检查世代、可达性及箱子和背包两个版本 | 搜空仍保存箱子，拆除后列仍已探索。同次服务端运行中保留已拆箱子的末次版本，原地重建从下一版开始。断线后旧会话请求失效 |
 | 远景生成 | [服务端调度](crates/server/src/network/distant.rs)持有批次和列占用记录。[源列与瓦片缓存](crates/server/src/voxel/distant/cache.rs)各自按最近使用顺序、条数和字节预算淘汰 | 失败或部分返回都释放批次占用。地形编辑使源列和对应各级瓦片失效。临时预览不进入探索、碰撞和存档 |
 | 远景视图 | [DistantCache](crates/client-core/src/distant.rs)只接受更新的有效视图，细瓦片进出目标集合时通知[近区遮蔽更新](crates/client-core/src/voxel.rs) | 离开目标集合就停止取样。重新进入时即使原始数据仍在缓存，也须重新排队建网格 |
 | 远景网格 | [调度器](crates/client/src/distant.rs)通过单个 [MeshSlot](crates/client/src/distant/slot.rs) 执行 Idle → Building → Ready → Idle。[后台线程](crates/client/src/distant/worker.rs)只读任务数据并返回网格或取消回执 | 构建中失效先转 Cancelling 并等待回执。就绪后失效直接丢弃。会话代次、目标、数据修订和网格修订均有效时可跨视图复用。交付才清除待重建标记，空网格也可交付 |

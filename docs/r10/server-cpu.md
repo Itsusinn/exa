@@ -32,7 +32,7 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib --release network::dist
 | --- | --- |
 | summary.json | 时间戳相对创建前，tp 在发传送前，relogin 在新登录前，near 与 full 取收完相应 tick 队列处，shutdown 至 stopped 含注销及释放世界。 |
 | ticks.json | 每步 begin、world_ns、service_ns、其中 stream_ns 和队列排空后的 received。tick 为 world + service，排空含接收端逐包核验，之后计算覆盖与缓存占用的开销未单列。delivery 的 live/far 为排空前消息数，chunks 每段 4096 字节，bytes 仅远景方块载荷。cache 为源项数、源载荷、块项数、块装配字节的逐步采样，不代表堆内存或步间瞬时峰值。jobs 含完成待回收。 |
-| ticks.json 的 costs | [commit_column](../../crates/server/src/voxel/terrain.rs) 成功提交时间含生成、道路绘制、校验与失效，排除先前请求道路补片的耗时，创建阶段未开启。已知列的 8 段拼接复制计入选取。两者自上次 tick 取数后累计，含步间调用。 |
+| ticks.json 的 costs | [commit_column](../../crates/server/src/voxel/terrain/column.rs) 成功提交时间含生成、道路绘制、校验与失效，排除先前请求道路补片的耗时，创建阶段未开启。已知列的 8 段拼接复制计入选取。两者自上次 tick 取数后累计，含步间调用。 |
 | picks.json | 每项为结束时刻、预留集合整理及 distant_batch 耗时、返回列数、剩余补片数。包括空选取。可能嵌在 tick 或 complete 中。 |
 | batches.json | queued 在 spawn_blocking 前，begin 为 [build_batch](../../crates/server/src/voxel/distant.rs) 首列取得来源前，end 为末列归约后。queue 包含提交和 worker 进入首列的开销，reaped 在 next 返回后，reap 含退出、通知及回收等待。complete_ns 包括 apply_ns 及后续补位，apply 含检查、缓存及父层装配。 |
 | batches.json 的 columns | key 为列坐标。未知列 source_ns 包含 terrain::preview 的逐方块生成、结构和道路处理，已知列仅取出已有缓冲。reduce_ns 包含 Summary::from_column 逐层归约及紧邻的结果构造。work 为 end − begin，含列间开销。 |
