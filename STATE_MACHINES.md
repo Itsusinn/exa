@@ -82,6 +82,8 @@
 | 流程 | 转换入口 | 回应规则 |
 | --- | --- | --- |
 | 设备检查与建造 | [设备检查](crates/native-client/src/host/inspection.rs)和[建造预览](crates/native-client/src/host/industry.rs)按作用域和目标修订绑定操作。泵阀控制、热参数和单元许可各自携带预期值 | 发送成功才禁用控件。比对新版本与预期值，冲突显示提示，超过 2 秒可人工重试。关闭丢弃这类等待态。[生存供电与供水](#生存供电与供水)另等私人回执 |
+| 放置设备 | [会话](crates/client/src/session/building.rs)从选中格提取方向、罐尺寸或塔设计，供预览和发包共用。[共享模拟](crates/simulation/src/equipment/placement.rs)按命中面确定原点，保留提交的规格供校验 | [权威服](crates/server/src/voxel/industry.rs)重新判定命中并核对背包。建造和铺管都检查地形、设备、物品、角色与车辆等占位。全部通过后才扣料和发布设备 |
+| 设备可见性 | [设备索引](crates/simulation/src/equipment_store.rs)按占用范围检查区块段。卸载一列后，只要还有一个相交段留在客户端，就保留该设备 | 卸载时只有实际移除设备才推进设备和几何修订。权威设备列表仍可在相同服务端修订下更新可见范围 |
 | 铺管 | [Route::receive](crates/client/src/session/requests.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](crates/server/src/voxel/pipe_laying.rs) 从最后回复取起点，重复请求重发缓存结果。成功、拒绝、重放和取消回执都须入队，失败则断开。断线后清除等待，已提交的扣料与设备保留，不自动重试 |
 | 结构检查 | [Assembly](crates/client/src/session/requests.rs) 从 Idle → Checking → Report。[服务端](crates/server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。诊断可失效，不改变设备运行许可 |
 | 蒸馏计算 | [Design](crates/client/src/session/requests.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](crates/server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |

@@ -22,6 +22,8 @@
 
 建造规格与设备检查的单人流程并入[工业双端回环](../../crates/native-ui/README.md#变径罐和双端换热报告)。制作页保留按下与松开之间的库存变化，设计页保留跨帧文件操作和图表回读，背包保留跨修订拖放。UI 核对取消按钮和斜杠交接，取消后的重算与制作结算由 Controller 验证。桌面急救随继任路线复跑。下文历史记录中的工坊、驾驶、救援、补给等单次停服读档已退役，现行命令见[桌面手册](../../crates/native-desktop/README.md#从自然出生到脚踏驾驶)。
 
+[建造会话测试](../../crates/client/src/session/building/tests.rs)对照预览与实际入队的方向和规格。[模拟层](../../crates/simulation/src/equipment/placement.rs)覆盖初始状态、命中面和非法输入。[权威服](../../crates/server/src/voxel/industry.rs)与[铺管测试](../../crates/server/src/voxel/pipe_laying.rs)核对拒绝时的库存、编号和修订。[模型测试](../../crates/native-renderer/src/machinery/tests.rs)与[铺管预览测试](../../crates/native-renderer/src/facility/tests.rs)核对端口位置和接头形状。实际成像另按[工业设备回读](../../crates/native-renderer/README.md)验收。
+
 [工业夹具](../../crates/industry-fixtures/src/lib.rs)向求解器、权威服和 QUIC 测试提供相同的回流塔与工艺单元布局。设备编号、端口与偏移在夹具层验证，各调用方保留自己的求解、存档和网络断言。[原生夹具](../../crates/host-fixtures/src/lib.rs)负责为各测试创建独立目录，供双端测试共用回环服，并核对单次使用的供水存档。生产包通过开发依赖使用这两组夹具。
 
 [村镇容器争用](../../crates/client/tests/multiplayer.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
