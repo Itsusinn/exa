@@ -1,10 +1,13 @@
+mod assembly;
 mod building;
 mod connection;
 mod containers;
 mod crafting;
+mod distillation;
 #[cfg(test)]
 mod fixture;
 mod online;
+mod pipe;
 mod requests;
 mod utility;
 pub use crafting::{CraftContext, CraftFailure, CraftPlan};
@@ -13,21 +16,15 @@ pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, Utili
 
 use crate::local_server::Launcher;
 use crate::network_client::{NetworkEvent, Transport};
+use assembly::Assembly;
 use connection::Connection;
+use distillation::Design;
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
 use exa_simulation::{equipment, grid::Grid, step_in_grid};
-use requests::{Assembly, Design, Route};
+use pipe::{PipePlanKey, Route};
 
 pub type Model = Client3d;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PipePlanKey {
-    start: PipeAnchor,
-    end: PipeAnchor,
-    terrain: u64,
-    geometry: u64,
-}
 
 pub struct Session {
     pub model: Client3d,
@@ -136,8 +133,7 @@ impl Session {
         self.tank_size = TankSize::default();
         self.column_design = None;
         self.clear_assembly();
-        self.clear_distillation();
-        self.distillation_cancel_pending = None;
+        self.reset_distillation();
         self.clear_pipe_route();
     }
 
@@ -174,348 +170,6 @@ impl Session {
         }
         if let Some(reply) = self.model.distillation_reply.take() {
             self.accept_distillation_reply(reply);
-        }
-    }
-    pub fn open_distillation(&mut self) -> bool {
-        if !self.model.ready || self.demo() || self.model.hp <= 0 {
-            return false;
-        }
-        if !self.distillation_open() {
-            self.design = Design::Idle { last: None };
-        }
-        true
-    }
-    fn clear_distillation(&mut self) {
-        self.design = Design::Closed;
-        self.distillation_message.clear();
-        self.model.distillation_reply = None;
-    }
-    pub fn close_distillation(&mut self) {
-        self.cancel_distillation();
-        self.clear_distillation();
-    }
-    fn flush_distillation_cancel(&mut self) {
-        if let (Some(request_id), Some(transport)) = (
-            self.distillation_cancel_pending,
-            self.connection.transport(),
-        ) {
-            if transport
-                .send(ClientMessage::Distillation(DistillationCommand::Cancel {
-                    request_id,
-                }))
-                .is_ok()
-            {
-                self.distillation_cancel_pending = None;
-            }
-        }
-    }
-    pub fn cancel_distillation(&mut self) {
-        if let Some(id) = self.design.active() {
-            self.distillation_cancel_pending = Some(id);
-        }
-        if self.distillation_open() {
-            self.design = Design::Idle {
-                last: self.distillation_spec().cloned(),
-            };
-        }
-        self.distillation_message = "已取消请求。".into();
-        self.flush_distillation_cancel();
-    }
-    pub fn calculate_distillation(&mut self, spec: DistillationSpec) -> bool {
-        if !self.distillation_open() || !self.model.ready || self.demo() || self.model.hp <= 0 {
-            return false;
-        }
-        self.flush_distillation_cancel();
-        if self.distillation_cancel_pending.is_some() {
-            self.distillation_message = "等待取消请求进入发送队列，请稍后重试。".into();
-            return false;
-        }
-        if !spec.valid() {
-            self.distillation_message = "参数超出计算器支持范围，请检查输入。".into();
-            return false;
-        }
-        if self.distillation_pending() {
-            self.distillation_message = "请等待当前计算，或先取消。".into();
-            return false;
-        }
-        let Some((wire, ids)) = self.connection.request_sender() else {
-            return false;
-        };
-        let Some(request) = ids.distillation.prepare(wire) else {
-            self.distillation_message = "计算请求编号已用尽，请重连。".into();
-            return false;
-        };
-        let request_id = request.id();
-        match request.send(ClientMessage::Distillation(
-            DistillationCommand::Calculate {
-                request_id,
-                spec: spec.clone(),
-            },
-        )) {
-            Ok(request_id) => {
-                self.design = Design::Computing {
-                    id: request_id,
-                    spec,
-                    progress: None,
-                };
-                self.distillation_message.clear();
-                true
-            }
-            Err(error) => {
-                self.distillation_message = error;
-                false
-            }
-        }
-    }
-    fn accept_distillation_reply(&mut self, reply: DistillationReply) {
-        if self.design.receive(reply) {
-            self.distillation_message.clear();
-        }
-    }
-    pub fn clear_assembly(&mut self) {
-        self.assembly = Assembly::Idle;
-        self.model.assembly_reply = None;
-    }
-
-    fn accept_assembly_reply(&mut self, reply: AssemblyReport) {
-        if self.assembly.matches(&reply) && reply.valid() {
-            // A reported assembly can still be invalidated by the authority.
-            self.assembly = Assembly::Report(reply);
-        }
-    }
-
-    pub fn check_assembly(&mut self, id: u64, revision: u64, yaw: f32, pitch: f32) {
-        if !self.model.ready || self.demo() {
-            return;
-        }
-        let generation = self.life_generation();
-        let Some((wire, ids)) = self.connection.request_sender() else {
-            return;
-        };
-        let Some(request) = ids.assembly.prepare(wire) else {
-            self.model.container_error = "结构检查请求编号已用尽，请重连。".into();
-            return;
-        };
-        let request_id = request.id();
-        match request.send(ClientMessage::Equipment(
-            generation,
-            EquipmentCommand::CheckAssembly {
-                request_id,
-                id,
-                revision,
-                yaw,
-                pitch,
-            },
-        )) {
-            Ok(request_id) => {
-                self.assembly = Assembly::Checking {
-                    master: id,
-                    request_id,
-                };
-            }
-            Err(error) => self.model.container_error = error,
-        }
-    }
-    fn clear_pipe_route(&mut self) {
-        self.route = Route::Off;
-        self.pipe_target = None;
-        self.pipe_plan.clear();
-        self.pipe_plan_key = None;
-        self.pipe_status.clear();
-        self.pipe_plan_revision = self.pipe_plan_revision.wrapping_add(1);
-    }
-
-    fn send_pipe(&mut self, make: impl FnOnce(u64) -> EquipmentCommand) -> bool {
-        let generation = self.life_generation();
-        let Some((wire, ids)) = self.connection.request_sender() else {
-            return false;
-        };
-        let Some(request) = ids.pipe.prepare(wire) else {
-            self.pipe_status = "铺管请求编号已用尽，请重连。".into();
-            return false;
-        };
-        let id = request.id();
-        let command = make(id);
-        let next = match &command {
-            EquipmentCommand::BeginPipe { .. } => Route::Starting(id),
-            EquipmentCommand::LayPipe { start, .. } => Route::Laying { id, start: *start },
-            EquipmentCommand::CancelPipe { .. } => Route::Cancelling(id),
-            _ => return false,
-        };
-        match request.send(ClientMessage::Equipment(generation, command)) {
-            Ok(_) => {
-                self.route = next;
-                true
-            }
-            Err(error) => {
-                self.pipe_status = error;
-                false
-            }
-        }
-    }
-
-    pub fn toggle_pipe_mode(&mut self) {
-        if self.pipe_mode() {
-            self.cancel_pipe_route();
-            return;
-        }
-        if !self.model.ready
-            || self.demo()
-            || self.selected_equipment() != Some(EquipmentKind::Pipe)
-        {
-            self.pipe_status = "请先选择快捷栏中的管道。".into();
-            return;
-        }
-        self.clear_pipe_route();
-        self.route = Route::Selecting;
-        self.pipe_status = "铺管：右键选择空闲接口；Esc / P 取消。".into();
-    }
-
-    pub fn cancel_pipe_route(&mut self) {
-        if matches!(self.route, Route::Cancelling(_)) {
-            return;
-        }
-        let active = self.pipe_mode();
-        self.clear_pipe_route();
-        if active && self.model.ready {
-            // A newer cancellation supersedes a queued begin/lay response. Never
-            // retry a timed-out lay automatically: the authority may have committed it.
-            self.send_pipe(|request_id| EquipmentCommand::CancelPipe { request_id });
-        }
-    }
-
-    fn accept_pipe_reply(&mut self, reply: PipeRouteReply) {
-        let Some(next) = self.route.receive(&reply) else {
-            return;
-        };
-        if reply.stage != PipeRouteStage::Started {
-            self.clear_pipe_route();
-        }
-        self.route = next;
-        self.pipe_plan_key = None;
-        self.pipe_status = reply.message;
-    }
-
-    pub fn update_pipe_route(&mut self, yaw: f32, pitch: f32) {
-        if !self.pipe_mode() {
-            return;
-        }
-        if !self.model.ready
-            || self.model.hp <= 0
-            || self.selected_equipment() != Some(EquipmentKind::Pipe)
-        {
-            self.cancel_pipe_route();
-            return;
-        }
-        if let Some(start) = self.pipe_start() {
-            let too_far = self
-                .model
-                .terrain
-                .equipment
-                .get(&start.id)
-                .is_none_or(|device| {
-                    equipment::ports(device)
-                        .get(usize::from(start.port))
-                        .is_none_or(|port| {
-                            exa_simulation::distance(port.position, self.model.body.position)
-                                > PIPE_START_RANGE
-                        })
-                });
-            if too_far {
-                self.cancel_pipe_route();
-                return;
-            }
-        }
-        if self.pipe_pending().is_some() {
-            return;
-        }
-        let target = exa_simulation::pipe_route::resolve_anchor(
-            &self.model.terrain,
-            self.model.body.position,
-            yaw,
-            pitch,
-        );
-        self.pipe_target = target.as_ref().ok().copied();
-        let Some(start) = self.pipe_start() else {
-            return;
-        };
-        let end = match target {
-            Ok(anchor) => anchor,
-            Err(error) => {
-                if !self.pipe_plan.is_empty() {
-                    self.pipe_plan_revision = self.pipe_plan_revision.wrapping_add(1);
-                }
-                self.pipe_plan.clear();
-                self.pipe_plan_key = None;
-                self.pipe_status = error;
-                return;
-            }
-        };
-        let key = PipePlanKey {
-            start,
-            end,
-            terrain: self.model.revision,
-            geometry: self.model.equipment_geometry_revision,
-        };
-        if self.pipe_plan_key.as_ref() == Some(&key) {
-            return;
-        }
-        self.pipe_plan_key = Some(key);
-        self.pipe_plan_revision = self.pipe_plan_revision.wrapping_add(1);
-        self.pipe_plan.clear();
-        match exa_simulation::pipe_route::plan(&self.model.terrain, start, end).and_then(|cells| {
-            let ends =
-                exa_simulation::pipe_route::validate(&self.model.terrain, start, end, &cells)?;
-            Ok(cells.into_iter().zip(ends).collect::<Vec<_>>())
-        }) {
-            Ok(plan) => {
-                self.pipe_status = if plan.is_empty() {
-                    "两个接口已相接，无需新管段。".into()
-                } else {
-                    format!("铺管：{} 段，右键提交；Esc / P 取消。", plan.len())
-                };
-                self.pipe_plan = plan;
-            }
-            Err(error) => self.pipe_status = error,
-        }
-    }
-
-    pub fn click_pipe_route(&mut self, yaw: f32, pitch: f32) {
-        self.update_pipe_route(yaw, pitch);
-        // Revalidation may itself cancel the tool. Never send Begin after Cancel.
-        match self.route {
-            Route::Routing { start, .. } => {
-                let Some(end) = self.pipe_target else {
-                    return;
-                };
-                if self.pipe_plan.is_empty() {
-                    return;
-                }
-                let cells = self.pipe_plan.iter().map(|(cell, _)| *cell).collect();
-                let inventory_revision = self.model.inventory.revision;
-                if self.send_pipe(|request_id| EquipmentCommand::LayPipe {
-                    request_id,
-                    start,
-                    end,
-                    cells,
-                    yaw,
-                    pitch,
-                    inventory_revision,
-                }) {
-                    self.pipe_status = "等待服务端确认整条管路… Esc / P 取消草稿。".into();
-                }
-            }
-            Route::Selecting => {
-                let sent = self.send_pipe(|request_id| EquipmentCommand::BeginPipe {
-                    request_id,
-                    yaw,
-                    pitch,
-                });
-                if sent {
-                    self.pipe_status = "等待服务端确认起点… Esc / P 取消。".into();
-                }
-            }
-            _ => {}
         }
     }
 
@@ -978,6 +632,86 @@ mod tests {
             session.distillation_reply().unwrap().status,
             DistillationStatus::Failed
         );
+    }
+
+    #[test]
+    fn interleaved_tool_replies_with_shared_ids_settle_independently_in_one_tick() {
+        let mut session = Session::default();
+        let peer = fixture::Peer::attach(&mut session);
+        peer.login(&mut session);
+        session.check_assembly(3, 0, 0., 0.);
+        peer.outgoing.try_recv().unwrap();
+        assert!(session.open_distillation());
+        assert!(session.calculate_distillation(DistillationSpec::default()));
+        peer.outgoing.try_recv().unwrap();
+        assert!(session.send_pipe(|request_id| EquipmentCommand::BeginPipe {
+            request_id,
+            yaw: 0.,
+            pitch: 0.,
+        }));
+
+        let inspection = AssemblyReport {
+            request_id: 1,
+            master_id: 3,
+            master_kind: EquipmentKind::HeatExchanger,
+            status: AssemblyStatus::Incomplete,
+            lines: (0..4)
+                .map(|port| AssemblyLine {
+                    port,
+                    tank_id: None,
+                    pump_id: None,
+                    valve_id: None,
+                    valid: false,
+                    message: "unconnected".into(),
+                })
+                .collect(),
+            message: "check".into(),
+        };
+        let calculation = |status| {
+            ServerMessage::Distillation(DistillationReply {
+                request_id: 1,
+                status,
+                message: "job".into(),
+                result: None,
+            })
+        };
+        let started = ServerMessage::PipeRouteReply(PipeRouteReply {
+            request_id: 1,
+            stage: PipeRouteStage::Started,
+            anchor: Some(anchor()),
+            message: "start".into(),
+        });
+        peer.push(started.clone());
+        peer.push(calculation(DistillationStatus::Failed));
+        peer.push(ServerMessage::AssemblyReport(inspection.clone()));
+        peer.push(ServerMessage::PipeRouteReply(PipeRouteReply {
+            request_id: 1,
+            stage: PipeRouteStage::Cancelled,
+            anchor: None,
+            message: "revoked".into(),
+        }));
+        peer.push(ServerMessage::AssemblyReport(AssemblyReport {
+            status: AssemblyStatus::Stale,
+            lines: vec![],
+            message: "stale".into(),
+            ..inspection
+        }));
+        peer.push(started);
+        peer.push(calculation(DistillationStatus::Running));
+        peer.push(ServerMessage::AssemblyReport(inspection));
+        session.tick();
+
+        assert!(!session.pipe_mode() && session.pipe_pending().is_none());
+        assert_eq!(session.pipe_status, "revoked");
+        assert_eq!(
+            session.assembly_report().unwrap().status,
+            AssemblyStatus::Stale
+        );
+        assert_eq!(
+            session.distillation_reply().unwrap().status,
+            DistillationStatus::Failed
+        );
+        assert!(!session.distillation_pending() && !session.assembly_pending());
     }
 
     #[test]
