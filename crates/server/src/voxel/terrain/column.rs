@@ -2,10 +2,11 @@
 use super::{generate_column, roads, towns, VoxelWorld};
 use crate::voxel::road_network::RoadPatch;
 use anyhow::{ensure, Result};
+use exa_model::palette::CELLS;
 use exa_protocol::{
     container_block, valid_column, ContainerSnapshot, CHUNK_EDGE, SECTIONS_PER_COLUMN,
 };
-use exa_simulation::{grid::Grid, palette::CELLS};
+use exa_simulation::grid::Grid;
 use std::{collections::BTreeSet, sync::Arc};
 
 /// Preview workers may wait for roads. Live exploration hands over an already available patch.

@@ -12,7 +12,7 @@
   "exa-client-state": { "layer": "State", "normal": ["exa-protocol", "exa-simulation"] },
   "exa-client-session": {
     "layer": "Session",
-    "normal": ["exa-item-catalog", "exa-client-state", "exa-codec", "exa-industry", "exa-protocol", "exa-simulation"]
+    "normal": ["exa-item-catalog", "exa-client-state", "exa-industry", "exa-protocol", "exa-simulation"]
   },
   "exa-client-runtime": {
     "layer": "Controller",

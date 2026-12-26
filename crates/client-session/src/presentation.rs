@@ -132,7 +132,7 @@ pub mod wiring;
 /// Identity of a *committed* all-air section. A halo edit cannot expose a
 /// face in air. Replacement, including unload/reload at the same coordinates,
 /// must still pass through the normal upload and coverage handoff.
-pub struct AirSection(std::sync::Weak<exa_simulation::grid::Section>);
+pub struct AirSection(std::sync::Weak<exa_simulation::grid::PalettedSection>);
 
 impl AirSection {
     pub fn from_snapshot(model: &Client3d, origin: [i32; 3]) -> Option<Self> {
@@ -143,7 +143,7 @@ impl AirSection {
     }
 
     fn inspect(
-        section: &std::sync::Arc<exa_simulation::grid::Section>,
+        section: &std::sync::Arc<exa_simulation::grid::PalettedSection>,
         bytes: &mut Vec<u8>,
     ) -> Option<Self> {
         section.append_to(bytes);

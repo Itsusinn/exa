@@ -22,13 +22,13 @@ pub use time::WorldClock;
 #[path = "../crates/protocol/src/voxel/ownership.rs"]
 pub mod facts;
 pub use facts::*;
-#[path = "../crates/server/src/chunk_data/codec.rs"]
+#[path = "../crates/codec/src/section.rs"]
 pub mod codec;
 #[path = "../crates/protocol/src/voxel/input.rs"]
 pub mod input;
 #[path = "../crates/server/src/voxel/ownership.rs"]
 pub mod ownership;
-#[path = "../crates/simulation/src/palette.rs"]
+#[path = "../crates/model/src/palette.rs"]
 pub mod palette;
 #[path = "../crates/simulation/src/grid/section.rs"]
 pub mod section;

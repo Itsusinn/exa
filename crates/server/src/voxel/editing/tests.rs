@@ -49,12 +49,13 @@ fn chest(position: [i32; 3], revision: u64, items: Vec<InventoryEntry>) -> Conta
 
 #[track_caller]
 fn received_chunk(message: ServerMessage, expected_origin: [i32; 3], context: &str) -> Grid {
+    let message = message.encode_frame().unwrap().decode_server().unwrap();
     let ServerMessage::Chunk3d { origin, blocks } = message else {
         panic!("{context}: {message:?}");
     };
     assert_eq!(origin, expected_origin);
     let mut map = Grid::unknown();
-    assert!(map.apply_chunk(origin, &blocks));
+    assert!(map.apply_owned_chunk(origin, blocks));
     map
 }
 
@@ -325,18 +326,34 @@ fn negative_coordinate_edits_use_euclidean_chunk_ownership() {
     w.players.get_mut(&1).unwrap().character.body.position = [-10.5, 20.0, 10.5];
     w.terrain.set([-11, 21, 7], STONE);
     w.terrain.set([-11, 21, 6], STONE);
-    for _ in 0..13 {
-        w.stream_chunks();
-        while rx.try_recv().is_ok() {}
+    let origin = [-16, 16, 0];
+    let section = w.terrain.blocks.get_mut(&origin).unwrap();
+    if let Some(packed) = section.compact() {
+        *section = packed.into();
     }
+    let before = section.clone();
+    w.stream_chunks();
     w.apply_block_edit(1, command(&w, false)).unwrap();
     w.broadcast_terrain();
+    // The already queued subscription must retain the old packed cells.
+    for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
+        let initial = received_chunk(
+            rx.try_recv().unwrap(),
+            [-16, y, 0],
+            "expected negative section",
+        );
+        if y == origin[1] {
+            assert_eq!(initial.chunk(origin), before.unpack());
+            assert_eq!(initial.get([-11, 21, 7]), STONE);
+        }
+    }
     let map = received_chunk(
         rx.try_recv().unwrap(),
-        [-16, 16, 0],
+        origin,
         "expected negative section edit",
     );
     assert_eq!(map.get([-11, 21, 7]), AIR);
+    assert_eq!(map.chunk(origin), w.terrain.chunk(origin));
     w.tick += 6;
     w.apply_block_edit(1, command(&w, true)).unwrap();
     assert_eq!(w.terrain.get([-11, 21, 7]), STONE);

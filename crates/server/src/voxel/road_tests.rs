@@ -13,7 +13,7 @@ fn wrong_patch_is_rejected_before_writing_town_steps() {
         exits: vec![],
         lots: vec![],
     };
-    let mut blocks = vec![AIR; SECTIONS_PER_COLUMN * exa_simulation::palette::CELLS];
+    let mut blocks = vec![AIR; SECTIONS_PER_COLUMN * exa_model::palette::CELLS];
     let error = paint(roads, [-1, 0], &mut blocks, Some(&town), &patch).unwrap_err();
     assert_eq!(error.to_string(), "wrong road patch");
     assert!(blocks.iter().all(|&block| block == AIR));

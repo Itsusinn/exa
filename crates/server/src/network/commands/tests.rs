@@ -68,11 +68,11 @@ use exa_protocol::{
 };
 
 fn submit(w: &mut VoxelWorld, message: ClientMessage) -> Result<()> {
-    let bytes = rmp_serde::to_vec(&message)?;
+    let frame = message.encode_frame()?;
     let (reply, mut result) = oneshot::channel();
     Command::Player {
         id: 1,
-        message: rmp_serde::from_slice(&bytes)?,
+        message: frame.decode_client()?,
         reply,
     }
     .apply(
@@ -297,7 +297,7 @@ async fn quic_saturated_pipe_reply_interrupts_blocked_writer_and_drains_logout()
             player_name: "Builder".into(),
             player_uuid: [11; 16],
         };
-        write_frame(&mut tx, &rmp_serde::to_vec(&login)?).await?;
+        write_frame(&mut tx, login.encode_frame()?).await?;
         let (commands, mut inbox) = channel();
         let authority = async {
             let mut w = VoxelWorld::new(12345)?;
@@ -366,7 +366,7 @@ async fn quic_v37_rejects_legacy_then_pages_and_logs_out_on_tracking_error() -> 
                 player_name: "Viewer".into(),
                 player_uuid: [42; 16],
             };
-            write_frame(&mut tx, &rmp_serde::to_vec(&login)?).await?;
+            write_frame(&mut tx, login.encode_frame()?).await?;
             let (commands, mut inbox) = channel();
             let handler = handle_connection(local, commands);
             if version == 36 {
@@ -419,14 +419,13 @@ async fn quic_v37_rejects_legacy_then_pages_and_logs_out_on_tracking_error() -> 
             };
             let client = async {
                 for msg in requests(1, 1, 7) {
-                    write_frame(&mut tx, &rmp_serde::to_vec(&msg)?).await?;
+                    write_frame(&mut tx, msg.encode_frame()?).await?;
                 }
                 let mut pages = 0;
                 let mut rows = 0;
                 let mut welcomed = false;
                 loop {
-                    let message: ServerMessage =
-                        rmp_serde::from_slice(&read_frame(&mut rx).await?)?;
+                    let message: ServerMessage = read_frame(&mut rx).await?.decode_server()?;
                     match message {
                         ServerMessage::Welcome3d { player_id, .. } => {
                             assert_eq!(player_id, 1);
@@ -454,7 +453,7 @@ async fn quic_v37_rejects_legacy_then_pages_and_logs_out_on_tracking_error() -> 
                     }
                 }
                 let [_, _, tracking] = requests(1, 1, 8);
-                write_frame(&mut tx, &rmp_serde::to_vec(&tracking)?).await
+                write_frame(&mut tx, tracking.encode_frame()?).await
             };
             let (result, (), delivered) = tokio::join!(handler, authority, client);
             delivered?;

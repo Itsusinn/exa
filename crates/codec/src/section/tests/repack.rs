@@ -5,7 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::{acceptance, accepts, canonical};
 
-use super::codec::{pack, unpack, Invalid};
+use crate::section::{pack, unpack, Invalid};
 
 /* Test both directions with the original n, including unused palette entries.
  * Origin Rust: <none; new executable code>

@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     archive_io,
-    chunk_data::ChunkArchive,
     entity_data::{self, EntityArchive},
     industry_data::{self, IndustryArchive},
     player_data,
@@ -221,17 +220,17 @@ impl<'a> PendingCheckpoint<'a> {
                     generation: self.expected.generation.to_owned(),
                     tick: self.expected.world_tick,
                 };
-                let archive = ChunkArchive::capture(
-                    &data.terrain,
-                    &data.containers,
-                    &data.items,
-                    self.expected.seed,
-                    self.expected.generation.to_owned(),
-                    self.expected.world_tick,
-                )?;
                 self.rollback
                     .create_new(reference.path(self.path), |dest| {
-                        chunk_data::write_new(dest, &archive)
+                        chunk_data::capture_new(
+                            dest,
+                            &data.terrain,
+                            &data.containers,
+                            &data.items,
+                            self.expected.seed,
+                            self.expected.generation.to_owned(),
+                            self.expected.world_tick,
+                        )
                     })?;
                 reference
             };

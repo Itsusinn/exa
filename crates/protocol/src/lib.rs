@@ -23,6 +23,7 @@ pub use utility::*;
 pub mod vehicle;
 pub mod voxel;
 pub use voxel::*;
+pub mod wire;
 
 #[cfg(test)]
 fn limited_catalog() -> ItemRegistry {

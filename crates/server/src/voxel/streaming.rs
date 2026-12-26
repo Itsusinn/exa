@@ -4,6 +4,14 @@ use selection::StreamStep;
 mod selection;
 
 impl VoxelWorld {
+    /// Grid::chunk expands the resident PalettedSection in v37 cell order.
+    pub(super) fn chunk_message(&self, origin: [i32; 3]) -> ServerMessage {
+        ServerMessage::Chunk3d {
+            origin,
+            blocks: self.terrain.chunk(origin),
+        }
+    }
+
     pub(crate) fn pace_terrain(&mut self, id: u32) -> terrain_budget::TerrainBudget {
         self.players
             .get_mut(&id)
@@ -76,10 +84,7 @@ impl VoxelWorld {
             }
             let chunks = (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize).map(|y| {
                 let origin = [column[0] * CHUNK_EDGE, y, column[1] * CHUNK_EDGE];
-                ServerMessage::Chunk3d {
-                    origin,
-                    blocks: self.terrain.chunk(origin),
-                }
+                self.chunk_message(origin)
             });
             if batch.send(chunks).is_err() {
                 continue;
@@ -102,7 +107,7 @@ mod tests {
             count += 1;
             match m {
                 ServerMessage::Chunk3d { origin, blocks } => {
-                    assert!(cache.apply_chunk(origin, &blocks));
+                    assert!(cache.apply_owned_chunk(origin, blocks));
                 }
                 ServerMessage::UnloadColumn { column } => cache.unload_column(column),
                 _ => panic!("unexpected stream message"),

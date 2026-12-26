@@ -1,9 +1,8 @@
 use super::*;
-use exa_model::{block::STONE, ColumnDesign, DistillationSpec, EquipmentKind, TankSize};
-use exa_simulation::{
-    equipment::{occupied_cells, routed_pipe, Placement, WorldHit},
-    palette::CELLS,
+use exa_model::{
+    block::STONE, palette::CELLS, ColumnDesign, DistillationSpec, EquipmentKind, TankSize,
 };
+use exa_simulation::equipment::{occupied_cells, routed_pipe, Placement, WorldHit};
 
 mod records;
 

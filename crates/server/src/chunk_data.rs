@@ -5,11 +5,12 @@ use crate::{
     player_data::ItemStack,
 };
 use anyhow::{Context, Result};
+use exa_codec::section as codec;
 use exa_protocol::{
     ContainerSnapshot, GroundItem3d, InventoryEntry, CHUNK_EDGE, CONTAINER_SLOTS,
     CONTAINER_STACK_LIMIT,
 };
-use exa_simulation::grid::Grid;
+use exa_simulation::grid::{Grid, PalettedSection};
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -19,12 +20,11 @@ use std::{
 pub const DATA_VERSION: u32 = 3;
 const MAGIC: &[u8; 8] = b"DNGCHK01";
 #[cfg(test)]
-const BLOCKS: usize = exa_simulation::palette::CELLS;
+const BLOCKS: usize = exa_model::palette::CELLS;
 const IDS: [&str; exa_protocol::BLOCK_IDS.len()] = exa_protocol::BLOCK_IDS;
 
 #[cfg(test)]
 mod capture_tests;
-mod codec;
 #[cfg(test)]
 mod codec_tests;
 
@@ -79,30 +79,10 @@ pub struct RestoredChunks {
     pub items: Vec<GroundItem3d>,
 }
 
-/* The verified codec returns a typed error. Keep the archive diagnostics here.
- * Origin Rust: <none; new executable code>
- */
-impl std::fmt::Display for codec::Invalid {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Palette => f.write_str("invalid palette length"),
-            Self::Single => f.write_str("single-state section must omit packed data"),
-            Self::Length => f.write_str("invalid packed block data length"),
-            Self::Padding(w) => write!(f, "nonzero packed padding at word {w}"),
-            Self::Index => f.write_str("palette index out of bounds"),
-        }
-    }
-}
-
-impl std::error::Error for codec::Invalid {}
-
 impl BlockStates {
-    fn capture(blocks: &[u8]) -> Result<Self> {
-        /* Resolve stable names only after validating and packing the numeric IDs.
-         * Origin Rust: data: pack(&indices, palette_ids.len()),
-         */
+    fn capture(section: &PalettedSection) -> Result<Self> {
         let (palette_ids, data) =
-            codec::capture(blocks, IDS.len()).context("invalid runtime section")?;
+            codec::capture(section.view(), IDS.len()).context("invalid runtime section")?;
         Ok(Self {
             palette: palette_ids
                 .iter()
@@ -111,25 +91,35 @@ impl BlockStates {
             data,
         })
     }
-    fn restore(&self) -> Result<Vec<u8>> {
+    fn restore(&self) -> Result<(Vec<u8>, usize)> {
         anyhow::ensure!(
             !self.palette.is_empty() && self.palette.len() <= IDS.len(),
             "invalid block palette"
         );
-        let mut used = HashSet::new();
-        let palette: Vec<_> = self
-            .palette
-            .iter()
-            .map(|name| {
-                let id = IDS
-                    .iter()
-                    .position(|known| *known == name)
-                    .context("unknown block state")? as u8;
-                anyhow::ensure!(used.insert(id), "duplicate block state");
-                Ok(id)
-            })
-            .collect::<Result<_>>()?;
-        Ok(codec::restore(&self.data, &palette)?)
+        let mut used = [false; IDS.len()];
+        let mut palette = [0; IDS.len()];
+        for (i, name) in self.palette.iter().enumerate() {
+            let id = IDS
+                .iter()
+                .position(|known| *known == name)
+                .context("unknown block state")?;
+            anyhow::ensure!(!used[id], "duplicate block state");
+            used[id] = true;
+            palette[i] = id as u8;
+        }
+        let palette = &palette[..self.palette.len()];
+        let blocks = codec::restore(&self.data, palette)?;
+        // Most sections have no storage blocks. Only count actual cells when
+        // the palette allows one, since a valid archive can have unused IDs.
+        let containers = if palette.iter().copied().any(exa_protocol::container_block) {
+            blocks
+                .iter()
+                .filter(|&&b| exa_protocol::container_block(b))
+                .count()
+        } else {
+            0
+        };
+        Ok((blocks, containers))
     }
 }
 
@@ -146,7 +136,7 @@ fn capture_terrain(terrain: &Grid, tick: u64) -> Result<Vec<Chunk>> {
             let origin = [x * CHUNK_EDGE, y * CHUNK_EDGE, z * CHUNK_EDGE];
             sections.push(Section {
                 y,
-                block_states: BlockStates::capture(&terrain.chunk(origin))?,
+                block_states: BlockStates::capture(&terrain.blocks[&origin])?,
             });
         }
         chunks.push(Chunk {
@@ -236,6 +226,7 @@ impl ChunkArchive {
             "invalid chunk generation"
         );
         let mut terrain = Grid::unknown();
+        let mut container_blocks = 0;
         let mut columns = HashSet::new();
         for chunk in &self.chunks {
             anyhow::ensure!(
@@ -260,10 +251,12 @@ impl ChunkArchive {
                     (0..self.size[1] / 16).contains(&section.y) && sections.insert(section.y),
                     "duplicate or invalid section Y"
                 );
+                let (blocks, count) = section.block_states.restore()?;
+                container_blocks += count;
                 anyhow::ensure!(
                     terrain.apply_owned_chunk(
                         [chunk.x_pos * 16, section.y * 16, chunk.z_pos * 16],
-                        section.block_states.restore()?
+                        blocks
                     ),
                     "invalid decoded section"
                 );
@@ -340,13 +333,7 @@ impl ChunkArchive {
             }
         }
         anyhow::ensure!(
-            terrain
-                .blocks
-                .values()
-                .flat_map(|blocks| blocks.iter())
-                .filter(|b| exa_protocol::container_block(**b))
-                .count()
-                == containers.len(),
+            container_blocks == containers.len(),
             "chest voxel/entity count mismatch"
         );
         anyhow::ensure!(items.len() <= 100_000, "too many world items");
@@ -360,24 +347,46 @@ impl ChunkArchive {
     }
 }
 
+// The checkpoint writer can serialize immediately after capture's validation.
+// Public archives have mutable fields and must be validated again when supplied separately.
+pub(crate) fn capture_new(
+    path: &Path,
+    terrain: &Grid,
+    containers: &BTreeMap<[i32; 3], ContainerSnapshot>,
+    items: &[GroundItem3d],
+    seed: u64,
+    generation: String,
+    tick: u64,
+) -> Result<()> {
+    let archive = ChunkArchive::capture(terrain, containers, items, seed, generation, tick)?;
+    write_validated(path, &archive)
+}
+
 pub fn write_new(path: &Path, archive: &ChunkArchive) -> Result<()> {
     archive.restore()?;
+    write_validated(path, archive)
+}
+
+fn write_validated(path: &Path, archive: &ChunkArchive) -> Result<()> {
     let bytes = rkyv::to_bytes::<Error>(archive).context("serialize chunks")?;
     archive_io::write_new(path, MAGIC, &bytes)
 }
 
 pub fn read(path: &Path) -> Result<ChunkArchive> {
+    read_restored(path).map(|(archive, _)| archive)
+}
+
+pub(crate) fn read_restored(path: &Path) -> Result<(ChunkArchive, RestoredChunks)> {
     let map = MappedArchive::open(path, MAGIC)?;
     let archived = rkyv::access::<ArchivedChunkArchive, Error>(map.payload())
         .context("validate chunk archive bytes")?;
     let value = rkyv::deserialize::<ChunkArchive, Error>(archived).context("deserialize chunks")?;
-    value.restore()?;
-    Ok(value)
+    let restored = value.restore()?;
+    Ok((value, restored))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::codec::{pack, unpack};
     use super::*;
     use exa_protocol::CHEST;
 
@@ -416,33 +425,6 @@ mod tests {
             123,
         )
         .unwrap()
-    }
-
-    #[test]
-    fn palette_roundtrip_and_non_crossing_words() {
-        let single = BlockStates::capture(&vec![3; BLOCKS]).unwrap();
-        assert!(single.data.is_empty());
-        assert_eq!(single.restore().unwrap(), vec![3; BLOCKS]);
-        let blocks: Vec<_> = (0..BLOCKS).map(|i| (i % IDS.len()) as u8).collect();
-        assert_eq!(
-            BlockStates::capture(&blocks).unwrap().restore().unwrap(),
-            blocks
-        );
-        // Five-bit indices leave four unused high bits per word.
-        let indices: Vec<_> = (0..BLOCKS).map(|i| (i % 17) as u8).collect();
-        let data = pack(&indices, 17);
-        assert_eq!(data.len(), BLOCKS.div_ceil(12));
-        assert!(data.iter().all(|v| v >> 60 == 0));
-        assert_eq!(unpack(&data, 17).unwrap(), indices);
-        assert!(unpack(&data[..data.len() - 1], 17).is_err());
-        let mut bad = data.clone();
-        bad[0] |= 1 << 63;
-        assert!(unpack(&bad, 17).is_err());
-        bad = data;
-        bad[0] |= 31;
-        assert!(unpack(&bad, 17).is_err());
-        assert!(unpack(&[0], 1).is_err());
-        assert!(unpack(&[], 0).is_err());
     }
 
     #[test]

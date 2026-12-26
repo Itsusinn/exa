@@ -52,7 +52,7 @@ pub(super) async fn handle_connection(connection: Connection, commands: Commands
     // Finish the entire catalog before either half starts processing updates.
     let session = async {
         for message in initial {
-            write_frame(&mut send, &rmp_serde::to_vec(&message)?).await?;
+            write_frame(&mut send, message.encode_frame()?).await?;
         }
         info!(player_id = id, %player_name, "Player logged in");
         tokio::select! {
@@ -82,7 +82,7 @@ async fn handshake(
     recv: &mut RecvStream,
 ) -> Result<(String, Login)> {
     let frame = timeout(HANDSHAKE_TIMEOUT, read_frame(recv)).await??;
-    let msg: ClientMessage = rmp_serde::from_slice(&frame).context("deserialize login")?;
+    let msg = frame.decode_client().context("deserialize login")?;
     let ClientMessage::Login {
         version,
         player_name,
@@ -99,7 +99,7 @@ async fn handshake(
     match commands.login(player_name.clone(), player_uuid).await {
         Ok(login) => Ok((player_name, login)),
         Err(e) => {
-            write_frame(send, &rmp_serde::to_vec(&login_rejection(&e))?).await?;
+            write_frame(send, login_rejection(&e).encode_frame()?).await?;
             let _ = send.finish();
             let _ = timeout(Duration::from_secs(1), send.stopped()).await;
             Err(e)
@@ -123,7 +123,7 @@ pub(super) fn login_rejection(error: &anyhow::Error) -> ServerMessage {
 // Keep one read future alive across all writes, including partial frames.
 async fn read_commands(recv: &mut RecvStream, commands: &Commands, id: u32) -> Result<()> {
     while let Ok(frame) = read_frame(recv).await {
-        let msg: ClientMessage = match rmp_serde::from_slice(&frame) {
+        let msg = match frame.decode_client() {
             Ok(m) => m,
             Err(e) => {
                 warn!(error = %e, "Deserialize client message failed");
@@ -192,8 +192,8 @@ impl Writer {
         connection: &Connection,
     ) -> Result<()> {
         while let Some(message) = self.next().await {
-            let data = rmp_serde::to_vec(&message).context("serialize server message")?;
-            write_frame(send, &data).await?;
+            let frame = message.encode_frame().context("serialize server message")?;
+            write_frame(send, frame).await?;
             if matches!(message, ServerMessage::World3d(_)) {
                 let stats = connection.stats().path;
                 self.terrain_budget.on_snapshot(stats.cwnd, stats.rtt);

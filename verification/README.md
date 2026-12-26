@@ -1,6 +1,6 @@
 # exa 的 Rust 形式化验证
 
-**P1-1**　当前协议为 37，世界清单为 v29。验证入口直接使用模型层的背包、玩家输入和区块列边界，协议层保留输入队列容量和顺序规格。迁移后 `just verus` 和 `just vest` 在 Linux 分别通过 167 项和 119 项证明（不计依赖），均启用 `--no-cheating`。
+**当前验证**　协议 37、世界清单 v29、区块 v3。Linux 下 `just verus` 通过 190 项，`just vest` 根包通过 128 项，均为零错误，启用 `--no-cheating`。两个入口共用[位操作](../crates/model/src/palette.rs)与[区块数值编解码](../crates/codec/src/section.rs)，验证项有重叠。下文旧版计数保留各阶段的实测环境。
 
 **R3-E**　当时协议为 32，世界清单为 v26。调色板与远景方块 ID 合法范围已更新到 0–56。小镇和道路规划、台阶通行、结构裁剪、库存生成与清单恢复由原生测试覆盖，尚未形式化证明。下文 V8–V11 所述的协议 25 和世界 v19 是各阶段验证时的版本。R2 扩展了消息与生存记录，继续使用已验证的帧、归档公共头、区块调色板和远景载荷逻辑。
 
@@ -72,17 +72,20 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 
 ### V4 区块存档与内存压缩
 
-验证入口编译[共享位操作](../crates/simulation/src/palette.rs)、[磁盘数值编解码器](../crates/server/src/chunk_data/codec.rs)和[内存段](../crates/simulation/src/grid/section.rs)。[BlockStates](../crates/server/src/chunk_data.rs) 在稳定名称和数值 ID 之间转换，沿用区块 v3 的 rkyv 字段和错误消息。Windows 本机 `just verus` 从 48 增至 104 项通过，零错误。计数包括循环和专用求解器产生的验证任务。
+验证入口编译[共享位操作](../crates/model/src/palette.rs)、[磁盘数值编解码器](../crates/codec/src/section.rs)和[内存段](../crates/simulation/src/grid/section.rs)。[BlockStates](../crates/server/src/chunk_data.rs) 在稳定名称和数值 ID 之间转换，沿用区块 v3 的 rkyv 字段和错误消息。Windows 本机 `just verus` 从 48 增至 104 项通过，零错误。计数包括循环和专用求解器产生的验证任务。
 
 **输入与证明**
 
-- 逻辑段固定 4096 格。打包要求调色板长度 n 为 1–256，且每个字节标签小于 n。[位运算证明](../crates/simulation/src/palette/proof.rs)覆盖 1–8 位、每字整槽数、向上取整的字数、任意格的商余定位和移位界限。按低位优先写入，不跨 `u64`，保留此前所有槽并使剩余位为零。末字只认实际用到的槽。
-- 磁盘 `pack` 保证输出表示原标签序列，`unpack` 对任意长度和内容的字切片与任意 n，成功当且仅当长度、填充和所有标签都合法。对表示任一合法序列的输入，解码必成功并逐格等于该序列。单色要求空数据，其余至少 4 位。数值 `capture` 在 ID 上限为 1–256 时精确拒绝长度或 ID 越界，输出严格递增且只含出现过的 ID。`restore` 用给定顺序还原，输出与原 4096 格相等。实际名称表有 57 项。
-- 内存要求合法段，原始段恰好 4096 字节。压缩后仍合法且[逻辑序列](../crates/simulation/src/grid/section/proof.rs)不变，单色走常量表示，多色按首次出现顺序编号，最低 1 位。已压缩段再次压缩返回 `None`。合法下标的读取、追加和展开都按同一序列取值，追加要求原长度加 4096 不超出 `usize`。`make_raw` 返回原内容的可写切片，借用结束后原始段精确反映切片终值。vstd 的可变切片契约未单独给出终值长度，因此保持段合法的条件是终值长度仍为 4096。[Grid::set](../crates/simulation/src/grid.rs) 使用的 `Section::set` 已证明这个条件，并证明只改变传入下标。
+- 逻辑段固定 4096 格。打包要求调色板长度 n 为 1–256，且每个字节标签小于 n。[位运算证明](../crates/model/src/palette/proof.rs)覆盖 1–8 位、每字整槽数、向上取整的字数、任意格的商余定位和移位界限。按低位优先写入，不跨 `u64`，保留此前所有槽并使剩余位为零。末字只认实际用到的槽。
+- 磁盘 `pack` 保证输出表示原标签序列，`unpack` 对任意长度和内容的字切片与任意 n，成功当且仅当长度、填充和所有标签都合法。对表示任一合法序列的输入，解码必成功并逐格等于该序列。单色要求空数据，其余至少 4 位。对于合法的 `SectionView` 和 1–256 的 ID 上限，`capture` 精确判定所有格子的 ID 是否在范围内，输出调色板严格递增且只含出现过的 ID。原始字节入口另检查长度。`restore` 用给定顺序还原，输出与原 4096 格相等。实际名称表有 57 项。
+- 内存要求合法段，原始段恰好 4096 字节。压缩后仍合法且[逻辑序列](../crates/simulation/src/grid/section/proof.rs)不变，单色走常量表示，多色按首次出现顺序编号，最低 1 位。已压缩段再次压缩返回 `None`。合法下标的读取、追加和展开都按同一序列取值，追加要求原长度加 4096 不超出 `usize`。`make_raw` 返回原内容的可写切片，借用结束后原始段精确反映切片终值。vstd 的可变切片契约未单独给出终值长度，因此保持段合法的条件是终值长度仍为 4096。[Grid::set](../crates/simulation/src/grid.rs) 调用的 `PalettedSection::set` 已证明只改变目标下标。遇到压缩段已有的标签时，证明覆盖替换指定位域、保留其他槽位和所有高位填充、保持段合法。其余写入通过 `make_raw` 更新原始字节。
+- `PalettedSection::view` 保证借用视图合法、逻辑格序不变。压缩段转存按字读取原标签，在栈上记录索引并统计实际使用的方块 ID，再映射到磁盘标签。删除某颜色的最后一格可能缩小磁盘位宽，甚至只剩一种颜色。编码后置条件覆盖三种内存表示，均可用同一个 `restore` 契约复原原始格序。
 
-**原生回归与边界**　运行 `cargo test --locked -p exa-simulation --jobs 2 -- grid::` 和 `cargo test --locked -p exa-server --jobs 2 -- chunk_data:: voxel::regions::`。本机分别通过 4 和 16 项。[独立参考编码器](../crates/server/src/chunk_data/codec_tests.rs)按基数逆序累积，覆盖 1–256 项调色板，逐字节比较旧规则生成的 rkyv 载荷，检查首尾槽、填充、越界、截断、重复与未知名称。真实 mmap 读取拒绝语义损坏但结构合法的文件，坏数据不能写出。区域回归覆盖冷却、快照、重开、旧档拒载及失败保护。名称解析、错误文本、rkyv、文件系统、原始段构造、`Index` 的断言与转发、迭代器、`Arc` 写时复制和旧版稠密布局换算属于原生边界。流式区块坐标见 V7。证明直接覆盖 `Index` 调用的 `read`。
+**原生回归与边界**　分别运行 `cargo test --locked -p exa-simulation --jobs 2 -- grid::`、`cargo test --locked -p exa-codec --jobs 2 -- section::` 和 `cargo test --locked -p exa-server --jobs 2 -- chunk_data:: voxel::regions::`。[独立参考编码器](../crates/codec/src/section/tests.rs)按基数逆序累积，覆盖 1–256 项调色板和反序内存标签，检查首尾槽、填充、越界与截断。[服务端回归](../crates/server/src/chunk_data/codec_tests.rs)逐字节比较旧规则生成的 rkyv 载荷，覆盖未用标签、位宽缩小、重复与未知名称。真实存档读取拒绝语义损坏但结构合法的文件，坏数据不能写出。区域回归覆盖冷却、快照、重开、旧档拒载及失败保护。名称解析、错误文本、rkyv、文件系统、原始段构造、`Index` 的断言与转发、迭代器、`Arc` 写时复制和旧版稠密布局换算属于原生边界。流式区块坐标见 V7。证明直接覆盖 `Index` 调用的 `read`。
 
-在 `target/` 副本中单独验证 V4，基线 56 项通过。每次只改一处并复原，将写入位移从 `j * b` 改成 `j`、放过值为 1 的高位填充、放过等于 n 的标签、将任意编辑写入第 0 格，四次均为 55 项通过、1 项失败。前三次违反循环不变量，末次违反编辑后置条件。
+本次在 `target/` 隔离副本中做了两次负对照。把压缩写入的保留掩码取反，验证在单格修改证明处失败。把磁盘标签映射的方块 ID 错换成内存标签，验证在索引转换循环失败。两次均使用生产源码和 `--no-cheating`，未修改生产树。
+
+V4 最初在 `target/` 副本中单独验证，基线 56 项通过。每次只改一处并复原，将写入位移从 `j * b` 改成 `j`、放过值为 1 的高位填充、放过等于 n 的标签、将任意编辑写入第 0 格，四次均为 55 项通过、1 项失败。前三次违反循环不变量，末次违反编辑后置条件。
 
 **开销**　固定版 vstd 缺少 `into_boxed_slice` 契约，内存段保留两个 Vec，以两个字节记录布局。Windows x64 的 `Section` 新旧均为 56 字节。字数组按精确字数申请，调色板可能保留少量余量，多色压缩临时使用 4096 字节栈上标签。与 `279c748` 同进程对照，stable `rustc -O` 单独编译新旧内存段，预热 100 次，7 组各 1200 次取中位数。2、5、17、24、256 色循环输入的每段压缩用时从 6.54–8.25 µs 降至 4.24–5.29 µs，单色从 0.81 到 0.88 µs。96 段混合原始、单色与压缩表示，每 4096 次跨段读取从 5.20 到 5.03 µs。仅反复读取单色段从 2.03 到 2.28 µs。短测受编译布局和噪声影响，未测整服负载。
 
@@ -198,7 +201,7 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 - 独立字节规格用移位和掩码描述旧版大端 `u32`。`U32Be` 对任意 32 位值写出相同字节。输入不足 4 字节时拒绝，否则恰好消费前 4 字节。声明值超过 1,048,576 时保留原值报错。合法长度包含 0 和上界，4 字节头另计。
 - `encode` 先检查实际切片长度再转为 `u32`，返回帧头和原切片。帧头解出长度等于该正文的长度。`decode` 只为合法长度返回 `Body`，其 `buffer` 创建等长接收区。`finish` 用 `Varied` 校验整个接收区，恰好等长才返回原字节，短体或多字节均拒绝。往返证明允许任意后缀，第二次解析恰好消费当前正文，后缀保持不变。
 
-[客户端](../crates/client-session/src/network_client.rs)的 `write_message`、`read_message` 和[服务端](../crates/server/src/network/mod.rs)的 `write_frame`、`read_frame` 共用以上执行代码，覆盖登录、登录错误、常规消息、远景和心跳。服务端写入原先直接把长度转为 `u32`，现与客户端一致，在超限时返回 `message too large`，不写帧头。合法字节、协议 25、消息结构和 `rmp_serde` 编码均不变。空正文能通过帧层，随后由消息层拒绝。
+[客户端](../crates/client-session/src/network_client.rs)的 `write_message`、`read_message` 和[服务端](../crates/server/src/network/mod.rs)的 `write_frame`、`read_frame` 通过[协议入口](../crates/protocol/src/wire.rs)共用以上执行代码，覆盖登录、登录错误、常规消息、远景和心跳。服务端写入原先直接把长度转为 `u32`，现与客户端一致，在超限时返回 `message too large`，不写帧头。合法字节、协议 25、消息结构和 `rmp_serde` 编码均不变。空正文能通过帧层，随后由消息层拒绝。
 
 **流边界**　适配器先精确读头，检查超限后才分配并精确读正文。缓冲区等长不能证明网络已经填满它，实际短读由 Quinn 的 `read_exact` 报错。连续帧按声明划分，发送方声明错误且后续字节足够时，帧层无法推断原始消息边界。两次读写的顺序、错误上下文、单读者、取消、背压、超时、TLS、QUIC 和 MessagePack 均在纯编解码证明之外。
 
@@ -246,7 +249,7 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 
 ### V11 区块调色板位布局
 
-**结论**　用 [Vest Bits](sections.rs) 验证磁盘字布局，执行仍走 [V4 的真实编解码器](../crates/server/src/chunk_data/codec.rs)与[共享内核](../crates/simulation/src/palette.rs)。`BlockStates.data` 经 rkyv 解出后已经是 `Vec<u64>`。[Bits](https://github.com/secure-foundations/vest/blob/2c7a32e304d7b1bfd8a93fa0dd48367b3f3126bc/vest_lib/src/combinators/bits/mod.rs) 在 0.2.4 中提供规格与证明，直接用其整数解析器处理这些字要再构造字节。这里仅在规格中使用小端字节视图。普通构建没有第二次解析、复制、分配或新增依赖。内存段继续使用单色或首现顺序的 1–8 位表示及原有随机读、展开、单格编辑和压缩证明。
+**结论**　用 [Vest Bits](sections.rs) 验证磁盘字布局，执行仍走 [V4 的真实编解码器](../crates/codec/src/section.rs)与[共享内核](../crates/model/src/palette.rs)。`BlockStates.data` 经 rkyv 解出后已经是 `Vec<u64>`。[Bits](https://github.com/secure-foundations/vest/blob/2c7a32e304d7b1bfd8a93fa0dd48367b3f3126bc/vest_lib/src/combinators/bits/mod.rs) 在 0.2.4 中提供规格与证明，直接用其整数解析器处理这些字要再构造字节。这里仅在规格中使用小端字节视图。普通构建没有第二次解析、复制、分配或新增依赖。内存段压缩时使用单色或按首次出现顺序分配的 1–8 位标签，后续单格编辑可保留原标签顺序。
 
 **严格验证**　Windows x64、Verus 0.2026.11.22.1ce6a59、Rust 1.100.0。运行 `just verus` 和 `just vest`，均保留 `--no-cheating`，零错误。冷构建另验 vstd 2354 项、vest_lib 3279 项。Vest 的 `combinators/length.rs` 声明 8 字节 `usize`。试将整个 V4 移入 Vest 时增加 52 项，独立 V4 有 56 项，故保留原入口，不用依赖的目标约束缩减原有验证范围。
 
@@ -264,7 +267,7 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 
 - 每个字的格式是 `Bits<U64Le, (Seq<u8>, u64), Seq<u8>>`。位宽 b 由 n 确定，槽数 c 取 `min(64 / b, 4096 − w × (64 / b))`，除法向下取整。槽 j 从低位偏移 `j × b` 取值，字间不借位。拆分时保留全部高位，先证明任意字拆后重组不变，再用 refinement 要求高位零、恰好 c 个槽、每槽小于 n。直接丢掉高位会丧失对非法字的互逆性。
 - `populate` 使用生产打包所用的 `append` 证明槽前缀。对合法字段证明装后再拆不变，并满足 Vest 的 `unambiguous` 和 `nonmal_inv`。调用 `theorem_serialize_parse_roundtrip` 和 `lemma_parse_non_malleable`，得到合法字恰好消费 8 字节、相同槽序列只能对应同一组字节。再由 `U64Le` 的往返恢复字值。
-- `acceptance` 证明对任意 n 和字序列，生产 `valid` 当且仅当整段长度和每个 Vest 格式均通过。n 超出 1–256 必拒，n = 1 仅接受空数据，其余按下表。字数、任一字填充或索引错误均拒绝。[同一回归函数](../crates/server/src/chunk_data/codec_tests/repack.rs)在原生测试和验证中调用生产 `unpack` 再 `pack`，证明成功条件精确且成功时逐字等于输入。仅测试执行这个往返。
+- `acceptance` 证明对任意 n 和字序列，生产 `valid` 当且仅当整段长度和每个 Vest 格式均通过。n 超出 1–256 必拒，n = 1 仅接受空数据，其余按下表。字数、任一字填充或索引错误均拒绝。[同一回归函数](../crates/codec/src/section/tests/repack.rs)在原生测试和验证中调用生产 `unpack` 再 `pack`，证明成功条件精确且成功时逐字等于输入。仅测试执行这个往返。
 - 保持 n 和调色板顺序不变是重编码结论的边界。允许有未引用的条目。[BlockStates](../crates/server/src/chunk_data.rs) 写出时按 ID 排序去重，读取按档中名称顺序，因此把旧档还原成方块再重新建表可能改变字序列。名称解析、rkyv、mmap、错误类型、优先级及文本由原生测试覆盖。协议 25、世界 v19、区块 v3 与存档字段均未改变。
 
 | n | 位宽 | 每字槽数 | 字数 | 末字有效槽 | 普通字 / 末字高位零位数 |
@@ -285,7 +288,7 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 
 **单点负对照**　在 `target/` 独立副本中每次只改一处，以相同 cargo-verus 参数重验。反转拆槽顺序得到 116 通过、3 失败。取消填充约束、拆分时抹去高位、少装末槽各得到 117 通过、2 失败。把尾字按整字解析、放宽字数、生产路径放过填充值 1、放过等于 n 的索引、单色允许一个字、写入位移改成 j、往返回传空向量各得到 118 通过、1 失败。复原后 119 通过。
 
-**release 小样本**　Windows x64、Ryzen 9 7900X。对 `75e5c5b` 和 V11 分别用相同临时驱动直接引入 `palette.rs`、`chunk_data/codec.rs` 和 `grid/section.rs`，在各自目录执行 `rustc +1.100.0 --edition 2021 -O --emit=asm,link bench.rs`。取 4096 格 `(i × 257 + 13) % n`，数值 capture 上限 256，restore 用其返回表。用 `black_box` 传参并消费结果，各项预热 128 次，每轮 1200 次，交替先后运行 7 轮。表内为每段平均耗时的中位数，单位 µs，左 V10、右 V11。读取用 `(i × 2017 + 73) % 4096` 遍访整段求和，编辑含克隆冷段、展开和写一个格。当时正式表最多 24 项，33、65、256 是合成输入。两份驱动生成的汇编 SHA-256 相同，微小时间差随采样波动。未测名称转换、rkyv、文件 I/O 或整服吞吐。
+**release 小样本**　Windows x64、Ryzen 9 7900X。对 `75e5c5b` 和 V11 分别用相同临时驱动直接引入 `palette.rs`、当时的 `chunk_data/codec.rs` 和 `grid/section.rs`，在各自目录执行 `rustc +1.100.0 --edition 2021 -O --emit=asm,link bench.rs`。取 4096 格 `(i × 257 + 13) % n`，数值 capture 上限 256，restore 用其返回表。用 `black_box` 传参并消费结果，各项预热 128 次，每轮 1200 次，交替先后运行 7 轮。表内为每段平均耗时的中位数，单位 µs，左 V10、右 V11。读取用 `(i × 2017 + 73) % 4096` 遍访整段求和，编辑含克隆冷段、展开和写一个格。当时正式表最多 24 项，33、65、256 是合成输入。两份驱动生成的汇编 SHA-256 相同，微小时间差随采样波动。未测名称转换、rkyv、文件 I/O 或整服吞吐。
 
 | n | pack | unpack | capture | restore | 压缩 | 4096 次读 | 展开 | 编辑 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

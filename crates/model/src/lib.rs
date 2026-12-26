@@ -8,6 +8,7 @@ pub mod furniture;
 pub mod geometry;
 pub mod inventory;
 pub mod item;
+pub mod palette;
 pub mod player;
 pub mod population;
 pub mod progression;

@@ -1,14 +1,13 @@
 //! V4 production sources and V11's bitfield format, compiled only by Verus.
-#[path = "../crates/server/src/chunk_data/codec.rs"]
-pub mod codec;
-#[path = "../crates/simulation/src/palette.rs"]
+use crate::section as codec;
+#[path = "../crates/model/src/palette.rs"]
 pub mod palette;
-#[path = "../crates/server/src/chunk_data/codec_tests/repack.rs"]
+#[path = "../crates/codec/src/section/tests/repack.rs"]
 mod repack;
 
 use vest_lib::prelude::*;
 
-use codec::{represents, valid};
+use codec::{disk_width, represents, valid};
 use palette::{proof::*, CELLS};
 
 verus! {
@@ -182,7 +181,7 @@ proof fn word(x: u64, n: usize, b: usize, c: int)
 
 // This is a logical byte view only. rkyv already supplies the u64 values.
 spec fn accepts(data: Seq<u64>, n: usize) -> bool {
-    let b = width(n, true);
+    let b = disk_width(n);
     &&& 1 <= n <= 256
     &&& if n == 1 { data.len() == 0 } else {
         &&& data.len() == size(b)
@@ -193,7 +192,7 @@ spec fn accepts(data: Seq<u64>, n: usize) -> bool {
 
 proof fn dimensions(n: usize)
     requires 2 <= n <= 256,
-    ensures fits(width(n, true), n),
+    ensures fits(disk_width(n), n),
 {
     assert(1u64 << 4 == 16 && 1u64 << 5 == 32 && 1u64 << 6 == 64
         && 1u64 << 7 == 128 && 1u64 << 8 == 256) by(bit_vector);
@@ -223,7 +222,7 @@ proof fn entries(data: Seq<u64>, w: int, b: usize)
 proof fn acceptance(data: Seq<u64>, n: usize)
     ensures valid(data, n) == accepts(data, n),
 {
-    let b = width(n, true);
+    let b = disk_width(n);
     if 2 <= n <= 256 && data.len() == size(b) {
         dimensions(n);
         let ghost ok = |w: int| format(n, b, used(w, b)).spec_parse(
@@ -266,7 +265,7 @@ proof fn acceptance(data: Seq<u64>, n: usize)
 proof fn encoded_word(data: Seq<u64>, xs: Seq<u8>, n: usize, w: int)
     requires represents(data, xs, n), 2 <= n, 0 <= w < data.len(),
     ensures ({
-        let b = width(n, true);
+        let b = disk_width(n);
         let c = used(w, b);
         let fmt = format(n, b, c);
         let values = xs.subrange(w * slots(b), w * slots(b) + c);
@@ -276,7 +275,7 @@ proof fn encoded_word(data: Seq<u64>, xs: Seq<u8>, n: usize, w: int)
         &&& U64Le.spec_parse(fmt.spec_serialize(values)) == Some((8int, data[w]))
     }),
 {
-    let b = width(n, true);
+    let b = disk_width(n);
     let c = used(w, b);
     dimensions(n);
     word_bounds(w, b);

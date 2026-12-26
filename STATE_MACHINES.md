@@ -163,6 +163,7 @@
 
 | 范围 | 转换入口 | 丢弃或交接条件 |
 | --- | --- | --- |
+| 区块段修改 | [Grid](crates/simulation/src/grid.rs)在值变化时才取得段的写权限，保留其他读者持有的快照。[`PalettedSection`](crates/simulation/src/grid/section.rs)在已有标签上改写压缩槽，新标签触发展开 | 比较段时以格子内容为准。网络首发和编辑使用同一格序，存档重新编号时清除未用标签。[保存后的压缩替换](crates/server/src/voxel/regions.rs)只适用于仍指向原段的网格项 |
 | 权威近区 | [选择器](crates/server/src/voxel/streaming/selection.rs)按当前脚点、已发列和剩余容量决定卸载、加载或等待，[流送](crates/server/src/voxel/streaming.rs)成功后才改订阅 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
 | 近区网格 | [Near](crates/client-session/src/presentation/near/scheduler.rs)按[局部快照](crates/client-session/src/presentation/neighborhood.rs)构建 CPU 网格或只重算植被。设备增删按占位外扩一格标记受影响段 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
 | 地形上传 | [帧预算](crates/client-runtime/src/terrain/upload.rs)允许首次尝试，已用时间小于 2 ms 时才允许第二次。每帧最多尝试一次远景上传。植被只更新原有近段，其余结果交给[显示层](crates/client-runtime/src/terrain/coverage/upload.rs) | 满载时预检可否腾出空间，上传完成时才选定淘汰项。拒收时保留待传结果。空批次仍检查暂留期限。切换视图时按[快照](crates/client-runtime/src/terrain/coverage/sync.rs)撤销或更换票据，校验失败保留原会话 |

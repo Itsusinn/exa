@@ -4,6 +4,7 @@
 pub mod archive;
 pub mod distant;
 pub mod frame;
+pub mod section;
 
 // Keep the actual terrain callers in the same proof as the Vest predicate.
 #[cfg(verus_keep_ghost)]
@@ -18,9 +19,6 @@ mod terrain;
 #[cfg(verus_keep_ghost)]
 pub use terrain::*;
 
-// Verify the archive with the shared palette kernel, without a native dependency cycle.
-#[cfg(verus_keep_ghost)]
-extern crate self as exa_simulation;
 #[cfg(verus_keep_ghost)]
 #[path = "../../../verification/sections.rs"]
 mod sections;

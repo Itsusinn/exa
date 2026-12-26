@@ -12,7 +12,7 @@ use crate::{
     industry_data::ExchangeLedger,
     player_data::PlayerArchive,
 };
-use exa_simulation::grid::Section;
+use exa_simulation::grid::PalettedSection;
 use rkyv::rancor::Error;
 use std::{
     fs,
@@ -168,8 +168,8 @@ const COOL_PER_TICK: usize = 64;
 
 struct Replacement {
     origin: [i32; 3],
-    original: Weak<Section>,
-    packed: Arc<Section>,
+    original: Weak<PalettedSection>,
+    packed: Arc<PalettedSection>,
 }
 
 impl VoxelWorld {
@@ -223,7 +223,7 @@ pub(super) fn load(
                     == reference.generation,
             "invalid region reference"
         );
-        let archive = chunk_data::read(&reference.path(path))?;
+        let (archive, mut part) = chunk_data::read_restored(&reference.path(path))?;
         anyhow::ensure!(
             archive.data_version == chunk_data::DATA_VERSION
                 && archive.seed == seed
@@ -236,15 +236,15 @@ pub(super) fn load(
                     .all(|c| region([c.x_pos, c.z_pos]) == key),
             "region identity or placement mismatch"
         );
-        let mut part = archive.restore()?;
+        drop(archive);
         // Release each validated region's 4 KiB arrays before reading the next.
         // Both the world and the checkpoint cache share these immutable copies.
-        for section in part.terrain.blocks.values_mut() {
+        for (&origin, section) in &mut part.terrain.blocks {
             if let Some(packed) = section.compact() {
                 *section = Arc::new(packed);
             }
+            decoded.terrain.blocks.insert(origin, Arc::clone(section));
         }
-        decoded.terrain.blocks.extend(part.terrain.blocks.clone());
         decoded.containers.extend(part.containers.iter().cloned());
         decoded.items.extend(part.items.iter().cloned());
         anyhow::ensure!(decoded.items.len() <= 100_000, "too many world items");
@@ -524,8 +524,10 @@ mod tests {
         assert_eq!(compact_count(&loaded), total);
         assert!(loaded.terrain.solid(edited));
         assert_eq!(loaded.terrain.chunk(replaced), vec![STONE; 4096]);
+        let saved = Arc::clone(&loaded.terrain.blocks[&edited]);
         loaded.terrain.set(edited, AIR);
-        assert_eq!(compact_count(&loaded), total - 1);
+        assert_eq!(compact_count(&loaded), total);
+        assert_eq!(saved[0], PLANK);
         assert!(!loaded.terrain.solid(edited));
         assert_eq!(world.terrain.get(edited), PLANK);
         loaded.save(&path).unwrap();

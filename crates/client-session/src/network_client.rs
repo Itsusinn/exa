@@ -1,9 +1,8 @@
 //! Desktop QUIC adapter. A persistent reader owns the receive stream; sending
 //! actions cannot cancel a partially consumed length-prefixed frame.
-use exa_codec::frame;
 
 use anyhow::{Context, Result};
-use exa_protocol::{ClientMessage, ServerMessage, PROTOCOL_VERSION};
+use exa_protocol::{wire, ClientMessage, ServerMessage, PROTOCOL_VERSION};
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, thread::JoinHandle, time::Duration};
 use tokio::sync::{mpsc, oneshot};
@@ -257,38 +256,19 @@ async fn run_session(
 }
 
 pub async fn write_message(send: &mut SendStream, message: &ClientMessage) -> Result<()> {
-    let data = rmp_serde::to_vec(message)?;
-    /* Send the original slice paired with its checked prefix.
-     * Origin Rust:
-     * anyhow::ensure!(data.len() <= 1_048_576, "message too large");
-     * send.write_all(&(data.len() as u32).to_be_bytes()).await?;
-     * send.write_all(&data).await?;
-     */
-    let (prefix, body) = frame::encode(&data).context("message too large")?;
-    send.write_all(&prefix).await?;
+    let frame = message.encode_frame()?;
+    let (prefix, body) = frame.parts();
+    send.write_all(prefix).await?;
     send.write_all(body).await?;
     Ok(())
 }
+
 pub async fn read_message(recv: &mut RecvStream) -> Result<ServerMessage> {
-    /* Preserve Quinn errors and decode only the checked body.
-     * Origin Rust:
-     * let mut prefix = [0; 4];
-     * recv.read_exact(&mut prefix).await?;
-     * let size = u32::from_be_bytes(prefix) as usize;
-     * anyhow::ensure!(size <= 1_048_576, "frame too large: {size}");
-     * let mut data = vec![0; size];
-     * recv.read_exact(&mut data).await?;
-     */
-    let mut prefix = [0; frame::HEADER];
+    let mut prefix = [0; wire::HEADER];
     recv.read_exact(&mut prefix).await?;
-    let body = frame::decode(&prefix).map_err(|error| match error {
-        frame::Error::TooLarge(size) => anyhow::anyhow!("frame too large: {size}"),
-        frame::Error::ShortHeader => anyhow::anyhow!("read frame length"),
-    })?;
-    let mut data = body.buffer();
-    recv.read_exact(&mut data).await?;
-    let data = body.finish(data).context("read frame body")?;
-    Ok(rmp_serde::from_slice(&data)?)
+    let mut frame = wire::Incoming::new(prefix)?;
+    recv.read_exact(frame.buffer()).await?;
+    Ok(frame.finish()?.decode_server()?)
 }
 
 #[cfg(test)]

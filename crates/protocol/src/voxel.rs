@@ -272,14 +272,17 @@ mod tests {
             snapshot
         );
         let chunk = crate::ServerMessage::Chunk3d {
-            origin: [16, 16, 32],
+            origin: [-16, 16, 32],
             blocks: vec![STONE; 4096],
         };
-        let bytes = rmp_serde::to_vec(&chunk).unwrap();
-        assert!(bytes.len() < 1_048_576);
-        assert_eq!(
-            rmp_serde::from_slice::<crate::ServerMessage>(&bytes).unwrap(),
-            chunk
-        );
+        let frame = chunk.encode_frame().unwrap();
+        let (header, body) = frame.parts();
+        // v37 sends a signed origin and a MessagePack array of 4096 cells.
+        let prefix = b"\x81\xa7Chunk3d\x92\x93\xf0\x10\x20\xdc\x10\x00";
+        assert_eq!(u32::from_be_bytes(*header) as usize, prefix.len() + 4096);
+        assert_eq!(body.strip_prefix(prefix), Some([STONE; 4096].as_slice()));
+        let mut incoming = crate::wire::Incoming::new(*header).unwrap();
+        incoming.buffer().copy_from_slice(body);
+        assert_eq!(incoming.finish().unwrap().decode_server().unwrap(), chunk);
     }
 }

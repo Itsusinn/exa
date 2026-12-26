@@ -1,9 +1,9 @@
 use super::VoxelWorld;
 use anyhow::ensure;
+#[cfg(test)]
+use exa_model::palette::CELLS;
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
-#[cfg(test)]
-use exa_simulation::palette::CELLS;
 
 mod column;
 pub(super) use column::preview;

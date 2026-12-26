@@ -284,27 +284,31 @@ impl VoxelWorld {
 
     pub(super) fn broadcast_terrain(&mut self) {
         let dirty = std::mem::take(&mut self.dirty_chunks);
-        let messages: Vec<_> = dirty
-            .into_iter()
-            .map(|origin| ServerMessage::Chunk3d {
-                origin,
-                blocks: self.terrain.chunk(origin),
-            })
-            .collect();
+        if dirty.is_empty() {
+            return;
+        }
+        // Expand only subscribed edits, at most once per broadcast. A lone
+        // player takes the original allocation directly into the live queue.
+        let mut shared = BTreeMap::new();
         let mut slow = vec![];
         for (&id, p) in &self.players {
-            if let Err(error) = messages
-                .iter()
-                .filter(|m| match m {
-                    ServerMessage::Chunk3d { origin, .. } => p
-                        .view
-                        .sent_columns
-                        .contains(&[origin[0] / 16, origin[2] / 16]),
-                    _ => false,
-                })
-                .try_for_each(|m| p.connection.queue_required(m.clone()))
-            {
-                slow.push((id, error));
+            for &origin in &dirty {
+                let column = [origin[0] / CHUNK_EDGE, origin[2] / CHUNK_EDGE];
+                if !p.view.sent_columns.contains(&column) {
+                    continue;
+                }
+                let message = if self.players.len() == 1 {
+                    self.chunk_message(origin)
+                } else {
+                    shared
+                        .entry(origin)
+                        .or_insert_with(|| self.chunk_message(origin))
+                        .clone()
+                };
+                if let Err(error) = p.connection.queue_required(message) {
+                    slow.push((id, error));
+                    break;
+                }
             }
         }
         for (id, error) in slow {

@@ -1,4 +1,5 @@
 use super::{make_server_endpoint, read_frame, write_frame};
+use exa_protocol::wire::Frame;
 use quinn::{ClientConfig, Endpoint, ReadExactError};
 use std::{sync::Arc, time::Duration};
 
@@ -60,26 +61,29 @@ async fn legacy_peer_checks_boundaries_and_error_order() -> anyhow::Result<()> {
             "frame too large: 4294967295"
         );
         tx.write_all(&[0, 0, 0, 0, 0, 0, 0, 1, 42]).await?;
-        assert!(read_frame(&mut recv).await?.is_empty());
-        assert_eq!(read_frame(&mut recv).await?, [42]);
+        assert!(read_frame(&mut recv).await?.parts().1.is_empty());
+        assert_eq!(read_frame(&mut recv).await?.parts().1, [42]);
 
         // Neither prefix nor body of an invalid write may precede the legal frames.
-        let data = vec![0x5a; 1_048_577];
+        let oversized = super::ServerMessage::Error {
+            code: 1,
+            text: "x".repeat(1_048_576),
+        };
         assert_eq!(
-            write_frame(&mut send, &data).await.unwrap_err().to_string(),
+            oversized.encode_frame().unwrap_err().to_string(),
             "message too large"
         );
-        let payload = &data[..1_048_576];
+        let payload = vec![0x5a; 1_048_576];
         let write = async {
-            write_frame(&mut send, &[]).await?;
-            write_frame(&mut send, payload).await?;
+            write_frame(&mut send, Frame::from_body(vec![])?).await?;
+            write_frame(&mut send, Frame::from_body(payload.clone())?).await?;
             send.finish()?;
             Ok::<_, anyhow::Error>(())
         };
         let read = async {
             let bytes = rx.read_to_end(payload.len() + 8).await?;
             assert_eq!(bytes[..8], [0, 0, 0, 0, 0, 16, 0, 0]);
-            assert_eq!(&bytes[8..], payload);
+            assert_eq!(bytes[8..], payload);
             Ok::<_, anyhow::Error>(())
         };
         tokio::try_join!(write, read)?;

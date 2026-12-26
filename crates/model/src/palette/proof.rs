@@ -5,9 +5,9 @@ use super::CELLS;
 
 verus! {
 
-pub open spec fn width(n: usize, disk: bool) -> usize {
-    if !disk && n <= 2 { 1 } else if !disk && n <= 4 { 2 }
-    else if !disk && n <= 8 { 3 } else if n <= 16 { 4 }
+pub open spec fn width(n: usize) -> usize {
+    if n <= 2 { 1 } else if n <= 4 { 2 }
+    else if n <= 8 { 3 } else if n <= 16 { 4 }
     else if n <= 32 { 5 } else if n <= 64 { 6 } else if n <= 128 { 7 } else { 8 }
 }
 

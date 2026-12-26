@@ -4,7 +4,6 @@ use crate::{
     vehicle::{VehicleAction, VehicleOperation, VehicleRequest, VehicleTarget},
     ClientMessage, ITEM_STACK_LIMIT, PROTOCOL_VERSION,
 };
-use exa_codec::frame;
 use rmp_serde::{from_slice, to_vec};
 
 const MAX: u64 = i64::MAX as u64;
@@ -64,14 +63,14 @@ fn tracking() -> PageRequest {
 }
 
 fn check(message: ClientMessage, tag: &[u8], payload: &[u8], size: usize) {
-    let bytes = to_vec(&message).unwrap();
-    assert_eq!(bytes, [tag, payload].concat());
-    assert_eq!(bytes.len(), size);
-    let (header, body) = frame::encode(&bytes).unwrap();
-    assert_eq!(u32::from_be_bytes(header) as usize, size);
-    assert_eq!(body, bytes.as_slice());
-    let body = frame::decode(&header).unwrap().finish(bytes).unwrap();
-    assert_eq!(from_slice::<ClientMessage>(&body).unwrap(), message);
+    let frame = message.encode_frame().unwrap();
+    let (header, body) = frame.parts();
+    assert_eq!(body, [tag, payload].concat());
+    assert_eq!(body.len(), size);
+    assert_eq!(u32::from_be_bytes(*header) as usize, size);
+    let mut incoming = crate::wire::Incoming::new(*header).unwrap();
+    incoming.buffer().copy_from_slice(body);
+    assert_eq!(incoming.finish().unwrap().decode_client().unwrap(), message);
     assert!(from_slice::<ClientMessage>(&body[..size - 1]).is_err());
     println!(
         "command={:?} body={size} header=4",

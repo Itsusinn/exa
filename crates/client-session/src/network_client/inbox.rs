@@ -152,10 +152,8 @@ mod tests {
         let mut sent = 0;
         let result = timeout(Duration::from_secs(5), async {
             for message in &burst {
-                let bytes = rmp_serde::to_vec(message).unwrap();
-                tx.send(rmp_serde::from_slice(&bytes).unwrap())
-                    .await
-                    .unwrap();
+                let frame = message.encode_frame().unwrap();
+                tx.send(frame.decode_server().unwrap()).await.unwrap();
                 sent += 1;
             }
         })

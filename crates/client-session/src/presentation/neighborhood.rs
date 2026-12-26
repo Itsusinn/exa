@@ -2,7 +2,7 @@
 //! known air, material IDs, or canopy samples.
 use super::{occupied, Client3d, DistantTileKey, Equipment, FAR_SOLID, WORLD_HEIGHT};
 use exa_client_state::distant::Tile;
-use exa_simulation::grid::Section;
+use exa_simulation::grid::PalettedSection;
 use std::sync::Arc;
 
 type Point = [i32; 3];
@@ -38,7 +38,7 @@ pub(super) fn fine_tile(model: &Client3d, key: DistantTileKey) -> Option<&Tile> 
 }
 
 struct Column {
-    sections: [Option<Arc<Section>>; 3],
+    sections: [Option<Arc<PalettedSection>>; 3],
     fine: Option<Arc<[u8]>>,
 }
 
@@ -68,7 +68,7 @@ impl Neighborhood {
         Self { origin, columns }
     }
 
-    pub fn center(&self) -> Option<&Arc<Section>> {
+    pub fn center(&self) -> Option<&Arc<PalettedSection>> {
         self.columns[1][1].sections[1].as_ref()
     }
 

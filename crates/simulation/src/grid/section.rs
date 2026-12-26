@@ -1,20 +1,20 @@
-//! Compact, lossless copies of validated sections. The representation is
-//! independent of the disk encoding and never borrows mapped storage.
+//! A resident 16³ section with a single logical cell order across storage formats.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::palette::proof::*;
+use exa_model::palette::proof::*;
 #[cfg(verus_keep_ghost)]
 include!("section/proof.rs");
 
-use crate::palette::{bits, extract, pack_words, CELLS};
+use exa_model::palette::{bits, extract, pack_words, SectionView, CELLS};
 #[cfg(not(verus_keep_ghost))]
 use std::ops::Index;
 
+/// Raw bytes, a single repeated value, or bit-packed palette indices.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug))]
-pub struct Section(Storage);
+pub struct PalettedSection(Storage);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug, PartialEq))]
@@ -37,7 +37,7 @@ enum Storage {
     },
 }
 
-impl Section {
+impl PalettedSection {
     #[cfg(not(verus_keep_ghost))]
     pub(super) fn raw(blocks: Vec<u8>) -> Self {
         debug_assert_eq!(blocks.len(), CELLS);
@@ -47,6 +47,28 @@ impl Section {
     #[cfg_attr(verus_keep_ghost, verus_spec(returns !self.raw_storage()))]
     pub fn is_compact(&self) -> bool {
         !matches!(self.0, Storage::Raw(_))
+    }
+
+    /// Share a snapshot's actual representation without allocating or exposing mutation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires self.valid(),
+        ensures r.valid(), r.cells() == self.cells(),
+    ))]
+    pub fn view(&self) -> SectionView<'_> {
+        match &self.0 {
+            Storage::Raw(bytes) => SectionView::Raw(bytes.as_slice()),
+            Storage::Uniform(block) => SectionView::Uniform(*block),
+            Storage::Packed {
+                palette,
+                words,
+                bits,
+                ..
+            } => SectionView::Packed {
+                palette: palette.as_slice(),
+                words: words.as_slice(),
+                bits: *bits as usize,
+            },
+        }
     }
 
     /// The caller can keep the original Arc when this returns None.
@@ -141,7 +163,7 @@ impl Section {
             assert(indices@[0] != indices@[i as int]);
             assert(palette@.len() >= 2);
         }
-        let b = bits(palette.len(), false);
+        let b = bits(palette.len());
         let words = pack_words(&indices, palette.len(), b);
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -212,7 +234,7 @@ impl Section {
         requires self.valid(),
         ensures r@ == self.cells(),
     ))]
-    pub(super) fn unpack(&self) -> Vec<u8> {
+    pub fn unpack(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(CELLS);
         self.append_to(&mut bytes);
         bytes
@@ -242,15 +264,40 @@ impl Section {
         .expect("section expanded above")
     }
 
-    /* Expose an actual one-cell edit and its frame condition across the mutable borrow.
-     * Origin Rust: Arc::make_mut(b).make_raw()[Self::local_index(p)] = block;
-     */
+    /// Reuse packed storage when the new block already has a tag.
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires old(self).valid(), i < CELLS,
-        ensures final(self).valid(), final(self).raw_storage(),
+        ensures final(self).valid(),
+            final(self).raw_storage() == !old(self).has_tag(block),
             final(self).cells() == old(self).cells().update(i as int, block),
     ))]
     pub(super) fn set(&mut self, i: usize, block: u8) {
+        if let Storage::Packed {
+            palette,
+            words,
+            bits,
+            per_word,
+        } = &mut self.0
+        {
+            if let Some(tag) = find_tag(palette, block) {
+                let b = *bits as usize;
+                let p = *per_word as usize;
+                #[cfg(verus_keep_ghost)]
+                proof! { layout(b); locate(i as int, b); }
+                let w = i / p;
+                let shift = i % p * b;
+                let mask = ((1u64 << b) - 1) << shift;
+                #[cfg(verus_keep_ghost)]
+                proof_decl! { let ghost before = words@; }
+                words[w] = (words[w] & !mask) | ((tag as u64) << shift);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    edited(before, words@, i as int, tag as u64, b);
+                    assert(self.cells() =~= old(self).cells().update(i as int, block));
+                }
+                return;
+            }
+        }
         self.make_raw()[i] = block;
     }
 
@@ -289,8 +336,28 @@ impl Section {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r matches Some(t) ==> t < palette@.len() && palette@[t as int] == block,
+        r.is_none() ==> !palette@.contains(block),
+))]
+fn find_tag(palette: &[u8], block: u8) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= palette@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] palette@[k] != block,
+        decreases palette@.len() - i,
+    ))]
+    while i < palette.len() {
+        if palette[i] == block {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 #[cfg(not(verus_keep_ghost))]
-impl Index<usize> for Section {
+impl Index<usize> for PalettedSection {
     type Output = u8;
 
     #[inline]
@@ -301,13 +368,13 @@ impl Index<usize> for Section {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl PartialEq for Section {
+impl PartialEq for PalettedSection {
     fn eq(&self, other: &Self) -> bool {
-        if self.is_compact() == other.is_compact() {
-            // Palette entries always follow first appearance in voxel order.
-            self.0 == other.0
-        } else {
-            self.iter().eq(other.iter())
+        match (&self.0, &other.0) {
+            (Storage::Raw(a), Storage::Raw(b)) => a == b,
+            (Storage::Uniform(a), Storage::Uniform(b)) => a == b,
+            (Storage::Packed { .. }, Storage::Packed { .. }) if self.0 == other.0 => true,
+            _ => self.iter().eq(other.iter()),
         }
     }
 }
@@ -319,12 +386,16 @@ mod tests {
     #[test]
     fn all_byte_palettes_preserve_first_use_reads_and_single_edits() {
         // Two slice pointers, two usize layout fields and a discriminant in the old layout.
-        assert!(std::mem::size_of::<Section>() <= 7 * std::mem::size_of::<usize>());
+        assert!(std::mem::size_of::<PalettedSection>() <= 7 * std::mem::size_of::<usize>());
         for n in 1usize..=256 {
             let palette: Vec<_> = (0..n).map(|k| (k * 197 + 255) as u8).collect();
             let mut source: Vec<_> = (0..CELLS).map(|i| palette[i % n]).collect();
-            let raw = Section::raw(source.clone());
+            let raw = PalettedSection::raw(source.clone());
             let cold = raw.compact().unwrap();
+            assert_eq!(raw.view(), SectionView::Raw(&source));
+            if n == 1 {
+                assert_eq!(cold.view(), SectionView::Uniform(palette[0]));
+            }
             assert!(cold.iter().copied().eq(source.iter().copied()));
             let mut appended = vec![99, 98];
             cold.append_to(&mut appended);
@@ -348,13 +419,25 @@ mod tests {
                 _ => panic!("unexpected storage for {n} distinct values"),
             }
             let mut edited = cold.clone();
+            if let SectionView::Packed { words, bits: b, .. } = edited.view() {
+                let data = words.as_ptr();
+                let p = 64 / b;
+                for i in [0, p - 1, p, CELLS - 1] {
+                    source[i] = palette[(i + 1) % n];
+                    edited.set(i, source[i]);
+                }
+                assert!(
+                    matches!(edited.view(), SectionView::Packed { words, .. } if words.as_ptr() == data)
+                );
+                assert_eq!(edited.unpack(), source);
+            }
             for i in [CELLS - 1, 0, 63, 64, 2048] {
                 source[i] ^= 0x80;
                 edited.set(i, source[i]);
                 assert_eq!(edited.unpack(), source);
             }
             assert_eq!(cold, raw);
-            assert_eq!(edited.compact().unwrap().unpack(), source);
+            assert_eq!(edited, PalettedSection::raw(source).compact().unwrap());
         }
     }
 
@@ -363,7 +446,7 @@ mod tests {
         use exa_model::block::BLOCK_IDS;
         for count in [1, 2, 3, 4, 5, 8, 9, 16, 17, BLOCK_IDS.len()] {
             let source: Vec<_> = (0..CELLS).map(|i| (i % count) as u8).collect();
-            let raw = Section::raw(source.clone());
+            let raw = PalettedSection::raw(source.clone());
             let mut cold = raw.compact().unwrap();
             assert!(cold.compact().is_none());
             assert_eq!(cold, raw);

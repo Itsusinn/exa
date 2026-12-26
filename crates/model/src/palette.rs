@@ -11,16 +11,64 @@ use proof::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const CELLS: usize = 4096;
 
+/// Borrowed cell data shared by the simulation and format adapters. A packed
+/// palette follows the resident order and can have unused entries after edits.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Copy, Debug, PartialEq))]
+pub enum SectionView<'a> {
+    Raw(&'a [u8]),
+    Uniform(u8),
+    Packed {
+        palette: &'a [u8],
+        words: &'a [u64],
+        bits: usize,
+    },
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl SectionView<'_> {
+    pub open spec fn valid(&self) -> bool {
+        match self {
+            Self::Raw(raw) => raw@.len() == CELLS,
+            Self::Uniform(_) => true,
+            Self::Packed { palette, words, bits } => {
+                &&& 2 <= palette@.len() <= 256
+                &&& 1 <= *bits <= 8
+                &&& words@.len() == size(*bits)
+                &&& forall|j: int| 0 <= j < CELLS ==> #[trigger] at(words@, j, *bits) < palette@.len()
+            },
+        }
+    }
+
+    pub open spec fn cells(&self) -> Seq<u8> {
+        match self {
+            Self::Raw(raw) => raw@,
+            Self::Uniform(block) => Seq::new(CELLS as nat, |_: int| *block),
+            Self::Packed { palette, words, bits } =>
+                Seq::new(CELLS as nat, |j: int| palette@[at(words@, j, *bits) as int]),
+        }
+    }
+}
+}
+
+/// Minimum nonzero width of indices into a palette of 1 to 256 entries.
 /* Explicit intervals expose both the minimum width and its upper bound.
  * Origin Rust: (usize::BITS - (palette_len - 1).leading_zeros()).max(4) as usize
  */
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     requires 1 <= n <= 256,
-    ensures r == width(n, disk), fits(r, n), r >= (if disk { 4int } else { 1int }),
-        r > (if disk { 4int } else { 1int }) ==> n > (1u64 << ((r - 1) as usize)),
+    ensures r == width(n), fits(r, n),
+        r > 1 ==> n > (1u64 << ((r - 1) as usize)),
 ))]
-pub fn bits(n: usize, disk: bool) -> usize {
-    let width = if n <= 2 {
+pub fn bits(n: usize) -> usize {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(1u64 << 1 == 2 && 1u64 << 2 == 4 && 1u64 << 3 == 8 && 1u64 << 4 == 16
+            && 1u64 << 5 == 32 && 1u64 << 6 == 64 && 1u64 << 7 == 128 && 1u64 << 8 == 256)
+            by(bit_vector);
+    }
+    if n <= 2 {
         1
     } else if n <= 4 {
         2
@@ -36,17 +84,6 @@ pub fn bits(n: usize, disk: bool) -> usize {
         7
     } else {
         8
-    };
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(1u64 << 1 == 2 && 1u64 << 2 == 4 && 1u64 << 3 == 8 && 1u64 << 4 == 16
-            && 1u64 << 5 == 32 && 1u64 << 6 == 64 && 1u64 << 7 == 128 && 1u64 << 8 == 256)
-            by(bit_vector);
-    }
-    if disk && width < 4 {
-        4
-    } else {
-        width
     }
 }
 

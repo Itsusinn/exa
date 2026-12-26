@@ -1,22 +1,6 @@
-use super::codec::{pack, unpack, Invalid};
 use super::*;
 
-mod repack;
-
-// Independent oracle. Interpret each word as digits in base 2^width and
-// rebuild it by Horner's rule in reverse order, without production helpers.
-fn reference(tags: &[u8], n: usize) -> Vec<u64> {
-    if n == 1 {
-        return Vec::new();
-    }
-    let width = n.next_power_of_two().ilog2().max(4);
-    let radix = 2u64.pow(width);
-    tags.chunks(64 / width as usize)
-        .map(|word| word.iter().rev().fold(0, |x, &v| x * radix + u64::from(v)))
-        .collect()
-}
-
-fn old_states(blocks: &[u8]) -> BlockStates {
+pub(super) fn old_states(blocks: &[u8]) -> BlockStates {
     let mut palette = blocks.to_vec();
     palette.sort_unstable();
     palette.dedup();
@@ -24,112 +8,60 @@ fn old_states(blocks: &[u8]) -> BlockStates {
         .iter()
         .map(|v| palette.binary_search(v).unwrap() as u8)
         .collect();
+    // The previous v3 writer sorted the used block IDs and filled words slot by slot.
+    let width = palette.len().next_power_of_two().ilog2().max(4) as usize;
+    let per_word = 64 / width;
+    let mut data = Vec::new();
+    if palette.len() > 1 {
+        data.resize(BLOCKS.div_ceil(per_word), 0);
+        for (i, &tag) in tags.iter().enumerate() {
+            data[i / per_word] |= u64::from(tag) << (i % per_word * width);
+        }
+    }
     BlockStates {
-        data: reference(&tags, palette.len()),
+        data,
         palette: palette.iter().map(|&v| IDS[v as usize].into()).collect(),
     }
 }
 
 #[test]
-fn all_disk_widths_match_reference_and_reject_bad_words() {
-    for n in 1usize..=256 {
-        let tags: Vec<_> = (0..BLOCKS).map(|i| ((i * 257 + 13) % n) as u8).collect();
-        let words = pack(&tags, n);
-        assert_eq!(words, reference(&tags, n));
-        assert_eq!(unpack(&words, n).unwrap(), tags);
-        let mut extra = words.clone();
-        extra.push(0);
-        if n == 1 {
-            assert_eq!(unpack(&extra, n), Err(Invalid::Single));
-            continue;
-        }
-        assert_eq!(unpack(&extra, n), Err(Invalid::Length));
-        assert_eq!(unpack(&words[1..], n), Err(Invalid::Length));
-        let width = n.next_power_of_two().ilog2().max(4) as usize;
-        let slots = 64 / width;
-        for w in [0, words.len() / 2, words.len() - 1] {
-            let count = slots.min(BLOCKS - w * slots);
-            for bit in count * width..64 {
-                let mut bad = words.clone();
-                bad[w] |= 1 << bit;
-                assert_eq!(unpack(&bad, n), Err(Invalid::Padding(w)));
-            }
-            if n < 1 << width {
-                let mut bad = words.clone();
-                bad[w] |= ((1 << width) - 1) << ((count - 1) * width);
-                assert_eq!(unpack(&bad, n), Err(Invalid::Index));
-            }
-        }
-    }
-    for n in [0, 257, usize::MAX] {
-        assert_eq!(unpack(&[], n), Err(Invalid::Palette));
-    }
-}
-
-#[test]
-fn canonical_words_round_trip_even_with_unused_palette_entries() {
-    for n in 1usize..=256 {
-        // Include the largest index, leave intermediate entries unused and
-        // vary the final slot independently of the regular word boundaries.
-        let mut tags = [0; BLOCKS];
-        for (i, x) in tags.iter_mut().enumerate() {
-            if (i * 73 + 7) % 29 < 11 || i == BLOCKS - 1 {
-                *x = (n - 1) as u8;
-            }
-        }
-        let words = reference(&tags, n);
-        assert_eq!(repack::repack(&words, n).unwrap(), words);
-    }
-}
-
-#[test]
-fn malformed_words_preserve_diagnostic_priority() {
-    for n in [17usize, 24, 33, 65] {
-        let mut words = reference(&[0; BLOCKS], n);
-        let mid = words.len() / 2;
-        // Earlier bad index wins over later bad padding. Within the same
-        // word padding wins, and the first failing word number is retained.
-        *words.last_mut().unwrap() = u64::MAX;
-        words[mid] = n as u64;
-        assert_eq!(repack::repack(&words, n), Err(Invalid::Index));
-        words[mid] |= 1 << 63;
-        assert_eq!(repack::repack(&words, n), Err(Invalid::Padding(mid)));
-        words.push(0);
-        assert_eq!(repack::repack(&words, n), Err(Invalid::Length));
-        assert_eq!(repack::repack(&words, 1), Err(Invalid::Single));
-        assert_eq!(repack::repack(&words, 257), Err(Invalid::Palette));
-    }
-}
-
-#[test]
 fn stable_names_order_and_legacy_bytes() {
+    let mut grid = Grid::unknown();
+    let origin = [0; 3];
     for n in 1..=IDS.len() {
         let blocks: Vec<_> = (0..BLOCKS).map(|i| (IDS.len() - 1 - i % n) as u8).collect();
-        let states = BlockStates::capture(&blocks).unwrap();
+        assert!(grid.apply_chunk(origin, &blocks));
+        let raw = &grid.blocks[&origin];
+        let packed = raw.compact().unwrap();
+        let states = BlockStates::capture(&packed).unwrap();
         let old = old_states(&blocks);
+        assert_eq!(BlockStates::capture(raw).unwrap(), old);
         assert_eq!(states, old);
         assert_eq!(
             rkyv::to_bytes::<Error>(&states).unwrap().as_slice(),
             rkyv::to_bytes::<Error>(&old).unwrap().as_slice()
         );
-        assert_eq!(states.restore().unwrap(), blocks);
+        assert_eq!(states.restore().unwrap().0, blocks);
     }
     for blocks in [
         vec![0; BLOCKS - 1],
         vec![0; BLOCKS + 1],
         vec![IDS.len() as u8; BLOCKS],
     ] {
-        assert_eq!(
-            BlockStates::capture(&blocks).unwrap_err().to_string(),
-            "invalid runtime section"
-        );
+        assert!(codec::capture(exa_model::palette::SectionView::Raw(&blocks), IDS.len()).is_none());
     }
     let mut states = BlockStates {
-        palette: vec![IDS[1].into(), IDS[0].into()],
+        palette: vec![
+            IDS[1].into(),
+            IDS[0].into(),
+            IDS[exa_protocol::CHEST as usize].into(),
+        ],
         data: vec![0; BLOCKS / 16],
     };
     states.data[0] = 0x10;
-    assert_eq!(&states.restore().unwrap()[..3], &[1, 0, 1]);
+    let (blocks, containers) = states.restore().unwrap();
+    assert_eq!(&blocks[..3], &[1, 0, 1]);
+    assert_eq!(containers, 0);
     states.palette[1] = IDS[1].into();
     assert_eq!(
         states.restore().unwrap_err().to_string(),
@@ -140,6 +72,26 @@ fn stable_names_order_and_legacy_bytes() {
         states.restore().unwrap_err().to_string(),
         "unknown block state"
     );
+}
+
+#[test]
+fn editing_out_a_tag_shrinks_the_disk_palette_and_word_width() {
+    let mut grid = Grid::unknown();
+    let origin = [0; 3];
+    for n in [2, 17, 33] {
+        let mut blocks = [0; BLOCKS];
+        for (i, block) in blocks[..n].iter_mut().enumerate() {
+            *block = (n - i - 1) as u8;
+        }
+        assert!(grid.apply_chunk(origin, &blocks));
+        let packed = grid.blocks[&origin].compact().unwrap();
+        grid.blocks.insert(origin, packed.into());
+        grid.set(origin, 0);
+        blocks[0] = 0;
+        let edited = &grid.blocks[&origin];
+        assert!(edited.is_compact());
+        assert_eq!(BlockStates::capture(edited).unwrap(), old_states(&blocks));
+    }
 }
 
 #[test]
@@ -176,7 +128,7 @@ fn mapped_payload_matches_reference_and_rejects_semantic_corruption() {
         &bytes[16..],
         rkyv::to_bytes::<Error>(&old).unwrap().as_slice()
     );
-    assert_eq!(read(&path).unwrap().restore().unwrap().terrain, grid);
+    assert_eq!(read_restored(&path).unwrap().1.terrain, grid);
 
     // Bypass write_new's semantic validation only to feed valid rkyv with bad tags to read.
     for (case, expected) in [

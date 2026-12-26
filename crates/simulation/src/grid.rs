@@ -1,12 +1,12 @@
 mod coordinates;
 mod section;
 pub use crate::equipment_store::{EquipmentChange, EquipmentStore};
-use crate::palette::CELLS;
+use exa_model::palette::CELLS;
 use exa_model::{
     block::{valid_block, AIR, WATER},
     column_at, valid_column, valid_voxel, CHUNK_EDGE, WORLD_HEIGHT, WORLD_SIZE,
 };
-pub use section::Section;
+pub use section::PalettedSection;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -14,9 +14,8 @@ use std::sync::Arc;
 /// Only resident sections consume memory. Missing sections are solid/unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
-    // In-flight checkpoints share immutable sections. An edit copies only
-    // the touched 4 KiB section when a snapshot still owns it.
-    pub blocks: BTreeMap<[i32; 3], Arc<Section>>,
+    // Checkpoints share sections until a write changes a cell.
+    pub blocks: BTreeMap<[i32; 3], Arc<PalettedSection>>,
     pub equipment: EquipmentStore,
 }
 impl Grid {
@@ -24,7 +23,7 @@ impl Grid {
     pub fn empty() -> Self {
         Self {
             blocks: Self::origins()
-                .map(|o| (o, Arc::new(Section::raw(vec![AIR; CELLS]))))
+                .map(|o| (o, Arc::new(PalettedSection::raw(vec![AIR; CELLS]))))
                 .collect(),
             equipment: EquipmentStore::default(),
         }
@@ -59,10 +58,10 @@ impl Grid {
     pub fn set(&mut self, p: [i32; 3], block: u8) {
         if valid_voxel(p) {
             if let Some(b) = self.blocks.get_mut(&Self::origin(p)) {
-                /* Use the verified one-cell writer after isolating the snapshot.
-                 * Origin Rust: Arc::make_mut(b).make_raw()[Self::local_index(p)] = block;
-                 */
-                Arc::make_mut(b).set(Self::local_index(p), block);
+                let i = Self::local_index(p);
+                if b[i] != block {
+                    Arc::make_mut(b).set(i, block);
+                }
             }
         }
     }
@@ -95,7 +94,8 @@ impl Grid {
         let mut blocks = blocks.into_owned();
         // Do not pin a decoder's oversized buffer for the lifetime of the section.
         blocks.shrink_to_fit();
-        self.blocks.insert(origin, Arc::new(Section::raw(blocks)));
+        self.blocks
+            .insert(origin, Arc::new(PalettedSection::raw(blocks)));
         true
     }
     pub fn has_column(&self, c: [i32; 2]) -> bool {
@@ -171,6 +171,11 @@ mod tests {
     fn snapshot_preserves_edits_and_shares_untouched_sections() {
         let mut world = Grid::empty();
         let snapshot = world.clone();
+        world.set([0, 0, 0], AIR);
+        assert!(Arc::ptr_eq(
+            &snapshot.blocks[&[0; 3]],
+            &world.blocks[&[0; 3]]
+        ));
         world.set([0, 0, 0], exa_model::block::STONE);
         assert_eq!(snapshot.get([0, 0, 0]), AIR);
         assert_eq!(world.get([0, 0, 0]), exa_model::block::STONE);
@@ -181,6 +186,37 @@ mod tests {
         ));
         world.unload_column([0, 0]);
         assert!(snapshot.has_column([0, 0]));
+    }
+
+    #[test]
+    fn packed_edit_preserves_snapshots_and_compares_by_cells() {
+        use exa_model::palette::SectionView;
+        let mut world = Grid::unknown();
+        let origin = [-16, 0, 0];
+        let mut source = vec![AIR; CELLS];
+        source[0] = WATER;
+        source[2] = WATER;
+        let packed = PalettedSection::raw(source.clone()).compact().unwrap();
+        world.blocks.insert(origin, Arc::new(packed));
+        let snapshot = world.clone();
+        world.set(origin, WATER);
+        assert!(Arc::ptr_eq(
+            &snapshot.blocks[&origin],
+            &world.blocks[&origin]
+        ));
+        for i in [0, 2] {
+            world.set([origin[0] + i, 0, 0], AIR);
+            source[i as usize] = AIR;
+            let updated = &world.blocks[&origin];
+            assert!(updated.is_compact());
+            assert!(matches!(updated.view(), SectionView::Packed { .. }));
+            let repacked = PalettedSection::raw(source.clone()).compact().unwrap();
+            assert_eq!(updated.as_ref(), &repacked);
+            assert_eq!(snapshot.get([origin[0] + i, 0, 0]), WATER);
+        }
+        world.set(origin, exa_model::block::STONE);
+        source[0] = exa_model::block::STONE;
+        assert_eq!(world.blocks[&origin].view(), SectionView::Raw(&source));
     }
 
     #[test]

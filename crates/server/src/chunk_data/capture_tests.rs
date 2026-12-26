@@ -66,7 +66,7 @@ fn signed_columns_match_expected_archive_and_bytes_in_input_order() {
         sections: (0..WORLD_HEIGHT / 16)
             .map(|y| Section {
                 y,
-                block_states: BlockStates::capture(&grid.chunk([x * 16, y * 16, z * 16])).unwrap(),
+                block_states: codec_tests::old_states(&grid.chunk([x * 16, y * 16, z * 16])),
             })
             .collect(),
         block_entities: chests

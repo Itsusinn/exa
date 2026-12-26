@@ -7,11 +7,11 @@ license.workspace = true
 [dependencies]
 exa-codec = { path = "../codec" }
 exa-model = { path = "../model" }
+rmp-serde = "1"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 exa-item-catalog = { path = "../item-catalog" }
-rmp-serde = "1"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

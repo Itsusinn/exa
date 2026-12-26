@@ -9,8 +9,6 @@ pub mod crafting;
 pub mod equipment;
 mod equipment_store;
 pub mod grid;
-#[doc(hidden)]
-pub mod palette;
 mod physics;
 pub mod pipe_route;
 pub mod targeting;
