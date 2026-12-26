@@ -6,7 +6,7 @@ pub(super) mod power;
 mod subscription;
 use exa_simulation::{
     actor_bounds,
-    equipment::{collision_boxes, occupied_cells, Placement, WorldHit},
+    equipment::{collision_boxes, Footprint, Placement, WorldHit},
     inventory::insert,
 };
 pub(super) use exchange::Exchange;
@@ -615,12 +615,12 @@ impl VoxelWorld {
         device: &Equipment,
         action: Construction,
     ) -> Result<()> {
-        let cells: &[[i32; 3]] = match action {
-            Construction::Place => &occupied_cells(device),
-            Construction::LayPipe => std::slice::from_ref(&device.origin),
+        let footprint = match action {
+            Construction::Place => Footprint::of(device),
+            Construction::LayPipe => Footprint::cell(device.origin),
         };
         anyhow::ensure!(
-            cells.iter().all(|&cell| self.terrain.get(cell) == AIR)
+            footprint.cells().all(|cell| self.terrain.get(cell) == AIR)
                 && !self.terrain.equipment.conflicts(device),
             match action {
                 Construction::Place => "设备占用范围与地形、其他设备或未加载区块冲突。",
@@ -632,7 +632,7 @@ impl VoxelWorld {
                 .ground
                 .items()
                 .iter()
-                .any(|item| cells.contains(&item.position.map(|v| v.floor() as i32))),
+                .any(|item| footprint.contains(item.position.map(|v| v.floor() as i32))),
             match action {
                 Construction::Place => "请先拾取设备占用位置的物品。",
                 Construction::LayPipe => "请先拾取管路位置的物品。",
@@ -1330,7 +1330,7 @@ mod tests {
         let e = &w.terrain.equipment[&1];
         assert_eq!(e.origin, [-1, 81, 15]);
         assert_eq!(
-            occupied_cells(e)
+            exa_simulation::equipment::occupied_cells(e)
                 .iter()
                 .map(|p| [p[0].div_euclid(16), p[2].div_euclid(16)])
                 .collect::<BTreeSet<_>>()

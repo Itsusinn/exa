@@ -168,8 +168,8 @@ impl Session {
         if !device.valid() {
             return "超出世界边界";
         }
-        let cells = equipment::occupied_cells(device);
-        if cells.iter().any(|p| self.model.terrain.get(*p) != AIR) {
+        let footprint = equipment::Footprint::of(device);
+        if footprint.cells().any(|p| self.model.terrain.get(p) != AIR) {
             return "位置被占用或尚未加载";
         }
         if self.model.terrain.equipment.conflicts(device) {
@@ -193,7 +193,7 @@ impl Session {
             .model
             .ground_items()
             .iter()
-            .any(|item| cells.contains(&item.position.map(|p| p.floor() as i32)))
+            .any(|item| footprint.contains(item.position.map(|p| p.floor() as i32)))
         {
             return "请先拾取地面物品";
         }

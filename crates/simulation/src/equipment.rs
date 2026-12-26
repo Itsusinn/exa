@@ -6,9 +6,11 @@ use exa_model::{
     ColumnDesign, Equipment, EquipmentKind, TankSize, BLOCK_REACH,
 };
 
+mod footprint;
 mod placement;
 
 pub use exa_model::geometry::*;
+pub use footprint::Footprint;
 pub use placement::{routed_pipe, Placement};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,18 +72,9 @@ pub fn bounds(device: &Equipment) -> CollisionBox {
     }
 }
 
+/// Collect the build volume for callers that need an owned list.
 pub fn occupied_cells(device: &Equipment) -> Vec<[i32; 3]> {
-    let size = device.size();
-    (0..size[1])
-        .flat_map(|y| (0..size[2]).flat_map(move |z| (0..size[0]).map(move |x| [x, y, z])))
-        .filter_map(|offset| {
-            Some([
-                device.origin[0].checked_add(offset[0])?,
-                device.origin[1].checked_add(offset[1])?,
-                device.origin[2].checked_add(offset[2])?,
-            ])
-        })
-        .collect()
+    Footprint::of(device).cells().collect()
 }
 
 /// One independent rack frame may share its cell with one horizontal pipe.

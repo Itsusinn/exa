@@ -109,7 +109,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [建造输入](crates/simulation/src/equipment/placement.rs)共用于预览和权威放置，自动铺管保留显式端口。设备编号、修订与扣料由权威服决定。[角色占位](crates/simulation/src/lib.rs)按完整身高检查设备、居民和车辆冲突，地形移动单独保留上下各 0.001 米的容差。
 
-[设备几何](crates/model/src/geometry.rs)按类型列出端口。管路拓扑和交互取世界坐标，[原生模型](crates/native-renderer/src/machinery.rs)取相对占地原点的局部坐标，无需复制物料或读数。卸载区块列时按[相交区块段](crates/simulation/src/equipment_store.rs)保留设备。跨负坐标接缝且越过高度分段的 6 × 12 米储罐覆盖 432 格，最多检查 8 段。验收入口见[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
+[设备几何](crates/model/src/geometry.rs)按类型列出端口。管路拓扑和交互取世界坐标，[原生模型](crates/native-renderer/src/machinery.rs)取相对占地原点的局部坐标，无需复制物料或读数。预览和放置使用[整数占地](crates/simulation/src/equipment/footprint.rs)依次检查地形格子，按三轴范围判断地面物品是否挡住设备，角色碰撞仍取实际形状。卸载区块列时按[相交区块段](crates/simulation/src/equipment_store.rs)保留设备。跨负坐标接缝且越过高度分段的 6 × 12 米储罐覆盖 432 格，最多检查 8 段。验收入口见[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
 
 ### 地形与设备订阅
 

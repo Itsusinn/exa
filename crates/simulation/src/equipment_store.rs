@@ -1,7 +1,6 @@
 //! Spatial lookup is derived solely from occupied column footprints. Identity,
 //! inventory and control state stay in one ordered map, including at seams.
-use crate::equipment::{bounds, connected, ports, rack_compatible, EquipmentPort};
-use crate::grid::Grid;
+use crate::equipment::{connected, ports, rack_compatible, EquipmentPort, Footprint};
 use exa_model::{Equipment, CHUNK_EDGE};
 use std::{
     collections::BTreeMap,
@@ -50,35 +49,12 @@ impl<'a> IntoIterator for &'a EquipmentStore {
     }
 }
 
-fn footprint(device: &Equipment) -> (Column, Column) {
-    let size = device.size();
-    let first = [0, 2].map(|i| device.origin[i].div_euclid(CHUNK_EDGE));
-    let last = [0, 2].map(|i| {
-        device.origin[i]
-            .saturating_add(size[i] - 1)
-            .div_euclid(CHUNK_EDGE)
-    });
-    (first, last)
+fn column_bounds(device: &Equipment) -> (Column, Column) {
+    Footprint::of(device).column_bounds()
 }
 
 fn rectangle([x0, z0]: Column, [x1, z1]: Column) -> impl Iterator<Item = Column> {
     (x0..=x1).flat_map(move |x| (z0..=z1).map(move |z| [x, z]))
-}
-
-fn intersects_loaded_section(
-    device: &Equipment,
-    loaded: &mut impl FnMut([i32; 3]) -> bool,
-) -> bool {
-    let size = device.size();
-    if size.contains(&0) {
-        return false;
-    }
-    let first = Grid::origin(device.origin);
-    let last = Grid::origin(std::array::from_fn(|i| {
-        device.origin[i].saturating_add(size[i] - 1)
-    }));
-    let range = |i: usize| (first[i]..=last[i]).step_by(CHUNK_EDGE as usize);
-    range(1).any(|y| range(2).any(|z| range(0).any(|x| loaded([x, y, z]))))
 }
 
 impl EquipmentStore {
@@ -86,7 +62,7 @@ impl EquipmentStore {
         if self
             .records
             .get(&id)
-            .is_none_or(|old| footprint(old) != footprint(&device))
+            .is_none_or(|old| column_bounds(old) != column_bounds(&device))
         {
             self.columns.take();
         }
@@ -99,7 +75,7 @@ impl EquipmentStore {
                 .records
                 .iter()
                 .zip(&records)
-                .any(|((a, old), (b, new))| a != b || footprint(old) != footprint(new))
+                .any(|((a, old), (b, new))| a != b || column_bounds(old) != column_bounds(new))
         {
             self.columns.take();
         }
@@ -111,7 +87,7 @@ impl EquipmentStore {
     pub fn retain_in_sections(&mut self, mut loaded: impl FnMut([i32; 3]) -> bool) -> bool {
         let before = self.records.len();
         self.records.retain(|_, device| {
-            let keep = intersects_loaded_section(device, &mut loaded);
+            let keep = Footprint::of(device).sections().any(&mut loaded);
             if !keep {
                 self.columns.take();
             }
@@ -124,7 +100,7 @@ impl EquipmentStore {
         self.columns.get_or_init(|| {
             let mut columns = Columns::new();
             for (&id, device) in &self.records {
-                let (first, last) = footprint(device);
+                let (first, last) = column_bounds(device);
                 for key in rectangle(first, last) {
                     columns.entry(key).or_default().push(id);
                 }
@@ -170,14 +146,14 @@ impl EquipmentStore {
             .into_iter()
             .flatten()
             .map(move |id| &self.records[id])
-            .filter(move |device| bounds(device).contains(cell.map(|v| v as f32)))
+            .filter(move |device| Footprint::of(device).contains(cell))
     }
 
     pub fn conflicts(&self, proposed: &Equipment) -> bool {
-        let (first, last) = footprint(proposed);
-        let volume = bounds(proposed);
+        let volume = Footprint::of(proposed);
+        let (first, last) = volume.column_bounds();
         self.in_columns(rectangle(first, last))
-            .any(|old| volume.overlaps(&bounds(old)) && !rack_compatible(old, proposed))
+            .any(|old| volume.overlaps(Footprint::of(old)) && !rack_compatible(old, proposed))
     }
 
     pub fn port_connected(&self, id: u64, port: EquipmentPort) -> bool {
@@ -191,6 +167,7 @@ impl EquipmentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::Grid;
     use exa_model::EquipmentKind;
 
     fn pump() -> Equipment {
