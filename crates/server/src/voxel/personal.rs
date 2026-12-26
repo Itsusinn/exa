@@ -2,7 +2,7 @@
 //! connection independently and supplies its already validated public scene.
 use super::{
     survivors::{exchange::Recipient, roster::Roster},
-    GameMode, LifePhase, Player, VoxelWorld,
+    GameMode, Player, VoxelWorld,
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use exa_protocol::{
@@ -30,22 +30,15 @@ struct Prepared {
 impl Player {
     // Guests, closed peers and life transitions are normal. A living profile
     // without its exact roster binding is a world error, even on an empty page.
-    fn private_recipient(
+    pub(super) fn private_recipient(
         &self,
         id: u32,
         mode: GameMode,
         roster: Option<&Roster>,
     ) -> Result<Option<Recipient>> {
-        let Some(login) = self.profile.uuid else {
+        let Some(login) = self.connected_survivor_uuid(mode) else {
             return Ok(None);
         };
-        if mode != GameMode::Survival
-            || self.connection.tx.is_closed()
-            || self.character.hp <= 0
-            || self.life_phase() != LifePhase::Alive
-        {
-            return Ok(None);
-        }
         let owner = roster
             .and_then(|r| r.check_life(login, self.character.life).ok())
             .with_context(|| format!("missing or inconsistent roster binding for player {id}"))?;

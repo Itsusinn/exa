@@ -278,6 +278,17 @@ impl Player {
         }
     }
 
+    /// Common gate for private community and garage messages. The roster
+    /// separately binds this login to the current survivor generation.
+    pub(super) fn connected_survivor_uuid(&self, mode: GameMode) -> Option<[u8; 16]> {
+        let login = self.profile.uuid?;
+        (mode == GameMode::Survival
+            && !self.connection.tx.is_closed()
+            && self.character.hp > 0
+            && self.life_phase() == LifePhase::Alive)
+            .then_some(login)
+    }
+
     /// Advance only the action that survived this step's hazards and interactions.
     /// A continuing action puts itself back. Completion and interruption leave it idle.
     pub(super) fn advance_timed_action(

@@ -81,12 +81,8 @@ impl Success {
 impl VoxelWorld {
     fn vehicle_user(&self, id: u32) -> Option<&Player> {
         let p = self.players.get(&id)?;
-        (self.mode == GameMode::Survival
-            && p.profile.uuid.is_some()
-            && !p.connection.tx.is_closed()
-            && p.character.hp > 0
-            && p.life_phase() == LifePhase::Alive)
-            .then_some(p)
+        p.connected_survivor_uuid(self.mode)?;
+        Some(p)
     }
 
     /// Private, for the authenticated connection only. No replay or invalid

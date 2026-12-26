@@ -53,6 +53,39 @@ fn missing_guests_sandbox_and_closed_connections_cannot_read_or_advance() {
 }
 
 #[test]
+fn private_replies_share_life_checks_but_only_dialogue_needs_the_roster() {
+    let (mut w, peer) = room(1);
+    let live = active(&mut w);
+    let public = scene(&w, 1);
+    let hidden = |w: &mut VoxelWorld| {
+        assert!(w.community_receipt(1).is_none());
+        assert!(w.vehicle_result(1).is_none());
+        assert!(w.private_snapshot(1, &public).unwrap().is_none());
+    };
+
+    let hp = w.players[&1].character.hp;
+    for invalid in [0, -1] {
+        w.players.get_mut(&1).unwrap().character.hp = invalid;
+        hidden(&mut w);
+    }
+    w.players.get_mut(&1).unwrap().character.hp = hp;
+    w.players.get_mut(&1).unwrap().character.life.died_at = Some(w.clock);
+    hidden(&mut w);
+    w.players.get_mut(&1).unwrap().character.life.died_at = None;
+
+    // Garage receipts are connection-local. The combined frame still
+    // rejects an inconsistent roster instead of publishing a partial view.
+    let roster = w.frontier.roster.take();
+    assert!(w.community_receipt(1).is_none());
+    assert_eq!(w.vehicle_result(1), live.vehicle_result.as_ref());
+    assert!(w.private_snapshot(1, &public).is_err());
+    w.frontier.roster = roster;
+    assert_eq!(read(&mut w, 1), live);
+    drop(peer);
+    hidden(&mut w);
+}
+
+#[test]
 fn internal_binding_drift_is_diagnostic_even_with_an_empty_tail() {
     let (mut w, _peer) = room(1);
     let live = active(&mut w);

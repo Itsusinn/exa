@@ -4,7 +4,7 @@ use super::survivors::{
     exchange::{Access, Recipient, Session},
     Identity,
 };
-use super::{GameMode, LifePhase, VoxelWorld};
+use super::VoxelWorld;
 use exa_protocol::community::{Action, Panel, Receipt, Request};
 use exa_simulation::{
     distance,
@@ -16,24 +16,12 @@ mod tests;
 
 impl VoxelWorld {
     pub(super) fn community_recipient(&self, id: u32) -> Option<Recipient> {
-        let p = self.players.get(&id)?;
-        if self.mode != GameMode::Survival
-            || p.connection.tx.is_closed()
-            || p.character.hp <= 0
-            || p.life_phase() != LifePhase::Alive
-        {
-            return None;
-        }
-        let owner = self
-            .frontier
-            .roster
-            .as_ref()?
-            .check_life(p.profile.uuid?, p.character.life)
-            .ok()?;
-        Some(Recipient {
-            player_id: id,
-            owner,
-        })
+        // Commands fail closed on roster drift. Frame construction reports
+        // the underlying error instead of omitting the private view.
+        self.players
+            .get(&id)?
+            .private_recipient(id, self.mode, self.frontier.roster.as_ref())
+            .ok()?
     }
 
     fn resident_hit(&self, id: u32, target: u32, yaw: f32, pitch: f32) -> Option<Identity> {
