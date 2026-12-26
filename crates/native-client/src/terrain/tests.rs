@@ -1,7 +1,8 @@
+use super::upload::{on_border, BUDGET};
 use super::*;
 use crate::{Destination, Host};
 use exa_protocol::{distant_tile_block_count, DistantTileKey as Tile, ServerMessage, AIR, STONE};
-use std::thread;
+use std::{thread, time::Duration};
 
 mod guard;
 mod live;
@@ -534,4 +535,172 @@ fn soft_budget_stops_second_upload_and_reconnect_revokes_waiting_data() {
     drain(&mut t, &mut s);
     assert_eq!(t.display.near().len(), 8);
     assert!(!t.staged.contains_key(&stale));
+}
+
+#[test]
+fn rejected_near_charges_one_attempt_without_refilling_the_queue() {
+    let (mut t, mut s) = fixture([0, 0]);
+    column(&mut s.model, 0, 0);
+    let fine = Tile {
+        origin: [0, 0],
+        stride: 1,
+    };
+    tile(&mut s.model, fine, 1, AIR);
+    wait(&mut t, &mut s, |_, _| false, |f| f.scene.staged.len() == 2);
+    let near = *t
+        .staged
+        .keys()
+        .find(|t| matches!(t, Ticket::Near { .. }))
+        .unwrap();
+    let far = *t
+        .staged
+        .keys()
+        .find(|t| matches!(t, Ticket::Far { .. }))
+        .unwrap();
+    let scheduled = t.near.submitted;
+    for (elapsed, expected) in [
+        (Duration::MAX, vec![near]),
+        (Duration::from_millis(2), vec![near]),
+        (Duration::from_nanos(1_999_999), vec![near, far]),
+    ] {
+        let mut sent = Vec::new();
+        let mut changes = t.sync(&mut s, 0).unwrap();
+        let batch = t.upload_frame(
+            &mut s,
+            || elapsed,
+            |ticket, data| {
+                assert_eq!(data.vertices(), 0);
+                sent.push(ticket);
+                ticket == far
+            },
+        );
+        let attempts = batch.complete(&mut t, &mut changes, 0);
+        let frame = t.frame(&s, changes, attempts);
+        assert_eq!(sent, expected);
+        assert_eq!(frame.attempts, sent.len());
+        assert_eq!(frame.changes.installed, expected[1..]);
+        assert_eq!(frame.work.near_pending, 8);
+        assert_eq!(frame.work.in_flight, 1);
+        assert_eq!(t.near.submitted, scheduled);
+        assert!(t.staged.contains_key(&near));
+    }
+    drain(&mut t, &mut s);
+    assert!(t.display.near().values().any(|r| r.ticket == near));
+    assert_eq!(t.display.far()[&fine].ticket, far);
+}
+
+#[test]
+fn far_only_retry_runs_once_even_with_zero_or_exhausted_time() {
+    let (mut t, mut s) = fixture([0, 0]);
+    let fine = Tile {
+        origin: [0, 0],
+        stride: 1,
+    };
+    tile(&mut s.model, fine, 1, AIR);
+    wait(&mut t, &mut s, |_, _| false, |f| f.attempts == 1);
+    let retry = *t.staged.keys().next().unwrap();
+    for (elapsed, accept) in [(Duration::ZERO, false), (Duration::MAX, true)] {
+        let mut changes = t.sync(&mut s, 0).unwrap();
+        let batch = t.upload_frame(
+            &mut s,
+            || elapsed,
+            |ticket, _| {
+                assert_eq!(ticket, retry);
+                accept
+            },
+        );
+        assert_eq!(batch.complete(&mut t, &mut changes, 0), 1);
+        assert_eq!(t.staged.contains_key(&retry), !accept);
+        assert_eq!(t.display.far().contains_key(&fine), accept);
+    }
+}
+
+#[test]
+fn fallback_reserves_the_second_attempt_for_an_interior_tile() {
+    let (mut t, mut s) = fixture([0, 0]);
+    s.model.apply(ServerMessage::Chunk3d {
+        origin: [0; 3],
+        blocks: vec![STONE; 4096],
+    });
+    drain(&mut t, &mut s);
+    let retired = t.display.near()[&[0; 3]].ticket;
+    s.model
+        .apply(ServerMessage::UnloadColumn { column: [0, 0] });
+    column(&mut s.model, 1, 0);
+    let fine = Tile {
+        origin: [0, 0],
+        stride: 1,
+    };
+    tile(&mut s.model, fine, 1, AIR);
+    wait(
+        &mut t,
+        &mut s,
+        |_, _| false,
+        |f| f.scene.staged.len() == 2 && f.scene.near.ready() > 0,
+    );
+    assert_eq!(t.display.fallback()[0].ticket, retired);
+    let mut changes = t.sync(&mut s, 0).unwrap();
+    let batch = t.upload_frame(&mut s, || Duration::ZERO, |_, _| true);
+    assert_eq!(batch.complete(&mut t, &mut changes, 0), 2);
+    assert!(matches!(changes.installed.as_slice(),
+        [Ticket::Near { .. }, Ticket::Far { tile, .. }] if *tile == fine));
+    assert!(changes.released.contains(&retired));
+    assert!(t.display.fallback().is_empty());
+}
+
+#[test]
+fn oversized_far_result_preserves_same_frame_near_install_and_release() {
+    use exa_render_replay::coverage::MAX_COARSE_VERTICES;
+    let (mut t, mut s) = fixture([0, 0]);
+    let origin = [0; 3];
+    s.model.apply(ServerMessage::Chunk3d {
+        origin,
+        blocks: vec![STONE; 4096],
+    });
+    drain(&mut t, &mut s);
+    let old = t.display.near()[&origin].ticket;
+    s.model.apply(ServerMessage::Chunk3d {
+        origin,
+        blocks: vec![AIR; 4096],
+    });
+    wait(&mut t, &mut s, |_, _| false, |f| f.attempts == 1);
+    let replacement = t.display.near_targets()[&origin];
+    let coarse = Tile {
+        origin: [512, 0],
+        stride: 32,
+    };
+    tile(&mut s.model, coarse, 1, AIR);
+    let mut changes = t.sync(&mut s, 0).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut result = loop {
+        if let Some(result) = s.distant_mesher.take(&mut s.model, s.generation) {
+            break result;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    };
+    // Inject a malformed CPU result between the near callback and display completion.
+    let batch = t.upload_frame(
+        &mut s,
+        || Duration::ZERO,
+        |ticket, data| {
+            assert_eq!(ticket, replacement);
+            assert_eq!(data.vertices(), 0);
+            true
+        },
+    );
+    let solid = &mut result.mesh.solid;
+    solid.block_face([0.; 3], [1.; 3], 0, [0.; 3], 0);
+    solid
+        .vertices
+        .resize(MAX_COARSE_VERTICES + 1, solid.vertices[0]);
+    assert!(t.stage_far(result).is_none());
+    let attempts = batch.complete(&mut t, &mut changes, 0);
+    let frame = t.frame(&s, changes, attempts);
+    assert_eq!(frame.far_error, Some("distant mesh exceeds vertex limit"));
+    assert_eq!(frame.attempts, 1);
+    assert_eq!(frame.changes.installed, [replacement]);
+    assert_eq!(frame.changes.released, BTreeSet::from([old]));
+    assert_eq!(frame.work, Work::default());
+    assert!(t.staged.is_empty() && t.display.ready().is_empty());
 }

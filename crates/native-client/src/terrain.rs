@@ -6,21 +6,20 @@ use exa_client::{
     presentation::near::{Near, Output, SolidFaces},
     session::{Model, Session},
 };
-use exa_render_replay::coverage::{Display, Snapshot, StageError, Version};
+use exa_render_replay::coverage::{Display, Snapshot, Version};
 pub use exa_render_replay::{
     coverage::{Changes, Network, Report, Resident, Section, Ticket, Work},
     Coverage,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 mod sync;
 #[cfg(test)]
 mod tests;
-
-const BUDGET: Duration = Duration::from_millis(2);
+mod upload;
 
 pub type Groups = Vec<(&'static str, Vec<[f32; 3]>)>;
 
@@ -229,16 +228,6 @@ impl Frame<'_> {
     }
 }
 
-fn on_border(tile: exa_protocol::DistantTileKey, center: [i32; 2]) -> bool {
-    use exa_protocol::{CHUNK_EDGE, FAR_FINE_RADIUS, VIEW_RADIUS};
-    if tile.stride != 1 {
-        return false;
-    }
-    let [x, z] = tile.origin.map(|v| v.div_euclid(CHUNK_EDGE));
-    let radius = x.abs_diff(center[0]).max(z.abs_diff(center[1]));
-    radius > VIEW_RADIUS as u32 && radius <= FAR_FINE_RADIUS as u32
-}
-
 impl Terrain {
     pub(crate) fn device_lost(&mut self) {
         self.rebuild = true;
@@ -247,79 +236,19 @@ impl Terrain {
     pub(crate) fn update<'a>(
         &'a mut self,
         session: &'a mut Session,
-        mut upload: impl FnMut(Ticket, &Geometry) -> bool,
+        upload: impl FnMut(Ticket, &Geometry) -> bool,
     ) -> Result<Frame<'a>, &'static str> {
         let start = Instant::now();
         let now = start
             .duration_since(*self.start.get_or_insert(start))
             .as_millis() as u64;
         let mut changes = self.sync(session, now)?;
-        let mut attempts = 0;
-        let mut submitted = Vec::new();
-        if self.network.session != 0 {
-            let far = &mut session.distant_mesher;
-            far.set_fallback_columns(self.display.fallback_priority().into_iter());
-            // Keep the first slot for near geometry. Drain a ready far result when it
-            // covers a missing border or blocks the single mesher slot ahead of one.
-            let staged = self.staged.keys().find_map(|t| match t {
-                Ticket::Far { tile, .. } => Some(*tile),
-                _ => None,
-            });
-            let view = &session.model.distant;
-            let border = self.near.pending() > 0
-                && staged
-                    .iter()
-                    .chain(&view.dirty)
-                    .any(|&tile| on_border(tile, view.center));
-            let reserve = (border || !self.display.fallback().is_empty())
-                && (staged.is_some()
-                    || far
-                        .peek_key(&mut session.model, session.generation)
-                        .is_some());
-            let limit = if reserve { 1 } else { 2 };
-            let mut retry = false;
-            while attempts < limit && (attempts == 0 || start.elapsed() < BUDGET) {
-                let Some(ticket) = self.next_near(session, &submitted) else {
-                    break;
-                };
-                attempts += 1;
-                let data = &self.staged[&ticket];
-                if !upload(ticket, data) {
-                    retry = true;
-                    break;
-                }
-                if let Geometry::Anchors(_) = data {
-                    self.staged.remove(&ticket);
-                    if let Ticket::Near { origin, .. } = ticket {
-                        self.refresh.remove(&origin);
-                    }
-                } else {
-                    submitted.push(ticket);
-                }
-            }
-            // Pending near retries use one slot without duplicating jobs or anchor scheduling.
-            if !retry {
-                self.near.schedule(
-                    &session.model,
-                    session.model.body.position,
-                    self.refresh.iter().copied(),
-                );
-            }
-            if attempts == 0 || (attempts < 2 && start.elapsed() < BUDGET) {
-                if let Some(ticket) = self.next_far(session) {
-                    attempts += 1;
-                    if upload(ticket, &self.staged[&ticket]) {
-                        submitted.push(ticket);
-                    }
-                }
-            }
-        }
-        let done = self.display.complete(submitted, now);
-        for t in &done.installed {
-            self.staged.remove(t);
-        }
-        changes.installed = done.installed;
-        changes.released.extend(done.released);
+        let batch = self.upload_frame(session, || start.elapsed(), upload);
+        let attempts = batch.complete(self, &mut changes, now);
+        Ok(self.frame(session, changes, attempts))
+    }
+
+    fn frame<'a>(&'a self, session: &'a Session, changes: Changes, attempts: usize) -> Frame<'a> {
         let far = &session.distant_mesher;
         let work = Work {
             near_pending: self.near.pending()
@@ -334,7 +263,7 @@ impl Terrain {
             in_flight: self.near.outstanding() + usize::from(far.in_flight()),
             ready: self.near.ready() + usize::from(far.ready()),
         };
-        Ok(Frame {
+        Frame {
             scene: self,
             model: &session.model,
             demo: session.demo(),
@@ -347,84 +276,6 @@ impl Terrain {
             attempts,
             near_error: self.near.error(),
             far_error: far.error().or(self.far_error),
-        })
-    }
-
-    fn next_near(&mut self, session: &Session, submitted: &[Ticket]) -> Option<Ticket> {
-        if let Some(&retry) = self
-            .staged
-            .keys()
-            .find(|t| matches!(t, Ticket::Near { .. }) && !submitted.contains(t))
-        {
-            return Some(retry);
-        }
-        let result = self.near.take(&session.model, session.generation)?;
-        let origin = result.origin;
-        let &ticket = self.display.near_targets().get(&origin)?;
-        if result.anchors_only {
-            if !self.refresh.contains(&origin) {
-                return None;
-            }
-        } else {
-            self.refresh.remove(&origin);
-        }
-        let data = Geometry::near(result);
-        if !matches!(data, Geometry::Anchors(_)) {
-            self.display.stage(ticket, data.vertices()).ok()?;
-        }
-        self.staged.insert(ticket, data);
-        Some(ticket)
-    }
-
-    fn next_far(&mut self, session: &mut Session) -> Option<Ticket> {
-        // Take at most one far result within the shared frame budget.
-        let far_ticket = |t: &Ticket| matches!(t, Ticket::Far { .. });
-        let waiting = self.staged.keys().any(far_ticket);
-        let mesher = &mut session.distant_mesher;
-        let model = &mut session.model;
-        let generation = session.generation;
-        if waiting {
-            let plan = self.display.uploads(3);
-            if let Some(ticket) = plan.tickets.into_iter().find(far_ticket) {
-                return Some(ticket);
-            }
-            // Hold one capacity-blocked result. Prioritize coarse layers that free space in the single-slot Mesher.
-            let tile = plan.prioritize?;
-            if mesher.peek_key(model, generation).map(|k| k.tile) != Some(tile) {
-                mesher.prioritize(model, generation, tile);
-                return None;
-            }
-        }
-        let result = mesher.take(model, generation)?;
-        let k = result.key;
-        let ticket = Ticket::Far {
-            network: Network {
-                session: k.generation,
-                epoch: k.epoch,
-            },
-            tile: k.tile,
-            version: Version {
-                revision: k.revision,
-                mesh_revision: k.mesh_revision,
-            },
-        };
-        match self.display.stage(ticket, result.mesh.vertex_count()) {
-            Ok(()) => {
-                self.staged.insert(
-                    ticket,
-                    Geometry::Far {
-                        mesh: result.mesh,
-                        effective_stride: result.effective_stride,
-                    },
-                );
-                self.display.uploads(3).tickets.into_iter().find(far_ticket)
-            }
-            Err(StageError::Duplicate | StageError::Stale) => None,
-            Err(StageError::OverBudget) => {
-                // Complete handoff even after near submissions and releases in the same frame.
-                self.far_error = Some("distant mesh exceeds vertex limit");
-                None
-            }
         }
     }
 }
