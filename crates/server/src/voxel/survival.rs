@@ -5,6 +5,7 @@ use crate::{items::InstanceCheck, player_data::PlayerData};
 mod actions;
 pub(crate) use actions::commit_swing;
 mod driver_death;
+mod maps;
 #[cfg(test)]
 mod utility_tests;
 
@@ -17,55 +18,29 @@ struct Bag {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct SurvivalArchive {
-    #[serde(deserialize_with = "read_unique_profiles")]
+    #[serde(deserialize_with = "maps::profiles")]
     pub(super) lives: BTreeMap<[u8; 16], CharacterLife>,
     last_id: u64,
+    #[serde(deserialize_with = "maps::coordinates")]
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
+    #[serde(deserialize_with = "maps::profiles")]
     pub(super) bodies: BTreeMap<[u8; 16], needs::SavedNeeds>,
+    #[serde(deserialize_with = "maps::coordinates")]
     pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
+    #[serde(deserialize_with = "maps::required_profiles")]
     pub(super) recovery: Option<BTreeMap<[u8; 16], recovery::Recovery>>,
+    #[serde(deserialize_with = "maps::required_profiles")]
     pub(super) thermal: Option<BTreeMap<[u8; 16], thermal::Thermal>>,
+    #[serde(deserialize_with = "maps::required_profiles")]
     pub(super) injuries: Option<BTreeMap<[u8; 16], injury::Injuries>>,
-    #[serde(deserialize_with = "read_profiles")]
+    #[serde(deserialize_with = "maps::required_profiles")]
     pub(super) deaths: Option<Deaths>,
-    #[serde(deserialize_with = "read_profiles")]
+    #[serde(deserialize_with = "maps::required_profiles")]
     pub(super) progression: Option<Profiles<Progression>>,
 }
 
 type Profiles<T> = BTreeMap<[u8; 16], T>;
 type Deaths = Profiles<(u32, DeathCause)>;
-
-fn read_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> std::result::Result<Option<Profiles<T>>, D::Error> {
-    read_unique_profiles(d).map(Some)
-}
-
-// The ordinary map decoder would silently keep the last generation for a repeated UUID.
-fn read_unique_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> std::result::Result<Profiles<T>, D::Error> {
-    struct ProfileVisitor<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ProfileVisitor<T> {
-        type Value = Profiles<T>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("one record per profile UUID")
-        }
-        fn visit_map<M: serde::de::MapAccess<'de>>(
-            self,
-            mut map: M,
-        ) -> std::result::Result<Self::Value, M::Error> {
-            let mut records = Profiles::new();
-            while let Some((id, record)) = map.next_entry()? {
-                if records.insert(id, record).is_some() {
-                    return Err(serde::de::Error::custom("duplicate profile UUID"));
-                }
-            }
-            Ok(records)
-        }
-    }
-    d.deserialize_map(ProfileVisitor(std::marker::PhantomData))
-}
 
 impl SurvivalArchive {
     pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {

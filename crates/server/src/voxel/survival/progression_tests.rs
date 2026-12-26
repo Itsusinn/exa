@@ -142,6 +142,83 @@ fn empty_survival_requires_a_map_and_sandbox_rejects_survival() {
     rejected(&sandbox, &encode(&save));
 }
 
+// MessagePack maps can repeat a key even though the in-memory BTreeMaps cannot.
+#[test]
+fn every_survival_map_rejects_a_repeated_key_before_loading() {
+    use serde::de::IgnoredAny;
+    use std::io::Cursor;
+
+    let dir = directory();
+    let path = dir.path().join("world.bin");
+    let (mut world, _rx) = fixture();
+    die(&mut world, 2);
+    world.survival.patches.insert([-1, 2], world.clock);
+    world.save(&path).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let archive = manifest(&path).survival.unwrap();
+    let encoded = rmp_serde::to_vec(&archive).unwrap();
+    assert_eq!(encoded[0], 0x9a);
+    let start = bytes
+        .windows(encoded.len())
+        .position(|s| s == encoded)
+        .unwrap();
+    let mut cursor = Cursor::new(bytes.as_slice());
+    cursor.set_position((start + 1) as u64);
+    let mut accepted = Vec::new();
+    for field in [
+        "lives",
+        "last_id",
+        "columns",
+        "bodies",
+        "patches",
+        "recovery",
+        "thermal",
+        "injuries",
+        "deaths",
+        "progression",
+    ] {
+        let begin = cursor.position() as usize;
+        rmp_serde::from_read::<_, IgnoredAny>(&mut cursor).unwrap();
+        if field == "last_id" {
+            continue;
+        }
+        assert!((0x81..0x8f).contains(&bytes[begin]), "{field}");
+        let mut entry = Cursor::new(&bytes[begin + 1..]);
+        for _ in 0..2 {
+            rmp_serde::from_read::<_, IgnoredAny>(&mut entry).unwrap();
+        }
+        let pair = &bytes[begin + 1..][..entry.position() as usize];
+        let corrupt = [
+            &bytes[..begin],
+            &[bytes[begin] + 1],
+            pair,
+            &bytes[begin + 1..],
+        ]
+        .concat();
+        fs::write(&path, &corrupt).unwrap();
+        let before = crate::archive_io::snapshot_files(dir.path());
+        match VoxelWorld::open_or_create(&path, GameMode::Sandbox) {
+            Ok(_) => accepted.push(field),
+            Err(error) => assert!(
+                format!("{error:#}").contains("duplicate"),
+                "{field}: {error:#}"
+            ),
+        }
+        assert_eq!(
+            crate::archive_io::snapshot_files(dir.path()),
+            before,
+            "{field}"
+        );
+    }
+    assert!(
+        accepted.is_empty(),
+        "accepted duplicate keys in {accepted:?}"
+    );
+    fs::write(&path, &bytes).unwrap();
+    VoxelWorld::load(&path).unwrap();
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
 #[test]
 fn bad_progression_never_loads_or_replaces_committed_facts() {
     let dir = directory();
