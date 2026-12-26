@@ -140,6 +140,10 @@ fn place(g: &mut Controller, p: Cell) -> PipeAnchor {
     aim(g, center(p, 0.));
     let before = pipes(g);
     let preview = g.industry().unwrap().preview.unwrap();
+    assert!(
+        g.block_hint().is_none(),
+        "block guide overlapped a device preview"
+    );
     assert_eq!((preview.device.origin, preview.blocked), (p, None));
     assert_eq!(click(g, Button::Right).dispatch, Some(Ok(())));
     wait(g, |g| {
@@ -166,6 +170,7 @@ fn begin(g: &mut Controller, p: Cell, expected: PipeAnchor) {
     assert_eq!(route.target.unwrap().key, expected);
     assert_eq!(click(g, Button::Right).dispatch, Some(Ok(())));
     let pending = g.industry().unwrap().route.pending.unwrap();
+    assert!(g.block_hint().is_none());
     assert_eq!(pending.operation, Operation::Begin);
     assert_eq!(
         click(g, Button::Right).dispatch,

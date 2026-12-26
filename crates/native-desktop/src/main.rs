@@ -359,7 +359,12 @@ impl App {
         if let Some(gpu) = &mut self.gpu {
             gpu.set_weather(weather.as_ref());
         }
-        self.ground.sample(&mut self.controls.game, now, elapsed);
+        self.ground.sample(
+            &mut self.controls.game,
+            now,
+            elapsed,
+            self.controls.ui.file.values.motion,
+        );
         let f = self.controls.game.frame();
         if self.error.is_none() {
             let gpu = self.gpu.as_mut().context("Missing graphics device")?;

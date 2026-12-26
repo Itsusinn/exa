@@ -132,3 +132,31 @@ fn confirmed_contacts_select_motion_and_an_inactive_view_suppresses_feedback() {
     add(&mut a);
     assert_eq!(a.particle_count(), 0);
 }
+
+#[cfg(feature = "gpu")]
+#[test]
+fn reduced_motion_discards_existing_and_new_bursts_but_keeps_the_static_guide() {
+    let mut a = published();
+    spawn(&mut a);
+    let aim = Some(exa_native_client::industry::BlockHint {
+        block: exa_protocol::STONE,
+        ..Default::default()
+    });
+    a.interactions(
+        cam(),
+        aim,
+        Feedback {
+            contact: Some(Contact::Mine {
+                cell: [0; 3],
+                item: "exa:stone".into(),
+            }),
+            hurt: false,
+        },
+        false,
+    );
+    assert_eq!(a.aim, aim);
+    assert_eq!(a.particle_count(), 0);
+    a.clear();
+    a.interactions(cam(), aim, Feedback::default(), true);
+    assert!(a.aim.is_none() && a.particle_count() == 0);
+}

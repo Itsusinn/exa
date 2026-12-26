@@ -52,8 +52,14 @@ impl GroundScene {
     }
 
     /// Consume each action once, even on frames without a drawable surface.
-    pub fn sample(&mut self, game: &mut exa_native_client::Controller, now: Instant, elapsed: f32) {
-        let gesture = game.take_gesture();
+    pub fn sample(
+        &mut self,
+        game: &mut exa_native_client::Controller,
+        now: Instant,
+        elapsed: f32,
+        motion: bool,
+    ) {
+        let gesture = game.take_gesture().filter(|_| motion);
         let feedback = game.take_feedback();
         let captured = game.capture() == exa_native_client::input::Capture::Captured;
         let f = game.render();
@@ -61,7 +67,8 @@ impl GroundScene {
         if let Some(camera) = game.camera() {
             self.actors
                 .update_view(&f, camera.eye, elapsed, captured, gesture);
-            self.actors.feedback(camera, feedback);
+            self.actors
+                .interactions(camera, game.block_hint(), feedback, motion);
         } else {
             self.actors.clear();
         }

@@ -10,7 +10,7 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-pub use blocks::BlockHint;
+pub use blocks::{narrow_pit, BlockHint, Blocked, Placement};
 pub use exa_client::presentation::{equipment_ports, process_capacity_m3};
 pub(super) use route::State;
 pub use route::{Anchor, Operation, Receipt, Request, Route};
@@ -140,6 +140,7 @@ impl Build<'_> {
 impl Host {
     pub(crate) fn block_hint(&self, view: View) -> Option<BlockHint> {
         if !self.building_allowed()
+            || self.session.selected_equipment().is_some()
             || self.session.pipe_mode()
             || self.session.pipe_pending().is_some()
         {

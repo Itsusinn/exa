@@ -43,7 +43,8 @@ impl Run {
 
 impl Trace {
     pub(super) fn sample(&mut self, c: &mut Controls, now: Instant, delta: f32) -> Result<()> {
-        self.scene.sample(&mut c.game, now, delta);
+        self.scene
+            .sample(&mut c.game, now, delta, c.ui.file.values.motion);
         let f = c.game.frame();
         let w = f.world;
         let ground = self.scene.projection();

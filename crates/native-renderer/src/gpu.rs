@@ -486,7 +486,7 @@ impl Renderer {
         pass.set_bind_group(0, &pipes.camera, &[]);
         if objects.is_some_and(|o| o.actors) {
             self.figures
-                .draw_particles(&mut pass, &pipes.particles, &mut draws);
+                .draw_particles(&mut pass, &pipes.particles, &pipes.guides, &mut draws);
         }
         if !water.is_empty() {
             let uncached;

@@ -9,6 +9,37 @@ pub use exa_simulation::equipment::{
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
 
+/// A clear ray can still miss a vehicle corner or a resident's reserved standing cell.
+pub fn frontier_occupies(model: &Client3d, cell: [i32; 3], block: u8) -> bool {
+    use exa_simulation::{equipment::CollisionBox, targeting::resident::actor_bounds};
+    let Some(scene) = model.online().and_then(|o| o.scene()) else {
+        return false;
+    };
+    let obstacles = scene.obstacles();
+    if obstacles.residents.iter().any(|&feet| {
+        let bounds = actor_bounds(feet);
+        cell[1].abs_diff(feet[1].floor() as i32) <= 1
+            && [0, 2].into_iter().all(|i| {
+                (bounds.min[i].floor() as i32..=bounds.max[i].floor() as i32).contains(&cell[i])
+            })
+    }) {
+        return true;
+    }
+    obstacles.vehicles.boxes().iter().any(|vehicle| {
+        if let Some(parts) = block_parts(block) {
+            parts.iter().any(|part| {
+                let (min, max) = part.bounds_at(cell);
+                vehicle.overlaps(&CollisionBox { min, max })
+            })
+        } else {
+            vehicle.overlaps(&CollisionBox {
+                min: cell.map(|n| n as f32),
+                max: cell.map(|n| (n + 1) as f32),
+            })
+        }
+    })
+}
+
 /// Local captions are keyed by stable IDs. Keep server names for receipt matching
 /// and server definitions for quantities, effects, durability and measurements.
 pub fn item_name<'a>(model: &'a Client3d, id: &'a str) -> &'a str {

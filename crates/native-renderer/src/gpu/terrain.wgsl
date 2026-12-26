@@ -89,7 +89,7 @@ fn corner(bits: u32, shift: u32) -> f32 {
     }
     let diffuse = max(0.0, dot(v.normal, normalize(camera.toward.xyz)));
     let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y) * indirect(v.ray,v.normal,camera.eye.xyz);
-    let light = ambient + camera.direct.xyz * diffuse * sunlight(v.ray,v.normal);
+    let light = ambient + eye_light(v.ray, v.normal, ambient) + camera.direct.xyz * diffuse * sunlight(v.ray,v.normal);
     let diffuse_color = base * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
     return shaded(horizon(diffuse_color * light, v.ray), diffuse_color * ambient);
 }

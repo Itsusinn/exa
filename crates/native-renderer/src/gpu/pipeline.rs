@@ -22,6 +22,7 @@ pub(super) struct Pipelines {
     roofs: w::Buffer,
     pub actors: w::RenderPipeline,
     pub particles: w::RenderPipeline,
+    pub guides: w::RenderPipeline,
     pub solid: w::RenderPipeline,
     pub photo: w::RenderPipeline,
     pub optical: w::RenderPipeline,
@@ -53,6 +54,8 @@ impl Pipelines {
                     include_str!("camera.wgsl"),
                     "\n",
                     include_str!("terrain.wgsl"),
+                    "\n",
+                    include_str!("guides.wgsl"),
                     "\n",
                     include_str!("sky.wgsl"),
                     "\n",
@@ -137,9 +140,11 @@ impl Pipelines {
         let pipeline = |entry: &str| {
             let sky = entry == "sky";
             let precipitation = entry == "precipitation";
-            let transparent = entry == "optical" || precipitation;
+            let guide = entry == "guide";
+            let transparent = entry == "optical" || precipitation || guide;
             let foliage = entry == "foliage";
-            let terrain = !sky && !precipitation && !foliage;
+            let terrain = !sky && !precipitation && !foliage && !guide;
+            let boxes = super::actors::buffers(true);
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(if entry == "photo" {
@@ -153,6 +158,8 @@ impl Pipelines {
                     module: &shader,
                     entry_point: Some(if sky {
                         "background"
+                    } else if guide {
+                        "guide_vertex"
                     } else if precipitation {
                         "drop_vertex"
                     } else if foliage {
@@ -163,6 +170,8 @@ impl Pipelines {
                     compilation_options: Default::default(),
                     buffers: if terrain {
                         &TERRAIN
+                    } else if guide {
+                        &boxes
                     } else if foliage {
                         &super::foliage::BUFFERS
                     } else {
@@ -206,6 +215,7 @@ impl Pipelines {
             roofs,
             actors: super::actors::pipeline(device, format, &layout, false, count),
             particles: super::actors::pipeline(device, format, &layout, true, count),
+            guides: pipeline("guide"),
             solid: pipeline("solid"),
             photo: pipeline("photo"),
             optical: pipeline("optical"),

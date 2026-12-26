@@ -299,7 +299,12 @@ fn narrow_shortcuts_keep_full_names_and_cost() {
     });
     d.block = Some(exa_native_client::industry::BlockHint {
         collect: Some(exa_protocol::BIRCH_WOOD),
-        place: Some(exa_protocol::BIRCH_LEAVES),
+        place: Some(exa_native_client::industry::Placement {
+            cell: [0; 3],
+            block: exa_protocol::BIRCH_LEAVES,
+            blocked: None,
+        }),
+        ..Default::default()
     });
     for dpi in [1., 1.25] {
         d.dpi = dpi;
@@ -460,4 +465,41 @@ fn clock_uses_projected_precipitation_and_never_infers_it_from_temperature() {
         };
         assert!(readings::heading(&f, Some(w)).ends_with(expected));
     }
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires Vulkan, CJK fonts and a fresh EXA_HOST_TEST_DIR"]
+fn pit_and_blocked_cost() -> anyhow::Result<()> {
+    let mut probe = pollster::block_on(crate::painter::Probe::isolated("pit"))?;
+    let mut d = pit_driver();
+    d.ctx = Context::default();
+    theme::style(&d.ctx);
+    theme::fonts::install_for_test(&d.ctx)?;
+    d.settings.scale = UiScale::Percent125;
+    for (name, pixels) in [("narrow", [430, 370]), ("wide", [1280, 800])] {
+        d.pixels = pixels;
+        let mut frame = FullOutput::default();
+        let _ = d.layout(vec![], None, |out| {
+            for text in [
+                "右键垫脚",
+                "挖台阶",
+                "角色挡住了位置",
+                "左键采集石块",
+                "石块 ×1 暂不可放",
+                "自己挡住",
+            ] {
+                visible(out, text);
+            }
+            frame = out.clone();
+        });
+        probe.capture(
+            &d.ctx,
+            &mut frame,
+            name,
+            pixels,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )?;
+    }
+    Ok(())
 }

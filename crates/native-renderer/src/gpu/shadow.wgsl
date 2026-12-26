@@ -14,6 +14,18 @@ fn overlay(rgb: vec3f, opacity: f32) -> Shaded {
     return Shaded(vec4f(rgb, opacity), vec4f(0., 0., 0., opacity));
 }
 
+// A soft eye light reaches only visible nearby surfaces. Keep open daylight
+// unchanged and exclude this local contribution from sky probes and screen AO.
+fn eye_light(ray: vec3f, normal: vec3f, sky: vec3f) -> vec3f {
+    let range = dot(ray, ray);
+    if range >= 20.25 || sky.g >= 0.38 { return vec3f(0.); }
+    let meters = sqrt(max(0.0001, range));
+    let falloff = 1. - smoothstep(0.65, 4.5, meters);
+    let shade = 1. - smoothstep(0.025, 0.38, sky.g);
+    let facing = 0.34 + 0.66 * saturate(dot(normal, -ray) / meters);
+    return vec3f(0.62, 0.55, 0.46) * (shade * facing * falloff);
+}
+
 // Positions and normals are in world axes, relative to the current camera.
 struct Shadows {
     clip: array<mat4x4f,4>,

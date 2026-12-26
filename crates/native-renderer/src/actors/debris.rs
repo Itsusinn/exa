@@ -135,6 +135,22 @@ impl Debris {
 }
 
 impl Actors {
+    /// Publish only this frame's aim. Consume confirmations even if motion was disabled mid-burst.
+    pub fn interactions(
+        &mut self,
+        camera: Camera,
+        aim: Option<exa_native_client::industry::BlockHint>,
+        feedback: Feedback,
+        motion: bool,
+    ) {
+        self.aim = aim.filter(|_| self.hand_visible());
+        if motion {
+            self.feedback(camera, feedback);
+        } else {
+            self.debris.reset();
+        }
+    }
+
     /// Supply observations once, after updating the camera and actor publication.
     pub fn feedback(&mut self, camera: Camera, feedback: Feedback) {
         if !self.hand_visible() {

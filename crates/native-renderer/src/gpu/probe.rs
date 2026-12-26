@@ -115,6 +115,18 @@ pub(crate) fn roaming(renderer: &mut Renderer, out: &Path) -> Result<super::Cont
     Ok(game)
 }
 
+pub(crate) fn settle_light(r: &mut Renderer, camera: super::Camera) -> Result<()> {
+    let volume = r.indirect.as_mut().context("missing probe volume")?;
+    for _ in 0..40 {
+        let mut encoder = r.device.create_command_encoder(&Default::default());
+        volume.encode(&r.queue, &mut encoder, camera.eye.into(), &r.lighting.light);
+        ensure!(r.queue.submit([encoder.finish()]).is_some());
+    }
+    let (stats, _) = r.diffuse(true);
+    ensure!(stats.active && stats.blend == 1.);
+    r.faults.check()
+}
+
 pub(super) fn settle(
     r: &mut Renderer,
     cam: super::Camera,

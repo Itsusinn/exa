@@ -15,6 +15,9 @@ use exa_native_client::controller::Camera;
 use std::{collections::BTreeMap, ops::Range};
 use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
 
+// The largest oriented template has six boxes. Reserve space for a target and its neighbor.
+const CAPACITY: usize = LIMIT + 2 * 6;
+
 type Vertex = [f32; 9];
 type Row = [[f32; 4]; 3];
 
@@ -156,6 +159,7 @@ pub(super) struct Figures {
     packed: Vec<Row>,
     particles: w::Buffer,
     visible: u32,
+    guides: u32,
     cube: Part,
     counts: Counts,
 }
@@ -204,7 +208,7 @@ impl Figures {
         let cube = parts.pop().expect("particle mesh");
         let particles = device.create_buffer(&w::BufferDescriptor {
             label: Some("action particles"),
-            size: (LIMIT * 64) as u64,
+            size: (CAPACITY * 64) as u64,
             mapped_at_creation: false,
             usage: B::VERTEX | B::COPY_DST,
         });
@@ -230,6 +234,7 @@ impl Figures {
             particles,
             cube,
             visible: 0,
+            guides: 0,
             counts: Counts::default(),
         }
     }
@@ -246,6 +251,7 @@ impl Figures {
         }
         self.packed.clear();
         self.visible = 0;
+        self.guides = 0;
         self.counts = Counts::default();
         self.fleet = FleetDraws::default();
     }
@@ -283,8 +289,8 @@ impl Figures {
         cascade: Option<super::shadow::Cascade>,
     ) -> Result<()> {
         self.clear_rows();
-        if scene.particle_count() > 0 {
-            let mut rows = [[[0.; 4]; 4]; LIMIT];
+        if scene.particle_count() > 0 || scene.aim.is_some() {
+            let mut rows = [[[0.; 4]; 4]; CAPACITY];
             scene.visit_particles(p, |matrix, color| {
                 rows[self.visible as usize] = [
                     matrix.row(0).to_array(),
@@ -294,12 +300,12 @@ impl Figures {
                 ];
                 self.visible += 1;
             });
-            if self.visible > 0 {
-                queue.write_buffer(
-                    &self.particles,
-                    0,
-                    bytemuck::cast_slice(&rows[..self.visible as usize]),
-                );
+            if let Some(aim) = scene.aim {
+                self.guides = guides(aim, p.eye, &mut rows[self.visible as usize..]);
+            }
+            let total = (self.visible + self.guides) as usize;
+            if total > 0 {
+                queue.write_buffer(&self.particles, 0, bytemuck::cast_slice(&rows[..total]));
             }
         }
         (self.counts, self.fleet) = self.gather(scene, p.eye, |b| p.intersects(b));
@@ -433,18 +439,67 @@ impl Figures {
         &self,
         pass: &mut w::RenderPass<'_>,
         pipeline: &w::RenderPipeline,
+        guides: &w::RenderPipeline,
         draws: &mut Draws,
     ) {
-        if self.visible == 0 {
+        if self.visible + self.guides == 0 {
             return;
         }
-        pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_vertex_buffer(1, self.particles.slice(..));
         pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint16);
-        pass.draw_indexed(self.cube.indices.clone(), self.cube.base, 0..self.visible);
+        if self.guides > 0 {
+            pass.set_pipeline(guides);
+            pass.draw_indexed(
+                self.cube.indices.clone(),
+                self.cube.base,
+                self.visible..self.visible + self.guides,
+            );
+        }
+        if self.visible > 0 {
+            pass.set_pipeline(pipeline);
+            pass.draw_indexed(self.cube.indices.clone(), self.cube.base, 0..self.visible);
+        }
         draws.particles = self.visible as usize;
     }
+}
+
+// Reuse the particle cube and the tail of its instance buffer. Keep the cell offset
+// camera-relative before adding fractional parts, including near the coordinate limit.
+fn guides(
+    aim: exa_native_client::industry::BlockHint,
+    eye: glam::Vec3,
+    rows: &mut [[[f32; 4]; 4]],
+) -> u32 {
+    use glam::Vec3;
+    let mut count = 0;
+    let mut append = |cell: [i32; 3], block, kind: f32| {
+        let origin = Vec3::from(cell.map(|n| n as f32)) - eye;
+        let mut emit = |low: Vec3, high: Vec3| {
+            let size = high - low;
+            let center = origin + (low + high) * 0.5;
+            let inside = center.abs().cmple(size * 0.5).all();
+            rows[count] = [
+                [size.x, 0., 0., center.x],
+                [0., size.y, 0., center.y],
+                [0., 0., size.z, center.z],
+                [kind, f32::from(inside), 0., 0.],
+            ];
+            count += 1;
+        };
+        if let Some(parts) = exa_protocol::block_parts(block) {
+            for part in parts {
+                emit(part.min.into(), part.max.into());
+            }
+        } else {
+            emit(Vec3::ZERO, Vec3::ONE);
+        }
+    };
+    append(aim.cell, aim.block, 0.);
+    if let Some(p) = aim.place {
+        append(p.cell, p.block, if p.blocked.is_some() { -1. } else { 1. });
+    }
+    count as u32
 }
 
 pub struct WorldView<'a> {
@@ -532,5 +587,39 @@ impl Renderer {
             self.faults.check()?;
         }
         Ok(draws)
+    }
+}
+
+#[test]
+fn oriented_guide_parts_fit_alongside_a_full_particle_pool() {
+    use exa_native_client::industry::{BlockHint, Placement};
+    use exa_protocol::{block_parts, valid_block};
+    let eye = glam::vec3(-32767.5, 1.5, 4.5);
+    let mut rows = [[[0.; 4]; 4]; CAPACITY - LIMIT];
+    for block in (0..=u8::MAX).filter(|&b| valid_block(b)) {
+        let Some(parts) = block_parts(block) else {
+            continue;
+        };
+        let aim = BlockHint {
+            cell: [-32768, 1, 1],
+            block,
+            collect: None,
+            place: Some(Placement {
+                cell: [-32768, 1, 2],
+                block,
+                blocked: None,
+            }),
+        };
+        assert_eq!(guides(aim, eye, &mut rows) as usize, 2 * parts.len());
+        for (part, row) in parts.iter().zip(&rows[parts.len()..]) {
+            for (axis, offset) in [-0.5, -0.5, -2.5].into_iter().enumerate() {
+                assert_eq!(row[axis][axis], part.max[axis] - part.min[axis]);
+                assert_eq!(
+                    row[axis][3],
+                    offset + (part.min[axis] + part.max[axis]) * 0.5
+                );
+            }
+            assert_eq!(row[3][0], 1.);
+        }
     }
 }

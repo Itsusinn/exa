@@ -41,13 +41,15 @@ fn shade(point: vec3f, normal: vec3f, color: vec3f, a: vec4f, b: vec4f, c: vec4f
     let n = normalize(vec3f(dot(cross(b.xyz, c.xyz), normal),
         dot(cross(c.xyz, a.xyz), normal), dot(cross(a.xyz, b.xyz), normal)));
     let sun = normalize(camera.toward.xyz);
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y);
     let direct = camera.direct.xyz * max(0.0, dot(n, sun));
-    return Surface(camera.clip * vec4f(relative, 1), color * ambient, opacity,color * direct,relative,n);
+    return Surface(camera.clip * vec4f(relative, 1), color, opacity, color * direct, relative, n);
 }
 
 @fragment fn fragment(v: Surface) -> Shaded {
-    let ambient = v.rgb * indirect(v.ray,v.normal,camera.eye.xyz);
-    let rgb = ambient + v.direct * sunlight(v.ray,v.normal);
+    let probe = indirect(v.ray,v.normal,camera.eye.xyz);
+    let fill = camera.fill.xyz * (0.77 + 0.23 * v.normal.y);
+    let ambient = v.rgb * fill * probe;
+    let local = v.rgb * eye_light(v.ray, v.normal, fill * probe);
+    let rgb = ambient + local + v.direct * sunlight(v.ray,v.normal);
     return Shaded(vec4f(rgb, v.opacity), vec4f(select(vec3f(0.), ambient, v.opacity == 1.), v.opacity));
 }

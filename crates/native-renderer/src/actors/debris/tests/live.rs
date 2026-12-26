@@ -55,7 +55,8 @@ impl Trial {
                 self.game.capture() == Capture::Captured,
                 gesture,
             );
-            self.actors.feedback(cam, feedback);
+            self.actors
+                .interactions(cam, self.game.block_hint(), feedback, true);
         }
         self.clock += f64::from(dt);
         self.ground.update(&f.render());
@@ -283,8 +284,7 @@ impl Trial {
     }
 }
 
-fn trial(name: &str) -> Result<()> {
-    let (mut renderer, out) = probe::open("EXA_M9D_DIR", name)?;
+fn trial(mut renderer: Renderer, out: PathBuf, play: fn(&mut Trial) -> Result<()>) -> Result<()> {
     ensure!(renderer.install_materials(&Maps::load()?)?);
     let reader = probe::Reader::new(&renderer);
     let start =
@@ -309,7 +309,7 @@ fn trial(name: &str) -> Result<()> {
         out,
         clock: 0.,
     };
-    let result = t.play();
+    let result = play(&mut t);
     t.stop()?;
     result
 }
@@ -317,5 +317,186 @@ fn trial(name: &str) -> Result<()> {
 #[test]
 #[ignore = "isolated local TLS sandbox and exclusive Vulkan readback"]
 fn articulated() -> Result<()> {
-    trial("articulated")
+    let (r, out) = probe::open("EXA_M9D_DIR", "articulated")?;
+    trial(r, out, Trial::play)
+}
+
+#[test]
+#[ignore = "isolated local TLS world and Vulkan readback in a fresh EXA_AIM_DIR"]
+fn block_guides() -> Result<()> {
+    let (r, out) = probe::open_images("EXA_AIM_DIR", "guides")?;
+    trial(r, out, Trial::excavate)
+}
+
+impl Trial {
+    fn compare_aim(&mut self, name: &str) -> Result<()> {
+        let image = self.shot(name, 0)?;
+        let aim = self.actors.aim.take().context("missing guide")?;
+        let base = self.shot(&format!("{name}-base"), 0)?;
+        if aim.place.is_none() {
+            let mut buried = aim;
+            buried.cell[1] -= 2;
+            self.actors.aim = Some(buried);
+            ensure!(
+                self.shot("occluded", 0)? == base,
+                "buried outline visible through terrain"
+            );
+        }
+        self.actors.aim = Some(aim);
+        let plane = base.len() / 2;
+        let center = (SIZE[1] / 2 * SIZE[0] + SIZE[0] / 2) as usize * 4;
+        ensure!(
+            base[plane + center..plane + center + 4] != [0; 4],
+            "missing surface depth"
+        );
+        ensure!(base[plane..] == image[plane..], "guide changed scene depth");
+        if name == "pit-blocked" {
+            let light = base[center..center + 3].iter().copied().max().unwrap();
+            ensure!((25..150).contains(&light), "pit floor brightness {light}");
+        }
+        let mut changed = 0;
+        let mut colored = 0;
+        for (a, b) in image[..plane]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(base[..plane].as_chunks::<4>().0)
+        {
+            if (0..3).any(|i| a[i].abs_diff(b[i]) > 8) {
+                changed += 1;
+                if let Some(p) = aim.place {
+                    let (high, low) = if p.blocked.is_some() { (0, 1) } else { (1, 0) };
+                    colored += usize::from(a[high].saturating_sub(a[low]) > 40);
+                }
+            }
+        }
+        eprintln!("{name}: {aim:?}, changed {changed}, colored {colored}");
+        ensure!(changed > 500 && (aim.place.is_none() || colored > 500));
+        Ok(())
+    }
+
+    fn excavate(&mut self) -> Result<()> {
+        use exa_native_client::{
+            industry::{narrow_pit, Blocked},
+            settings::Shadow,
+            weather::{Sky, Weather},
+        };
+        quiet(self.game.focus(true))?;
+        quiet(self.game.menu_presented())?;
+        quiet(self.game.menu_presented())?;
+        self.renderer.set_sky(Sky::default());
+        self.wait("enter", |f| f.world.ready && f.world.inventory.is_empty())?;
+        ensure!(self.game.block_hint().is_none());
+        self.click(Button::Left, false)?;
+        let [x, y, z] = self.game.frame().world.body.position;
+        self.aim(v(x + 1., y - 0.5, z))?;
+        self.step(0., 0.)?;
+        self.compare_aim("surface")?;
+        self.aim(v(x, y - 1., z))?;
+        let mut mined = 0;
+        for revision in 1..=10 {
+            self.step(0., 0.)?;
+            let cell = self.game.block_hint().context("no floor")?.cell;
+            eprintln!(
+                "floor {cell:?}, feet {:?}",
+                self.game.frame().world.body.position
+            );
+            self.click(Button::Left, true)?;
+            self.wait("excavate", |f| {
+                f.world.inventory.revision == revision && f.world.terrain.get(cell) == AIR
+            })?;
+            if revision == 5 {
+                self.check_burst("mine-stone", 9, 0.13)?;
+            }
+            self.cooldown()?;
+            for _ in 0..16 {
+                self.step(1. / 30., 1. / 30.)?;
+                thread::sleep(Duration::from_millis(33));
+            }
+            self.wait("land", |f| {
+                f.world.body.grounded && f.world.body.position[1] < cell[1] as f32 + 0.1
+            })?;
+            if revision == 1 {
+                self.aim(v(x + 2.5, y - 0.15, z - 0.5))?;
+                self.step(0., 0.)?;
+                ensure!(self
+                    .actors
+                    .aim
+                    .and_then(|a| a.place)
+                    .is_some_and(|p| p.blocked.is_none()));
+                self.compare_aim("surface-place")?;
+                self.aim(v(x, y - 3., z))?;
+            }
+            let m = self.game.frame().world;
+            mined = revision;
+            if revision >= 5 && narrow_pit(m) {
+                break;
+            }
+        }
+        ensure!(narrow_pit(self.game.frame().world));
+        ensure!(
+            self.game
+                .block_hint()
+                .and_then(|a| a.place)
+                .context("no placement")?
+                .blocked
+                == Some(Blocked::SelfCollision)
+        );
+        self.renderer.set_sky(Sky::from(Weather {
+            seconds: 72000.,
+            cloud: 0.,
+            wind: 0.,
+            rain: 0.,
+            snow: 0.,
+            wetness: 0.,
+        }));
+        self.renderer.set_shadows(Some(Shadow::High))?;
+        self.renderer.set_indirect(true)?;
+        self.step(0., 0.)?;
+        probe::settle_light(
+            &mut self.renderer,
+            self.game.camera().context("missing camera")?,
+        )?;
+        self.compare_aim("pit-blocked")?;
+        self.click(Button::Right, true)?;
+        self.wait("rejected", |f| f.world.container_error.contains("身体内"))?;
+        ensure!(
+            self.game.frame().world.inventory.revision == mined
+                && self.actors.particle_count() == 0
+        );
+        for edge in [Edge::Press, Edge::Release] {
+            quiet(self.game.event(
+                Event::Key {
+                    physical: Key::Space,
+                    logical: Key::Space,
+                    edge,
+                    modifiers: Default::default(),
+                },
+                false,
+            ))?;
+            self.step(1. / 30., 1. / 30.)?;
+        }
+        // Let the authority advance beyond the first locally clear prediction.
+        for tick in 0..12 {
+            thread::sleep(Duration::from_millis(33));
+            self.step(1. / 30., 1. / 30.)?;
+            if tick >= 7
+                && self
+                    .game
+                    .block_hint()
+                    .and_then(|a| a.place)
+                    .is_some_and(|p| p.blocked.is_none())
+            {
+                // Queue the edit before synchronous readback. Encode the same published frame.
+                self.click(Button::Right, true)?;
+                self.compare_aim("pit-jump")?;
+                self.wait("placed", |f| f.world.inventory.revision == mined + 1)?;
+                quiet(self.game.focus(false))?;
+                self.step(0., 0.)?;
+                ensure!(self.actors.aim.is_none() && self.actors.particle_count() == 0);
+                return Ok(());
+            }
+        }
+        anyhow::bail!("jump never cleared the target cell")
+    }
 }

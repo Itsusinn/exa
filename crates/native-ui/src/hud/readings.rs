@@ -170,7 +170,7 @@ fn remedy(text: &str) -> &str {
         "当前物品不是可放置方块。" => "当前物品无法放置 · 按 1–9 选择方块",
         "物品已变化。" => "物品已变化 · 重新选中食物或饮用水",
         "放置位置被占用或超出世界边界。" => "位置被占用或越界 · 换一个空位",
-        "不能在玩家或角色身体内放置方块。" => "角色挡住了位置 · 退后或换个空位",
+        "不能在玩家或角色身体内放置方块。" => "角色挡住了位置 · 跳起垫脚或换个空位",
         "请先取空容器再破坏。" => "容器非空 · 按 E 打开，取空后再拆",
         "物品栏已满，无法收取方块。" | "背包空间不足。" => {
             "背包空间不足 · 按 Tab 整理后重试"
@@ -265,11 +265,20 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
         .and_then(|b| b.collect)
         .and_then(name)
         .map(|item| format!("左键采集{item}"));
-    let place = view
-        .block
-        .and_then(|b| b.place)
-        .and_then(name)
-        .map(|item| format!("右键放置{item}（消耗 1）"));
+    let place = view.block.and_then(|b| b.place).and_then(|p| {
+        use exa_native_client::industry::Blocked;
+        let item = name(p.block)?;
+        let Some(reason) = p.blocked else {
+            return Some(format!("右键放置{item}（消耗 1）"));
+        };
+        let cause = match reason {
+            Blocked::SelfCollision => "自己挡住",
+            Blocked::Actor => "角色或车辆挡住",
+            Blocked::Drop => "先按 G 拾取",
+            Blocked::Occupied => "位置被占用",
+        };
+        Some(format!("{item} ×1 暂不可放 · {cause}"))
+    });
     let survival = m
         .survival
         .as_ref()

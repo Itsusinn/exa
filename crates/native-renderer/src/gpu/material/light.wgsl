@@ -56,7 +56,8 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     }
     let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y) * indirect(v.ray,n,camera.eye.xyz);
     let rgb = illuminate(m,normalize(-v.ray),normalize(camera.toward.xyz),camera.direct.xyz * sunlight(v.ray,n),ambient);
-    var result = shaded(horizon(rgb, v.ray), ambient * m.albedo * (1. - m.metal) * m.ao);
+    let local_light = eye_light(v.ray, m.normal, ambient) * m.albedo * m.ao;
+    var result = shaded(horizon(rgb + local_light, v.ray), ambient * m.albedo * (1. - m.metal) * m.ao);
     // Store inverse specular weight. Alpha-over drops the weight under transparent layers.
     let nv = clamp(dot(m.normal, normalize(-v.ray)),0.01,1.);
     let base = mix(m.f0, dot(m.albedo,vec3f(0.2126,0.7152,0.0722)),m.metal);

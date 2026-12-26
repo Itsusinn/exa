@@ -101,6 +101,7 @@ pub struct Hud {
     journal: Journal,
     feedback: Feedback,
     goals: goals::Goals,
+    pit_until: Option<f64>,
     regions: Vec<Rect>,
     // Isolate press, release and scroll state across lives or focus changes in one egui context.
     epoch: u64,
@@ -222,6 +223,7 @@ impl Hud {
             let close = self.journal.open && owner.is_some();
             self.forget_edit(ctx);
             *self = Self {
+                pit_until: (self.owner == owner).then_some(self.pit_until).flatten(),
                 // Focus and panel changes discard input, but keep this character's progress.
                 goals: if self.owner == owner {
                     std::mem::take(&mut self.goals)

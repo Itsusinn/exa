@@ -4,12 +4,72 @@ use exa_client::{
     presentation::{overlaps_block, InteractionObstacles},
     session::Model,
 };
-use exa_protocol::{container_block, placed_block, AIR, HOTBAR_SLOTS};
+use exa_protocol::{
+    block_parts, container_block, placed_block, valid_block, AIR, HOTBAR_SLOTS, WATER,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    Occupied,
+    SelfCollision,
+    Actor,
+    Drop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub cell: [i32; 3],
+    /// The world orientation, including furniture and partial road steps.
+    pub block: u8,
+    pub blocked: Option<Blocked>,
+}
+
+fn obstruction(m: &Model, cell: [i32; 3], block: u8) -> Option<Blocked> {
+    if cell[1] <= 0
+        || m.terrain.get(cell) != AIR
+        || m.terrain.equipment.at_cell(cell).next().is_some()
+    {
+        return Some(Blocked::Occupied);
+    }
+    if overlaps_block(m.body.position, cell, block) {
+        return Some(Blocked::SelfCollision);
+    }
+    if m.actors
+        .iter()
+        .any(|a| a.hp > 0 && a.id != m.player_id && overlaps_block(a.position, cell, block))
+        || exa_client::presentation::frontier_occupies(m, cell, block)
+    {
+        return Some(Blocked::Actor);
+    }
+    m.ground_items()
+        .iter()
+        .any(|d| d.position.map(|v| v.floor() as i32) == cell)
+        .then_some(Blocked::Drop)
+}
+
+/// Require a known floor, four two-block walls and standing room. Never infer walls from missing chunks.
+pub fn narrow_pit(m: &Model) -> bool {
+    let [x, y, z] = m.body.position.map(|v| v.floor() as i32);
+    let full = |cell| {
+        let b = m.terrain.get(cell);
+        valid_block(b) && !matches!(b, AIR | WATER) && block_parts(b).is_none()
+    };
+    m.body.grounded
+        && full([x, y - 1, z])
+        && [y, y + 1].into_iter().all(|h| {
+            m.terrain.get([x, h, z]) == AIR
+                && [[x - 1, h, z], [x + 1, h, z], [x, h, z - 1], [x, h, z + 1]]
+                    .into_iter()
+                    .all(full)
+        })
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockHint {
+    pub cell: [i32; 3],
+    pub block: u8,
     pub collect: Option<u8>,
-    pub place: Option<u8>,
+    pub place: Option<Placement>,
 }
 
 impl BlockHint {
@@ -49,23 +109,21 @@ impl BlockHint {
             .and_then(Option::as_ref)
             .filter(|s| slot < HOTBAR_SLOTS && s.quantity > 0 && hit.normal != [0; 3])
             .and_then(|s| registry.item_block(&s.item_id))
-            .filter(|&held| {
+            .map(|held| {
                 let cell = std::array::from_fn(|i| hit.position[i] + hit.normal[i]);
-                let placed = placed_block(held, view.yaw);
-                // Unknown and out-of-bounds cells never read as air.
-                cell[1] > 0
-                    && m.terrain.get(cell) == AIR
-                    && m.terrain.equipment.at_cell(cell).next().is_none()
-                    && !overlaps_block(m.body.position, cell, placed)
-                    && !m.actors.iter().any(|a| {
-                        a.hp > 0 && a.id != m.player_id && overlaps_block(a.position, cell, placed)
-                    })
-                    && !m
-                        .ground_items()
-                        .iter()
-                        .any(|d| d.position.map(|v| v.floor() as i32) == cell)
+                let block = placed_block(held, view.yaw);
+                Placement {
+                    cell,
+                    block,
+                    blocked: obstruction(m, cell, block),
+                }
             });
-        Some(Self { collect, place })
+        Some(Self {
+            cell: hit.position,
+            block,
+            collect,
+            place,
+        })
     }
 }
 
@@ -106,8 +164,14 @@ mod tests {
         assert_eq!(
             hint(&m),
             BlockHint {
+                cell: CELL,
+                block: BIRCH_WOOD,
                 collect: Some(BIRCH_WOOD),
-                place: Some(PLANK)
+                place: Some(Placement {
+                    cell: [-3, 2, 8],
+                    block: PLANK,
+                    blocked: None
+                })
             }
         );
         m.inventory.selected = 1;
@@ -122,20 +186,26 @@ mod tests {
             instance: None,
             position: [-2.5, 2., 8.5],
         });
-        assert_eq!(hint(&m).place, None);
+        assert_eq!(hint(&m).place.unwrap().blocked, Some(Blocked::Drop));
         m.items.clear();
         m.terrain.set([-3, 2, 8], WATER);
-        assert_eq!(hint(&m).place, None);
+        assert_eq!(hint(&m).place.unwrap().blocked, Some(Blocked::Occupied));
         m.terrain.set([-3, 2, 9], STONE);
         assert_eq!(
             hint(&m),
             BlockHint {
+                cell: [-3, 2, 9],
+                block: STONE,
                 collect: Some(STONE),
-                place: None
+                place: Some(Placement {
+                    cell: [-3, 2, 10],
+                    block: PLANK,
+                    blocked: Some(Blocked::SelfCollision)
+                })
             }
         );
         m.terrain.set([-3, 2, 9], CHEST);
-        assert_eq!(hint(&m), BlockHint::default());
+        assert_eq!(hint(&m).collect, None);
     }
 
     #[test]
@@ -144,7 +214,7 @@ mod tests {
         let mut food = m.inventory.slots[0].clone().unwrap();
         food.item_id = RATION.into();
         m.inventory.slots.fill(Some(food));
-        assert_eq!(BlockHint::read(&m, AIM), Some(BlockHint::default()));
+        assert_eq!(BlockHint::read(&m, AIM).unwrap().collect, None);
         m.inventory.slots[1] = None;
         assert_eq!(BlockHint::read(&m, AIM).unwrap().collect, Some(BIRCH_WOOD));
         m.body.position[2] = 14.;
@@ -158,5 +228,77 @@ mod tests {
         assert_eq!(BlockHint::read(&m, down).unwrap().collect, None);
         m.terrain = exa_simulation::grid::Grid::unknown();
         assert_eq!(BlockHint::read(&m, AIM), None);
+    }
+
+    #[test]
+    fn placement_uses_rotated_parts_and_live_actors() {
+        use exa_protocol::{Actor3d, FurnitureFacing, FurnitureKind};
+        let mut m = sample();
+        m.inventory.slots[0].as_mut().unwrap().item_id = "exa:furniture/chair".into();
+        let view = View {
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: 0.,
+        };
+        m.terrain.set([-1, 2, 10], STONE);
+        let place = |m: &Model| BlockHint::read(m, view).unwrap().place.unwrap();
+        let p = place(&m);
+        assert_eq!(p.cell, [-2, 2, 10]);
+        assert_eq!(p.block, FurnitureKind::Chair.block(FurnitureFacing::NegX));
+        assert_eq!(p.blocked, None);
+        m.actors.push(Actor3d {
+            id: m.player_id + 1,
+            kind: 1,
+            position: [-1.5, 1., 10.5],
+            yaw: 0.,
+            hp: 10,
+            max_hp: 10,
+        });
+        assert_eq!(place(&m).blocked, Some(Blocked::Actor));
+        m.actors[0].hp = 0;
+        assert_eq!(place(&m), p);
+        assert_eq!(obstruction(&m, [0, 2, 10], STONE), Some(Blocked::Occupied));
+    }
+
+    #[test]
+    fn actual_jump_clears_the_floor_and_known_walls_trigger_escape_advice() {
+        let mut m = sample();
+        let down = View {
+            yaw: 0.,
+            pitch: -1.45,
+        };
+        m.body.grounded = true;
+        m.terrain.set([-3, 0, 10], STONE);
+        let hint = |m: &Model| BlockHint::read(m, down).unwrap().place.unwrap();
+        assert_eq!(hint(&m).blocked, Some(Blocked::SelfCollision));
+        assert!(!narrow_pit(&m));
+        for h in 1..=2 {
+            for cell in [[-4, h, 10], [-2, h, 10], [-3, h, 9], [-3, h, 11]] {
+                m.terrain.set(cell, STONE);
+            }
+        }
+        assert!(narrow_pit(&m));
+        m.terrain.set([-2, 2, 10], 255);
+        assert!(!narrow_pit(&m));
+        m.terrain.set([-2, 2, 10], STONE);
+        for tick in 0..10 {
+            exa_simulation::step_in_grid(
+                &mut m.body,
+                exa_protocol::PlayerInput {
+                    jump: tick == 0,
+                    ..Default::default()
+                },
+                &m.terrain,
+                &[],
+            );
+        }
+        assert!(!narrow_pit(&m));
+        assert_eq!(
+            hint(&m),
+            Placement {
+                cell: [-3, 1, 10],
+                block: PLANK,
+                blocked: None
+            }
+        );
     }
 }

@@ -230,7 +230,16 @@ impl Pass<'_, '_> {
             pitch = pitch.min((bar.top() - screen.center().y - 48. * unit) * 0.5);
         }
 
-        let invalid = captured && self.view.hint.as_ref().is_some_and(|h| h.invalid);
+        let invalid = captured
+            && self.view.hint.as_ref().map_or_else(
+                || {
+                    self.view
+                        .block
+                        .and_then(|b| b.place)
+                        .is_some_and(|p| p.blocked.is_some())
+                },
+                |h| h.invalid,
+            );
         let hint = if self.frame.seat_pending {
             "等待服务器确认座位…".into()
         } else if captured {
@@ -349,8 +358,25 @@ impl Pass<'_, '_> {
         let mut right = area;
         right.min.x += left + 6.;
         let urgent = self.frame.world.hp <= 30 || alerts.iter().any(|a| a.color == DANGER);
-        let lines = self.clock_and_goal(right.width(), urgent);
         let left_rows = if survival.is_some() { 2 } else { 1 };
+        // Reserve a separate row so even a rejection in the same frame keeps its full lifetime.
+        if !urgent
+            && self.view.capture == Capture::Captured
+            && self.view.hint.is_none()
+            && self.frame.connected
+            && !self.frame.demo
+            && !self.frame.seat_pending
+            && !vitals::driving(self.frame)
+            && self.hud.pit_until.is_none_or(|end| end > self.now)
+            && exa_native_client::industry::narrow_pit(self.frame.world)
+        {
+            self.hud.pit_until.get_or_insert(self.now + 8.);
+            status.push((
+                "困在坑里？选方块，Space 跳起后右键垫脚，或挖台阶".into(),
+                ACCENT,
+            ));
+        }
+        let lines = self.clock_and_goal(right.width(), urgent);
         let top_rows = lines.len().max(left_rows);
         let count = top_rows + alerts.len() + status.len() + usize::from(message.is_some());
         let pitch = ((area.height() * 0.5 - 14.) / count as f32).min(26.);

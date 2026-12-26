@@ -185,8 +185,8 @@ impl Driver {
                 self.labels.push('\n');
             }
         }
-        menu.full.textures_delta.clear();
         check(&menu.full);
+        menu.full.textures_delta.clear();
         menu.full.drop_without_applying_deltas();
         if let Some(ui) = out.ui {
             self.panel = ui.panel;
@@ -239,7 +239,12 @@ fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
     let mut d = Driver::new();
     d.block = Some(exa_native_client::industry::BlockHint {
         collect: Some(exa_protocol::BIRCH_WOOD),
-        place: Some(exa_protocol::PLANK),
+        place: Some(exa_native_client::industry::Placement {
+            cell: [0; 3],
+            block: exa_protocol::PLANK,
+            blocked: None,
+        }),
+        ..Default::default()
     });
     d.idle();
     assert!(d.labels.contains("首击不采集") && d.labels.contains("Esc 释放鼠标"));
@@ -1093,4 +1098,64 @@ fn hotbar_and_caption_use_the_same_local_name_until_the_caption_expires() {
         assert!(d.labels.lines().any(visible));
         assert!(!d.labels.contains(&caption));
     }
+}
+
+fn pit_driver() -> Driver {
+    use exa_native_client::industry::{BlockHint, Blocked, Placement};
+    use exa_protocol::{AIR, STONE};
+    let mut d = Driver::new();
+    d.world.body.position = [4.5, 2., 4.5];
+    d.world.body.grounded = true;
+    d.world.terrain.apply_chunk([0; 3], &[AIR; 4096]);
+    d.world.terrain.set([4, 1, 4], STONE);
+    for y in 2..=3 {
+        for cell in [[3, y, 4], [5, y, 4], [4, y, 3], [4, y, 5]] {
+            d.world.terrain.set(cell, STONE);
+        }
+    }
+    d.block = Some(BlockHint {
+        cell: [4, 1, 4],
+        block: STONE,
+        collect: Some(STONE),
+        place: Some(Placement {
+            cell: [4, 2, 4],
+            block: STONE,
+            blocked: Some(Blocked::SelfCollision),
+        }),
+    });
+    d.idle();
+    assert!(!d.labels.contains("挖台阶"));
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.world.container_error = "不能在玩家或角色身体内放置方块。".into();
+    d.world.inventory.slots[0] = Some(InventoryEntry {
+        item_id: "exa:stone".into(),
+        quantity: 3,
+        instance: None,
+    });
+    d
+}
+
+#[test]
+fn narrow_pit_tip_is_once_per_life_and_preserves_the_rejection() {
+    let mut d = pit_driver();
+    d.idle();
+    assert!(
+        d.labels.contains("挖台阶")
+            && d.labels.contains("角色挡住了位置")
+            && d.labels.contains("暂不可放"),
+        "{}",
+        d.labels
+    );
+    d.time += 9.;
+    d.idle();
+    assert!(!d.labels.contains("挖台阶"));
+    d.generation += 1;
+    d.world.hp = 20;
+    d.idle();
+    assert!(!d.labels.contains("挖台阶"));
+    d.world.hp = 100;
+    d.idle();
+    assert!(d.labels.contains("挖台阶"));
 }

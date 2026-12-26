@@ -80,12 +80,14 @@ pub struct Actors {
     fleet: HashMap<u64, fleet::Cart>,
     hand: hand::Hand,
     debris: debris::Debris,
+    pub(crate) aim: Option<exa_native_client::industry::BlockHint>,
     mark: bool,
 }
 
 impl Actors {
     pub fn clear(&mut self) {
         self.source = None;
+        self.aim = None;
         self.debris.reset();
         self.hand = hand::Hand::default();
         self.people.clear();
@@ -117,6 +119,7 @@ impl Actors {
         captured: bool,
         gesture: Option<exa_native_client::controller::Gesture>,
     ) {
+        self.aim = None;
         let eye = Vec3::from(eye);
         let Some(actors) = frame
             .actors
