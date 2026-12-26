@@ -1,36 +1,7 @@
 use super::*;
+use selection::StreamStep;
 
-// Recompute from the latest position and actual enqueues every tick. A
-// second teleport must not continue a previous destination's load plan.
-enum StreamStep {
-    Current,
-    Backpressured,
-    Unload(Vec<[i32; 2]>),
-    Load([i32; 2]),
-}
-
-impl player::Subscriptions {
-    fn stream_step(&self, wanted: &[[i32; 2]], budget: usize) -> StreamStep {
-        if budget == 0 {
-            return StreamStep::Backpressured;
-        }
-        let obsolete: Vec<_> = self
-            .sent_columns
-            .iter()
-            .copied()
-            .filter(|c| !wanted.contains(c))
-            .take(budget)
-            .collect();
-        if !obsolete.is_empty() {
-            return StreamStep::Unload(obsolete);
-        }
-        match wanted.iter().find(|c| !self.sent_columns.contains(*c)) {
-            None => StreamStep::Current,
-            Some(_) if budget < SECTIONS_PER_COLUMN => StreamStep::Backpressured,
-            Some(&column) => StreamStep::Load(column),
-        }
-    }
-}
+mod selection;
 
 impl VoxelWorld {
     pub(crate) fn pace_terrain(&mut self, id: u32) -> terrain_budget::TerrainBudget {
@@ -54,24 +25,13 @@ impl VoxelWorld {
         }
         for id in players {
             let p = self.players.get_mut(&id).unwrap();
-            let center = column_at(p.character.body.position);
             p.view.near_waiting = false;
-            let mut wanted = Vec::new();
-            for z in -VIEW_RADIUS..=VIEW_RADIUS {
-                for x in -VIEW_RADIUS..=VIEW_RADIUS {
-                    let c = [center[0] + x, center[1] + z];
-                    if valid_column(c) {
-                        wanted.push(c);
-                    }
-                }
-            }
-            wanted.sort_by_key(|c| {
-                let x = c[0] - center[0];
-                let z = c[1] - center[1];
-                (x.abs().max(z.abs()), x * x + z * z, *c)
-            });
-            let column = match p.view.stream_step(&wanted, p.connection.near_budget()) {
-                StreamStep::Current | StreamStep::Backpressured => continue,
+            let column = match selection::select(
+                p.character.body.position,
+                &p.view.sent_columns,
+                p.connection.near_budget(),
+            ) {
+                StreamStep::Idle => continue,
                 StreamStep::Unload(columns) => {
                     for column in columns {
                         if !delivery::try_stream(
@@ -114,8 +74,8 @@ impl VoxelWorld {
                 }
                 generation_budget -= 1;
             }
-            let chunks = (0..WORLD_HEIGHT).step_by(16).map(|y| {
-                let origin = [column[0] * 16, y, column[1] * 16];
+            let chunks = (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize).map(|y| {
+                let origin = [column[0] * CHUNK_EDGE, y, column[1] * CHUNK_EDGE];
                 ServerMessage::Chunk3d {
                     origin,
                     blocks: self.terrain.chunk(origin),
@@ -124,15 +84,11 @@ impl VoxelWorld {
             if batch.send(chunks).is_err() {
                 continue;
             }
-            if let Some(budget) = &self.players[&id].connection.terrain_budget {
+            let p = self.players.get_mut(&id).unwrap();
+            if let Some(budget) = &p.connection.terrain_budget {
                 budget.spend(terrain_budget::COLUMN);
             }
-            self.players
-                .get_mut(&id)
-                .unwrap()
-                .view
-                .sent_columns
-                .insert(column);
+            p.view.sent_columns.insert(column);
         }
     }
 }
@@ -219,6 +175,90 @@ mod tests {
         w.stream_chunks();
         assert_eq!(w.players[&1].view.sent_columns.len(), 1);
         assert_eq!(w.terrain.blocks.len(), before + SECTIONS_PER_COLUMN);
+    }
+
+    #[test]
+    fn teleport_during_partial_unload_replans_from_the_actual_queue() {
+        let mut w = VoxelWorld::fixture(1);
+        let (tx, mut rx) = mpsc::channel(SECTIONS_PER_COLUMN + 2);
+        w.register_player(1, tx.clone()).unwrap();
+        w.players.get_mut(&1).unwrap().character.body.position = [16., 7., 16.];
+        let mut cache = Grid::unknown();
+        for _ in 0..4 {
+            w.stream_chunks();
+            assert_eq!(drain(&mut rx, &mut cache), SECTIONS_PER_COLUMN);
+        }
+        let credit = w.pace_terrain(1);
+        credit.spend(terrain_budget::COLUMN);
+        // Only two unloads fit, even though the destination needs all four gone.
+        for _ in 0..SECTIONS_PER_COLUMN - 2 {
+            tx.try_send(ServerMessage::Pong { seq: 1 }).unwrap();
+        }
+        w.players.get_mut(&1).unwrap().character.body.position = [-256., 7., -256.];
+        w.stream_chunks();
+        assert_eq!(
+            w.players[&1].view.sent_columns,
+            BTreeSet::from([[1, 1], [1, 2]])
+        );
+        assert!(!w.players[&1].view.near_waiting);
+        w.players.get_mut(&1).unwrap().character.body.position = [0., 7., 16.];
+        w.stream_chunks();
+        assert!(!w.players[&1].view.near_waiting);
+        for _ in 0..SECTIONS_PER_COLUMN - 2 {
+            assert!(matches!(rx.try_recv(), Ok(ServerMessage::Pong { .. })));
+        }
+        assert_eq!(drain(&mut rx, &mut cache), 2);
+        assert_eq!(cache.columns(), w.players[&1].view.sent_columns);
+
+        // Queue space is now sufficient. Only payload credit can hold up the load.
+        credit.grant(terrain_budget::COLUMN - 1);
+        w.stream_chunks();
+        assert!(w.players[&1].view.near_waiting);
+        assert!(rx.is_empty());
+        credit.grant(1);
+        w.stream_chunks();
+        assert!(!w.players[&1].view.near_waiting);
+        assert_eq!(credit.available(), 0);
+        assert_eq!(drain(&mut rx, &mut cache), SECTIONS_PER_COLUMN);
+        assert!(cache.has_column([0, 1]));
+        assert_eq!(cache.columns(), w.players[&1].view.sent_columns);
+
+        rx.close();
+        w.players.get_mut(&1).unwrap().character.body.position = [256., 7., 256.];
+        w.stream_chunks();
+        assert_eq!(cache.columns(), w.players[&1].view.sent_columns);
+    }
+
+    #[test]
+    fn invalid_viewers_and_closed_queues_never_start_exploration() {
+        let mut w = VoxelWorld::fixture(1);
+        let (tx, mut rx) = mpsc::channel(64);
+        w.register_player(1, tx).unwrap();
+        let credit = w.pace_terrain(1);
+        let before = w.terrain.columns();
+        let edge = WORLD_LIMIT as f32;
+        for position in [
+            [edge, 0., 0.],
+            [0., 0., -edge - 1.],
+            [f32::MAX, 0., 0.],
+            [0., f32::NAN, 0.],
+            [0., 0., f32::INFINITY],
+        ] {
+            w.players.get_mut(&1).unwrap().character.body.position = position;
+            w.stream_chunks();
+            assert!(rx.is_empty());
+            assert_eq!(
+                w.public_scene(1, &[]).unwrap_err().to_string(),
+                "invalid scene viewer position"
+            );
+        }
+        rx.close();
+        w.warm_region([-7, -7]);
+        w.players.get_mut(&1).unwrap().character.body.position = [-100.5, 10., -100.5];
+        w.stream_chunks();
+        assert_eq!(w.terrain.columns(), before);
+        assert!(w.players[&1].view.sent_columns.is_empty());
+        assert_eq!(credit.available(), terrain_budget::COLUMN);
     }
     #[test]
     fn temporary_backpressure_pauses_bulk_streaming_but_keeps_live_snapshots() {

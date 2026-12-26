@@ -2,12 +2,10 @@
 use crate::voxel::{fleet, survivors::roster::Roster, LifePhase, VoxelWorld};
 use anyhow::{ensure, Context, Result};
 use exa_protocol::{
-    column_at,
     community::Resident,
     frontier::PublicScene,
-    valid_column,
     vehicle::{Driver, VehicleSnapshot, VehicleTarget},
-    Actor3d, GameMode, VIEW_RADIUS,
+    Actor3d, GameMode, NearColumns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,12 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 mod tests;
 
 const _: () = assert!(fleet::MAX_VEHICLES == exa_protocol::frontier::MAX_VEHICLES);
-
-fn columns([x, z]: [i32; 2]) -> impl Iterator<Item = [i32; 2]> {
-    (-VIEW_RADIUS..=VIEW_RADIUS)
-        .flat_map(move |dx| (-VIEW_RADIUS..=VIEW_RADIUS).map(move |dz| [x + dx, z + dz]))
-        .filter(|&c| valid_column(c))
-}
 
 impl VoxelWorld {
     /// Call after player, NPC and resident updates, with the complete output of
@@ -34,11 +26,7 @@ impl VoxelWorld {
             .character
             .body
             .position;
-        let center = column_at(position);
-        ensure!(
-            position.into_iter().all(f32::is_finite) && valid_column(center),
-            "invalid scene viewer position"
-        );
+        let near = NearColumns::at(position).context("invalid scene viewer position")?;
         let roster = match (self.mode, self.frontier.roster.as_ref()) {
             (GameMode::Survival, Some(roster)) => Some(roster),
             (GameMode::Sandbox, None) => None,
@@ -47,7 +35,7 @@ impl VoxelWorld {
         self.check_scene_players(roster, actors)?;
 
         let fleet = &self.frontier.fleet;
-        let mut visible: Vec<_> = fleet.in_columns(columns(center)).collect();
+        let mut visible: Vec<_> = fleet.in_columns(near.columns()).collect();
         // All player actors are global. Never search the whole fleet for
         // their seats. Check both directions even for cars already nearby.
         for &id in self.players.keys() {
@@ -65,7 +53,7 @@ impl VoxelWorld {
 
         let mut residents = Vec::new();
         if let Some(roster) = roster {
-            for id in roster.nearby(columns(center)) {
+            for id in roster.nearby(near.columns()) {
                 let facts = roster.patrol(id).context("missing indexed patrol")?.facts();
                 ensure!(
                     facts.identity.network_id == id,
