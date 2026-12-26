@@ -1,12 +1,12 @@
 //! Private navigation hints, independent of nearby columns or an open panel.
-use super::{Character, Error, Patrol, Resident, ResidentRecord, Roster, Uuid, WorldClock};
+use super::{Character, Error, ResidentRecord, Roster, Uuid, WorldClock};
 use exa_protocol::community::{Scores, Tracking};
 use std::ops::Bound::{Excluded, Unbounded};
 
 #[cfg(test)]
 mod tests;
 
-pub const TRACKING_PAGE_SIZE: usize = 16;
+pub use exa_protocol::frontier::private::TRACKING_PAGE_SIZE;
 
 /// One read of the current life. Neither rows nor cursors grant interaction
 /// rights. Delivery still needs the live session, access, panel and inventory.
@@ -37,9 +37,7 @@ impl Roster {
         after: Option<u32>,
         limit: Option<usize>,
     ) -> Result<TrackingPage, Error> {
-        if clock.elapsed_ticks() != self.now || self.now > i64::MAX as u64 {
-            return Err(Error::InvalidClock);
-        }
+        self.check_projection_clock(clock)?;
         if login != owner.uuid() {
             return Err(Error::InvalidLife);
         }
@@ -78,20 +76,8 @@ impl Roster {
     }
 
     fn tracking_row(&self, id: u32, owner: Character) -> Result<Tracking, Error> {
-        // A broken secondary index must fail the whole page, including a
-        // dangling ECS handle (the normal internal read assumes it is valid).
-        let handle = *self.ids.get(&id).ok_or(Error::Stale)?;
-        let resident = *self
-            .world
-            .get::<&Resident>(handle)
-            .map_err(|_| Error::Stale)?;
-        let facts = resident.patrol.facts();
-        if facts.identity.network_id != id
-            || !self.uuids.contains(&facts.identity.uuid)
-            || !Patrol::valid_structure(self.seed, facts)
-        {
-            return Err(Error::InvalidPatrol);
-        }
+        let resident = self.checked_resident(id)?;
+        let position = resident.patrol.facts().position;
 
         // Reuse the restore checks for the stored revision, stock and notice.
         // A due claim requires a standing to settle. Never supply one here:
@@ -100,8 +86,7 @@ impl Roster {
             (claimant == owner).then_some(owner).ok_or(Error::Stale)
         })?;
         let current = ledger.advance(self.now, None)?.after;
-        let row =
-            Tracking::from_ledger(id, facts.position, current, owner).map_err(|_| Error::Stale)?;
+        let row = Tracking::from_ledger(id, position, current, owner).map_err(|_| Error::Stale)?;
         if !self.deadlines.contains(&(row.deadline, id)) {
             return Err(Error::Stale);
         }

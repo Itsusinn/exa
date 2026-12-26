@@ -1,5 +1,5 @@
 //! Shared public facts for one resident. No viewer, session or interaction grant.
-use super::{Error, Patrol, Resident, ResidentRecord, Roster, WorldClock};
+use super::{Error, ResidentRecord, Roster, WorldClock};
 use exa_protocol::community::{Notice, Resident as PublicResident};
 
 #[cfg(test)]
@@ -15,24 +15,10 @@ impl Roster {
         resident: &PublicResident,
         simulation_tick: u64,
     ) -> Result<Notice, Error> {
-        if clock.elapsed_ticks() != self.now || self.now > i64::MAX as u64 {
-            return Err(Error::InvalidClock);
-        }
+        self.check_projection_clock(clock)?;
 
-        // As in tracking_row, do not assume a secondary index is intact.
         let id = resident.id;
-        let handle = *self.ids.get(&id).ok_or(Error::Stale)?;
-        let entry = *self
-            .world
-            .get::<&Resident>(handle)
-            .map_err(|_| Error::Stale)?;
-        let facts = entry.patrol.facts();
-        if facts.identity.network_id != id
-            || !self.uuids.contains(&facts.identity.uuid)
-            || !Patrol::valid_structure(self.seed, facts)
-        {
-            return Err(Error::InvalidPatrol);
-        }
+        let entry = self.checked_resident(id)?;
         if entry.last_step.is_some_and(|last| last > simulation_tick)
             || *resident != entry.public(simulation_tick)
         {

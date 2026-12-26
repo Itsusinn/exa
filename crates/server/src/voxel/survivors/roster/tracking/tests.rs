@@ -307,6 +307,41 @@ fn reject_inconsistent_rows_including_lookahead_without_scanning_the_tail() {
 }
 
 #[test]
+fn notice_and_page_reject_the_same_invalid_lookahead_and_recover_without_settling() {
+    let (mut r, _, [first, second]) = setup::<2>();
+    for id in [first, second] {
+        accept(&mut r, 0, id, who(A));
+    }
+    let row = r.public_resident(second, 7).unwrap();
+    let uuid = r.patrol(second).unwrap().facts().identity.uuid;
+    let page_at = |r: &Roster, tick| r.tracking_page(clock(tick), A, who(A), None, Some(1));
+    let notice_at = |r: &Roster, tick| r.notice(clock(tick), &row, 7);
+    let before = page_at(&r, 0).unwrap();
+    assert_eq!(before.next_after, Some(first));
+    let notice = notice_at(&r, 0).unwrap();
+    let state = r.snapshot(clock(0), &lives()).unwrap();
+
+    r.uuids.remove(&uuid);
+    for (tick, error) in [(1, Error::InvalidClock), (0, Error::InvalidPatrol)] {
+        assert_eq!(page_at(&r, tick), Err(error));
+        assert_eq!(notice_at(&r, tick), Err(error));
+    }
+    let other = r.public_resident(first, 7).unwrap();
+    assert!(r.notice(clock(0), &other, 7).is_ok());
+    r.uuids.insert(uuid);
+
+    let wrong = r.world.spawn((0u32,));
+    let original = r.ids.insert(second, wrong).unwrap();
+    assert_eq!(page_at(&r, 0), Err(Error::Stale));
+    assert_eq!(notice_at(&r, 0), Err(Error::Stale));
+    r.ids.insert(second, original);
+    r.world.despawn(wrong).unwrap();
+    assert_eq!(page_at(&r, 0).unwrap(), before);
+    assert_eq!(notice_at(&r, 0).unwrap(), notice);
+    assert_eq!(r.snapshot(clock(0), &lives()).unwrap(), state);
+}
+
+#[test]
 fn conflicting_claims_and_unsettled_deadlines_never_return_partial_results() {
     let (mut r, _, [mine, theirs]) = setup::<2>();
     accept(&mut r, 0, mine, who(A));

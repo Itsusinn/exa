@@ -1,17 +1,11 @@
 //! Per-connection, per-life private reads. The caller authenticates the
 //! connection independently and supplies its already validated public scene.
-use super::{
-    survivors::{exchange::Recipient, roster},
-    GameMode, LifePhase, VoxelWorld,
-};
+use super::{survivors::exchange::Recipient, GameMode, LifePhase, VoxelWorld};
 use anyhow::{anyhow, ensure, Context, Result};
 use exa_protocol::{
     community::Scores,
     frontier::{
-        private::{
-            PageRequest, PrivateSnapshot, Selection, TrackingPage, MAX_TRACKING_TOTAL,
-            TRACKING_PAGE_SIZE,
-        },
+        private::{PageRequest, PrivateSnapshot, Selection, TrackingPage, MAX_TRACKING_TOTAL},
         PublicScene,
     },
 };
@@ -19,7 +13,6 @@ use exa_protocol::{
 #[cfg(test)]
 mod tests;
 
-const _: () = assert!(TRACKING_PAGE_SIZE == roster::TRACKING_PAGE_SIZE);
 const _: () = assert!(MAX_TRACKING_TOTAL as usize == crate::entity_data::MAX_ENTITIES);
 
 impl VoxelWorld {

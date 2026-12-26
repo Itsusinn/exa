@@ -148,6 +148,33 @@ impl Roster {
             || self.profiles.contains_key(&uuid)
     }
 
+    // Both tracking pages and public notices are read at the settled clock.
+    // A read must never advance the roster or settle expired claims.
+    fn check_projection_clock(&self, clock: WorldClock) -> Result<(), Error> {
+        if clock.elapsed_ticks() != self.now || self.now > i64::MAX as u64 {
+            return Err(Error::InvalidClock);
+        }
+        Ok(())
+    }
+
+    // A broken secondary index must reject the entire projection, including
+    // the one-row lookahead of a private page. Never panic on a stale handle.
+    fn checked_resident(&self, id: u32) -> Result<Resident, Error> {
+        let handle = *self.ids.get(&id).ok_or(Error::Stale)?;
+        let entry = *self
+            .world
+            .get::<&Resident>(handle)
+            .map_err(|_| Error::Stale)?;
+        let facts = entry.patrol.facts();
+        if facts.identity.network_id != id
+            || !self.uuids.contains(&facts.identity.uuid)
+            || !Patrol::valid_structure(self.seed, facts)
+        {
+            return Err(Error::InvalidPatrol);
+        }
+        Ok(entry)
+    }
+
     fn read(&self, id: u32) -> Option<Resident> {
         let handle = *self.ids.get(&id)?;
         Some(
