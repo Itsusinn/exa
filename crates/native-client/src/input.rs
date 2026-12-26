@@ -6,8 +6,8 @@
 //! sync actual panels before dispatching the next event. Failed B/J/E opens leave world control available.
 //! Aim with [Input::view] and displayed items and revisions at event time. Session handles hits and submission.
 //!
-//! Call [Input::take_frame] once per display frame. Map matching fields to PlayerInput
-//! and pass the current scope to Host::tick. The host latches F/G until the first 30 Hz step, catches up
+//! Call [Input::take_frame] once per display frame. Pass the sampled input and
+//! the current scope to Host::tick. The host latches F/G until the first 30 Hz step, catches up
 //! and checks stage, generation and seat waits around polling. On every [Output::release_controls]
 //! call Host::release_controls immediately and refresh scope before the next event. Preserve all focus events.
 
@@ -17,6 +17,8 @@ mod bindings;
 #[path = "input/shortcuts.rs"]
 mod shortcuts;
 pub use bindings::{Binding, Bindings, ACTIONS};
+/// The sampled controls are the same payload used for prediction and authority.
+pub use exa_protocol::PlayerInput as FrameInput;
 pub use shortcuts::*;
 #[cfg(test)]
 #[path = "input/tests.rs"]
@@ -133,19 +135,6 @@ impl Context {
     fn can_capture(self) -> bool {
         self.focused && self.playable() && self.panel == Panel::None && self.focus == Focus::None
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FrameInput {
-    pub forward: f32,
-    pub strafe: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub jump: bool,
-    pub descend: bool,
-    pub sprint: bool,
-    pub attack: bool,
-    pub pickup: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

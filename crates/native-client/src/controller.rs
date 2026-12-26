@@ -7,7 +7,6 @@ use crate::{
     terrain, utility, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
 use exa_client::session::{FrontierEvents, SubmittedEdit};
-use exa_protocol::PlayerInput;
 use std::time::Instant;
 
 mod feedback;
@@ -417,23 +416,12 @@ impl Controller {
 
     pub fn tick(&mut self, elapsed: f32) -> Effects<'static> {
         let scope = self.host.frame().scope;
-        let controls = self.input.take_frame().map(|i| {
-            if i.pickup {
+        let controls = self.input.take_frame().map(|input| {
+            if input.pickup {
                 self.gesture = Some(Gesture::Pickup);
-            } else if i.attack {
+            } else if input.attack {
                 self.gesture = Some(Gesture::Melee);
             }
-            let input = PlayerInput {
-                forward: i.forward,
-                strafe: i.strafe,
-                yaw: i.yaw,
-                pitch: i.pitch,
-                jump: i.jump,
-                descend: i.descend,
-                sprint: i.sprint,
-                attack: i.attack,
-                pickup: i.pickup,
-            };
             (scope, input)
         });
         let previous = self.host.frame().world.pending.back().map(|(seq, _)| *seq);
