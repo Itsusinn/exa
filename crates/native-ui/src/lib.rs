@@ -14,6 +14,8 @@ pub mod menu;
 pub mod painter;
 #[cfg(test)]
 mod pair;
+#[cfg(test)]
+mod test_input;
 pub mod theme;
 pub mod utility;
 mod vitals;

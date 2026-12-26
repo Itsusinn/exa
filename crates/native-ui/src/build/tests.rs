@@ -1,9 +1,10 @@
 //! CPU layout uses nonsubmittable samples.
 use super::*;
+use crate::test_input::{key_press, pointer, select_all, tap};
 use crate::{hud, Menu};
-use egui::{vec2, Event as Raw, PointerButton, Pos2};
+use egui::{vec2, Event as Raw, Pos2};
 use exa_native_client::{
-    input::{Edge, Key, Mode},
+    input::{Key, Mode},
     settings::{Paths, Settings, Startup},
 };
 use std::{fs, path::PathBuf};
@@ -23,30 +24,6 @@ struct Driver {
 
 fn directory() -> PathBuf {
     crate::host_dir::create("m8e1", false)
-}
-
-fn tap(game: &mut Controller, key: Key, shift: bool) -> Intent<'static> {
-    let event = |edge| input::Event::Key {
-        physical: key,
-        logical: key,
-        edge,
-        modifiers: input::Modifiers {
-            shift,
-            ..Default::default()
-        },
-    };
-    let intent = game.event(event(Edge::Press), false).intent.unwrap();
-    assert!(game.event(event(Edge::Release), true).intent.is_none());
-    intent
-}
-
-fn pointer(pos: Pos2, pressed: bool) -> Raw {
-    Raw::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    }
 }
 
 impl Driver {
@@ -160,16 +137,7 @@ impl Driver {
 
     fn key(&mut self, key: Key, shift: bool, raw: egui::Key) -> Output {
         assert!(self.page.intent(&tap(&mut self.game, key, shift)));
-        let out = self.draw(vec![Raw::Key {
-            key: raw,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers {
-                shift,
-                ..Default::default()
-            },
-        }]);
+        let out = self.draw(vec![key_press(raw, shift)]);
         // key simulates frame acceptance. Use draw to separate layout from delivery in dropped-frame tests.
         if out.ui.is_some() {
             self.page.reset();
@@ -240,18 +208,7 @@ fn focus_edit_scroll_and_leave() {
         assert!(out.cue.is_none());
         assert_eq!(d.page.controls.focus, Some(Button::Edit(field)));
     }
-    let select_all = Raw::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers {
-            ctrl: true,
-            command: true,
-            ..Default::default()
-        },
-    };
-    let _ = d.draw(vec![select_all.clone(), Raw::Text("7".into())]);
+    let _ = d.draw(vec![select_all(true), Raw::Text("7".into())]);
     assert!(d.page.tank().is_none());
     assert!(d
         .page
@@ -259,7 +216,7 @@ fn focus_edit_scroll_and_leave() {
         .hits
         .iter()
         .all(|h| !matches!(h.0, Button::Apply(_))));
-    let _ = d.draw(vec![select_all, Raw::Text("4".into())]);
+    let _ = d.draw(vec![select_all(true), Raw::Text("4".into())]);
     assert_eq!(d.page.tank().unwrap().diameter, 4);
     d.title = "超长的设备名称".repeat(20);
     d.size = vec2(244., 274.);

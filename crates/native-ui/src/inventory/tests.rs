@@ -1,6 +1,7 @@
 use super::*;
+use crate::test_input::{key_event, key_press, scaled_input};
 use crate::{hud, theme, Menu};
-use egui::{vec2, Context, Modifiers, Pos2, Rect};
+use egui::{Context, Modifiers, Pos2, Rect};
 use exa_native_client::{
     input::{self, Edge, Key, Mode},
     settings::Startup,
@@ -82,19 +83,7 @@ impl Driver {
 
     fn render(&mut self, events: Vec<Event>, inspect: impl FnOnce(&egui::FullOutput)) -> Output {
         self.time += 1. / 30.;
-        let mut raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                Pos2::ZERO,
-                vec2(self.pixels[0] as f32, self.pixels[1] as f32) / self.scale,
-            )),
-            time: Some(self.time),
-            events,
-            ..Default::default()
-        };
-        raw.viewports
-            .get_mut(&raw.viewport_id)
-            .unwrap()
-            .native_pixels_per_point = Some(self.scale);
+        let mut raw = scaled_input(self.pixels, self.scale, self.time, events);
         let frame = self.game.frame();
         assert!(self.hud.sync(&self.ctx, &frame, true).is_none());
         let mut pass = self
@@ -175,25 +164,11 @@ impl Driver {
     }
 
     fn tap(&mut self, key: Key) -> Output {
-        let event = |edge| input::Event::Key {
-            physical: key,
-            logical: key,
-            edge,
-            modifiers: input::Modifiers {
-                shift: self.modifiers.shift,
-                ..Default::default()
-            },
-        };
+        let event = |edge| key_event(key, self.modifiers.shift, edge);
         let intent = self.game.event(event(Edge::Press), false).intent.unwrap();
         let _ = self.game.event(event(Edge::Release), true);
         assert!(self.state.intent(self.panel, intent).is_none());
-        self.send(vec![Event::Key {
-            key: egui::Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        }])
+        self.send(vec![key_press(egui::Key::Enter, false)])
     }
 
     fn key(&mut self, key: Key) {

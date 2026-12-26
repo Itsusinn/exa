@@ -1,8 +1,9 @@
 //! Use an offline Controller for scope and a read-only model fixture for online fields.
 //! Run input and clipping checks without system fonts. Missing-glyph boxes cannot verify Chinese rendering.
 use super::*;
+use crate::test_input::{keys as key, pointer, scaled_input};
 use crate::{theme, Menu};
-use egui::{emath::GuiRounding, vec2, Event, ImeEvent, Key, Modifiers, PointerButton};
+use egui::{emath::GuiRounding, vec2, Event, ImeEvent, Key};
 use exa_client::session::Model;
 use exa_native_client::{
     industry::{BlockHint, Harvest},
@@ -12,10 +13,6 @@ use exa_native_client::{
 use exa_protocol::{
     Cold, DeathCause, GameMode, InventoryEntry, ItemInstance, LogEntry, NeedsView, RestView,
     Shelter, SurvivalSnapshot, WorldClock, CROWBAR, RATION,
-};
-use std::{
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 mod goals;
@@ -60,19 +57,39 @@ fn frame<'a>(game: &'a Controller, world: &'a Model, demo: bool, generation: u64
     }
 }
 
-fn key(key: Key) -> Vec<Event> {
-    [true, false]
-        .map(|pressed| Event::Key {
-            key,
-            physical_key: None,
-            modifiers: Modifiers::NONE,
-            pressed,
-            repeat: false,
-        })
-        .to_vec()
+fn stack(id: &str, quantity: u32) -> InventoryEntry {
+    InventoryEntry {
+        item_id: id.into(),
+        quantity,
+        instance: None,
+    }
+}
+
+fn tool(id: &str, uuid: [u8; 16], durability: u32) -> InventoryEntry {
+    InventoryEntry {
+        instance: Some(ItemInstance { uuid, durability }),
+        ..stack(id, 1)
+    }
 }
 
 impl Driver {
+    fn needs(&mut self) -> &mut NeedsView {
+        &mut self.world.survival.as_mut().unwrap().needs
+    }
+
+    fn left_button(&mut self, edge: Edge) {
+        let _ = self
+            .game
+            .event(input::Event::Button(Button::Left, edge), false);
+    }
+
+    fn edit_item(&mut self, id: &str, edit: fn(&mut exa_protocol::ItemDefinition)) {
+        let registry = self.world.item_registry.take().unwrap();
+        let mut rows: Vec<_> = registry.iter().cloned().collect();
+        edit(rows.iter_mut().find(|row| row.id == id).unwrap());
+        self.world.item_registry = Some(rows.try_into().unwrap());
+    }
+
     fn aim(&mut self, block: u8, harvest: Harvest) {
         let cell = [1, if harvest == Harvest::Floor { 0 } else { 2 }, 3];
         self.world
@@ -88,13 +105,7 @@ impl Driver {
     }
 
     fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("m6a-ui-{}-{stamp}", std::process::id()));
+        let root = crate::host_dir::create("m6a-ui", false);
         let startup = Startup::resolve(["--demo"], &root, Some(&root), |key| {
             (key == "EXA_SAVE_PATH").then(|| root.join("world.bin").into_os_string())
         })
@@ -155,21 +166,9 @@ impl Driver {
     ) -> Output {
         self.time += 0.04;
         let ratio = theme::pixels_per_point(self.settings.scale, self.pixels, self.dpi);
-        let screen = Rect::from_min_size(
-            Pos2::ZERO,
-            vec2(self.pixels[0] as f32, self.pixels[1] as f32) / ratio,
-        );
-        let mut raw = RawInput {
-            focused: self.focused,
-            time: Some(self.time),
-            screen_rect: Some(screen),
-            events,
-            ..Default::default()
-        };
-        raw.viewports
-            .get_mut(&raw.viewport_id)
-            .unwrap()
-            .native_pixels_per_point = Some(ratio);
+        let mut raw = scaled_input(self.pixels, ratio, self.time, events);
+        raw.focused = self.focused;
+        let screen = raw.screen_rect.unwrap();
         let f = frame(&self.game, &self.world, self.demo, self.generation);
         let mut view = View::new(&self.game, self.panel, &self.settings);
         view.actor = self.actor;
@@ -237,15 +236,7 @@ impl Driver {
     fn button(&mut self, index: usize, pressed: bool) -> Output {
         let pos = self.hud.journal.buttons[index].center();
         assert!(self.hud.consumes(Some(pos)));
-        self.send(vec![
-            Event::PointerMoved(pos),
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            },
-        ])
+        self.send(vec![Event::PointerMoved(pos), pointer(pos, pressed)])
     }
 
     fn click(&mut self, index: usize) -> Output {
@@ -270,9 +261,7 @@ fn block_actions_yield_to_special_tools_panels_blur_and_offline_play() {
     assert!(d.labels.contains("首击不采集") && d.labels.contains("Esc 释放鼠标"));
     assert!(!d.labels.contains("左键采集"));
     for edge in [Edge::Press, Edge::Release] {
-        let _ = d
-            .game
-            .event(input::Event::Button(Button::Left, edge), false);
+        d.left_button(edge);
     }
     assert_eq!(d.game.capture(), Capture::Captured);
     assert!(
@@ -327,20 +316,16 @@ fn container_and_supplies_use_actual_names_and_survival_state() {
         v.target = Some(Target::Container(pos));
         readings::interaction(&f, &v)
     };
-    d.world.inventory.slots[0] = Some(InventoryEntry {
-        item_id: RATION.into(),
-        instance: None,
-        quantity: 1,
-    });
+    d.world.inventory.slots[0] = Some(stack(RATION, 1));
     assert_eq!(hint(&d), "E 打开箱子");
-    d.world.survival.as_mut().unwrap().needs.food = 5500;
+    d.needs().food = 5500;
     assert_eq!(hint(&d), "E 打开箱子    U 进食（口粮）+45.00%");
-    d.world.survival.as_mut().unwrap().needs.food = 10_000;
+    d.needs().food = 10_000;
     assert_eq!(hint(&d), "E 打开箱子");
     d.world.inventory.slots[0].as_mut().unwrap().item_id = "exa:drinking_water".into();
-    d.world.survival.as_mut().unwrap().needs.water = 9997;
+    d.needs().water = 9997;
     assert_eq!(hint(&d), "E 打开箱子");
-    d.world.survival.as_mut().unwrap().needs.water = 6000;
+    d.needs().water = 6000;
     assert_eq!(
         hint(&d),
         "E 打开箱子    U 饮水（饮用水）+40.00% · 溢出 10.00%"
@@ -353,22 +338,10 @@ fn container_and_supplies_use_actual_names_and_survival_state() {
 fn portion_uses_login_effect_and_distinguishes_a_single_unit_from_full() {
     use crate::vitals::{preview, recommend};
     let mut d = Driver::new();
-    let mut rows: Vec<_> = d
-        .world
-        .item_registry
-        .take()
-        .unwrap()
-        .iter()
-        .cloned()
-        .collect();
-    rows.iter_mut().find(|i| i.id == RATION).unwrap().effect =
-        Some(exa_protocol::UseEffect::Food(1234));
-    d.world.item_registry = Some(rows.try_into().unwrap());
-    d.world.inventory.slots[0] = Some(InventoryEntry {
-        item_id: RATION.into(),
-        quantity: 1,
-        instance: None,
+    d.edit_item(RATION, |row| {
+        row.effect = Some(exa_protocol::UseEffect::Food(1234))
     });
+    d.world.inventory.slots[0] = Some(stack(RATION, 1));
     let f = frame(&d.game, &d.world, false, 1);
     let s = readings::stack(&f, 0).unwrap();
     for (food, label, show) in [
@@ -411,7 +384,7 @@ fn cooldown_receipts_are_historical_and_never_rearm_on_repeated_snapshots() {
         "此处还需等待 ? 秒才能采果。"
     );
     let mut d = Driver::new();
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.request_id = 1;
     n.feedback = "此处还需等待 600 秒才能采果。".into();
     n.forage_in = 299;
@@ -449,10 +422,10 @@ fn gathering_distinguishes_surface_targets_and_personal_cooldown() {
     let water = Some(Gather::Drink);
     let berries = Some(Gather::Berries);
     for level in [10_000, 9997, 9501] {
-        d.world.survival.as_mut().unwrap().needs.water = level;
+        d.needs().water = level;
         assert!(!hint(&d, water, None).contains("H 饮水"));
     }
-    d.world.survival.as_mut().unwrap().needs.water = 9500;
+    d.needs().water = 9500;
     assert!(
         hint(&d, water, None).contains("水面 · H 饮水"),
         "Missing surface target"
@@ -466,7 +439,7 @@ fn gathering_distinguishes_surface_targets_and_personal_cooldown() {
         hint(&d, berries, None).contains("H 采野果"),
         "Missing forage shortcut"
     );
-    d.world.survival.as_mut().unwrap().needs.forage_in = 12;
+    d.needs().forage_in = 12;
     let cooldown = hint(&d, berries, None);
     assert!(
         cooldown.contains("采果还需 12 秒") && !cooldown.contains("H 采野果"),
@@ -636,7 +609,7 @@ fn command_boundary_and_scope_change_during_pointer_press() {
 fn live_overlay_reserves_warnings_and_pause_owns_escape() {
     let mut d = Driver::new();
     d.world.hp = 2;
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.thermal.damage_in = 2;
     n.wounds[0].bleeding = 1;
     d.pixels = [960, 600];
@@ -832,7 +805,7 @@ fn danger_order_temperature_and_recovery_follow_owner() {
         heal_in: 0,
     });
     d.world.hp = 1;
-    d.world.survival.as_mut().unwrap().needs = n.clone();
+    *d.needs() = n.clone();
     assert!(
         d.alerts()
             == [
@@ -841,7 +814,7 @@ fn danger_order_temperature_and_recovery_follow_owner() {
             ],
         "Wrong cold and bleeding alert order"
     );
-    d.world.survival.as_mut().unwrap().needs.damage_in = 1;
+    d.needs().damage_in = 1;
     assert!(
         d.alerts()[0].starts_with("脱水"),
         "Expected dehydration first"
@@ -908,19 +881,8 @@ fn free_hint_leaves_the_view_center_and_meter_clear() {
 fn hotbar_hover_preserves_hit_regions_and_the_selected_worn_warning() {
     let mut d = Driver::new();
     d.settings.scale = UiScale::Percent125;
-    d.world.inventory.slots[0] = Some(InventoryEntry {
-        item_id: CROWBAR.into(),
-        quantity: 1,
-        instance: Some(ItemInstance {
-            uuid: [1; 16],
-            durability: 12,
-        }),
-    });
-    d.world.inventory.slots[8] = Some(InventoryEntry {
-        item_id: RATION.into(),
-        quantity: 2,
-        instance: None,
-    });
+    d.world.inventory.slots[0] = Some(tool(CROWBAR, [1; 16], 12));
+    d.world.inventory.slots[8] = Some(stack(RATION, 2));
     for pixels in [[1280, 800], [961, 601]] {
         d.pixels = pixels;
         d.idle();
@@ -960,24 +922,9 @@ fn hotbar_hover_preserves_hit_regions_and_the_selected_worn_warning() {
 fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     let mut d = Driver::new();
     let _ = theme::fonts::install_windows(&d.ctx);
-    d.world.inventory.slots[0] = Some(InventoryEntry {
-        item_id: CROWBAR.into(),
-        quantity: 1,
-        instance: Some(ItemInstance {
-            uuid: [4; 16],
-            durability: 1,
-        }),
-    });
-    d.world.inventory.slots[1] = Some(InventoryEntry {
-        item_id: "遗留物品".repeat(30),
-        quantity: 64,
-        instance: None,
-    });
-    d.world.inventory.slots[8] = Some(InventoryEntry {
-        item_id: RATION.into(),
-        quantity: 2,
-        instance: None,
-    });
+    d.world.inventory.slots[0] = Some(tool(CROWBAR, [4; 16], 1));
+    d.world.inventory.slots[1] = Some(stack(&"遗留物品".repeat(30), 64));
+    d.world.inventory.slots[8] = Some(stack(RATION, 2));
     let f = frame(&d.game, &d.world, false, d.generation);
     assert!(
         readings::heading(&f, None) == "第 1 天  08:00",
@@ -999,14 +946,12 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     let f = frame(&d.game, &d.world, false, d.generation);
     assert!(readings::stack(&f, 0).unwrap().worn());
     d.world.hp = 1;
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.feedback = "使用补给".repeat(64);
     n.request_id = 123;
     n.near_spawn = true;
     n.wounds[0].bleeding = 3;
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     for (pixels, dpi) in [([1280, 800], 1.), ([960, 600], 2.), ([720, 480], 1.5)] {
         d.pixels = pixels;
         d.dpi = dpi;
@@ -1034,7 +979,7 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     d.idle();
     assert!(d.labels.contains("饱食 +2.00% · 溢出 43.00%"));
     assert!(!d.labels.contains("U 进食"));
-    d.world.survival.as_mut().unwrap().needs.food = 4000;
+    d.needs().food = 4000;
     d.time += 2.;
     d.idle();
     assert!(!d.hud.consumes(warning));
@@ -1090,11 +1035,9 @@ fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
     let mut d = Driver::new();
     let fonts = theme::fonts::install_windows(&d.ctx);
     eprintln!("station HUD system fonts {fonts:?}");
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     assert_eq!(d.game.capture(), Capture::Captured);
-    d.world.survival.as_mut().unwrap().needs.feedback = "已领取补给".into();
+    d.needs().feedback = "已领取补给".into();
     d.redraw = true;
     let hint = || Hint {
         text: "取水机 · 右键建造",
@@ -1206,11 +1149,7 @@ fn hotbar_and_caption_use_the_same_local_name_until_the_caption_expires() {
         ("exa:supplies", "补给品"),
         ("legacy:Field supplies", "Field supplies"),
     ] {
-        d.world.inventory.slots[0] = Some(InventoryEntry {
-            item_id: id.to_owned(),
-            quantity: 2,
-            instance: None,
-        });
+        d.world.inventory.slots[0] = Some(stack(id, 2));
         d.idle();
         let visible = |s: &str| s == expected;
         let caption = format!("{expected}  ·  ×2");
@@ -1252,15 +1191,9 @@ fn pit_driver() -> Driver {
     });
     d.idle();
     assert!(!d.labels.contains("挖台阶"));
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     d.world.container_error = "不能在玩家或角色身体内放置方块。".into();
-    d.world.inventory.slots[0] = Some(InventoryEntry {
-        item_id: "exa:stone".into(),
-        quantity: 3,
-        instance: None,
-    });
+    d.world.inventory.slots[0] = Some(stack("exa:stone", 3));
     d
 }
 

@@ -1,6 +1,7 @@
 use super::*;
+use crate::test_input::{key_event, key_press, pointer, scaled_input};
 use crate::{hud, Menu};
-use egui::{vec2, Event as Raw, PointerButton, Pos2};
+use egui::{vec2, Event as Raw, Pos2};
 use exa_native_client::{
     input::{Edge, Key, Mode},
     settings::{Settings, Startup},
@@ -28,25 +29,8 @@ struct Driver {
     time: f64,
 }
 
-fn pointer(pos: Pos2, pressed: bool) -> Raw {
-    Raw::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    }
-}
-
 fn tap(game: &mut Controller, key: Key, shift: bool) -> Intent<'static> {
-    let event = |edge| input::Event::Key {
-        physical: key,
-        logical: key,
-        edge,
-        modifiers: input::Modifiers {
-            shift,
-            ..Default::default()
-        },
-    };
+    let event = |edge| key_event(key, shift, edge);
     let press = game.event(event(Edge::Press), false);
     assert!(press.dispatch.is_none());
     assert!(game.event(event(Edge::Repeat), false).intent.is_none());
@@ -104,17 +88,8 @@ impl Driver {
 
     fn render(&mut self, events: Vec<Raw>, inspect: impl FnOnce(&egui::FullOutput)) -> Output {
         self.time += 1. / 30.;
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1080., 900.) / self.scale);
-        let mut raw = RawInput {
-            screen_rect: Some(screen),
-            time: Some(self.time),
-            events,
-            ..Default::default()
-        };
-        raw.viewports
-            .get_mut(&raw.viewport_id)
-            .unwrap()
-            .native_pixels_per_point = Some(self.scale);
+        let mut raw = scaled_input([1080, 900], self.scale, self.time, events);
+        let screen = raw.screen_rect.unwrap();
         let mut frame = self.game.frame();
         if let Some(scene) = &self.scene {
             scene.apply(&mut frame);
@@ -156,16 +131,7 @@ impl Driver {
     fn key(&mut self, key: Key, shift: bool, raw: egui::Key) -> Output {
         let intent = tap(&mut self.game, key, shift);
         assert!(self.state.intent(&intent));
-        self.draw(vec![Raw::Key {
-            key: raw,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers {
-                shift,
-                ..Default::default()
-            },
-        }])
+        self.draw(vec![key_press(raw, shift)])
     }
 
     fn find(&self, predicate: impl Fn(Action) -> bool) -> Control {

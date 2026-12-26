@@ -24,16 +24,8 @@ fn visible(out: &FullOutput, needle: &str) -> Rect {
 }
 
 fn shift(d: &mut Driver, edge: Edge) {
-    let key = input::Key::ShiftLeft;
-    let _ = d.game.event(
-        input::Event::Key {
-            physical: key,
-            logical: key,
-            edge,
-            modifiers: Default::default(),
-        },
-        edge == Edge::Release,
-    );
+    let event = crate::test_input::key_event(input::Key::ShiftLeft, false, edge);
+    let _ = d.game.event(event, edge == Edge::Release);
 }
 
 #[test]
@@ -41,26 +33,11 @@ fn cards_follow_the_surface_and_login_catalog_without_retaining_details() {
     use exa_protocol::{FurnitureFacing, FurnitureKind, CHEST, STONE};
     let mut d = Driver::new();
     d.redraw = true;
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
-    let mut rows: Vec<_> = d
-        .world
-        .item_registry
-        .take()
-        .unwrap()
-        .iter()
-        .cloned()
-        .collect();
+    d.left_button(Edge::Press);
     let id = "exa:furniture/chair";
-    rows.iter_mut().find(|r| r.id == id).unwrap().name = "木椅".into();
-    d.world.item_registry = Some(rows.try_into().unwrap());
+    d.edit_item(id, |row| row.name = "木椅".into());
     for i in [1, 34] {
-        d.world.inventory.slots[i] = Some(InventoryEntry {
-            item_id: id.into(),
-            quantity: 3,
-            instance: None,
-        });
+        d.world.inventory.slots[i] = Some(stack(id, 3));
     }
     d.aim(
         FurnitureKind::Chair.block(FurnitureFacing::NegX),
@@ -114,9 +91,7 @@ fn cards_follow_the_surface_and_login_catalog_without_retaining_details() {
 fn zombie_health_tracks_the_current_frame_and_occludes_unrelated_actions() {
     let mut d = Driver::new();
     d.redraw = true;
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     d.aim(exa_protocol::CHEST, Harvest::EmptyFirst { bag_full: false });
     for (pixels, dpi) in [
         ([1280, 800], 1.),

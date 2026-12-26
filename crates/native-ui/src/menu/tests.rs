@@ -1,18 +1,23 @@
 //! Production Controller with egui and virtual input. Never report menu presentation or start a server.
 use super::*;
+use crate::test_input::{key_event, keys, pointer, scaled_input, select_all};
 use crate::theme;
-use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, Rect};
+#[cfg(feature = "gpu")]
+use egui::vec2;
+use egui::{Event, ImeEvent, Key, Pos2, Rect};
 use exa_native_client::{
     input::{self, Button, Capture, Edge},
     settings::{Antialiasing, Particles, Preset, SettingsFile, Shadow, UiScale},
     Controller,
 };
-use std::{
-    fs,
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
+
+const SCALES: [UiScale; 4] = [
+    UiScale::Auto,
+    UiScale::Percent100,
+    UiScale::Percent110,
+    UiScale::Percent125,
+];
 
 struct Driver {
     menu: Menu,
@@ -34,20 +39,7 @@ impl Driver {
     }
 
     fn with_fonts(use_system: bool) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!(
-                "m5a-ui-{stamp}-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        fs::create_dir_all(dir.parent().unwrap()).unwrap();
-        fs::create_dir(&dir).unwrap();
+        let dir = crate::host_dir::create("m5a-ui", false);
         let start = Startup::resolve(["--server", "127.0.0.1:41327"], &dir, Some(&dir), |key| {
             (key == "EXA_SAVE_PATH").then(|| dir.join("isolated.bin").into_os_string())
         })
@@ -96,21 +88,8 @@ impl Driver {
     ) -> Option<Action> {
         self.time += 1. / 30.;
         let ratio = theme::pixels_per_point(self.menu.settings.scale, self.pixels, self.dpi);
-        let mut input = RawInput {
-            time: Some(self.time),
-            screen_rect: Some(Rect::from_min_size(
-                Pos2::ZERO,
-                vec2(self.pixels[0] as f32, self.pixels[1] as f32) / ratio,
-            )),
-            events,
-            focused: self.focused,
-            ..Default::default()
-        };
-        input
-            .viewports
-            .get_mut(&input.viewport_id)
-            .unwrap()
-            .native_pixels_per_point = Some(ratio);
+        let mut input = scaled_input(self.pixels, ratio, self.time, events);
+        input.focused = self.focused;
         let mut out = self.menu.run(&self.ctx, input, &self.controller.frame());
         self.passes = out.full.platform_output.num_completed_passes;
         let ppp = out.full.pixels_per_point;
@@ -133,6 +112,30 @@ impl Driver {
         assert_eq!(self.send(vec![]), None);
     }
 
+    #[track_caller]
+    fn inspect_text(&mut self, mut inspect: impl FnMut(&str, (Rect, Rect))) {
+        let action = self.inspect(vec![], |shapes| {
+            for shape in shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    inspect(text.galley.text(), (rect, shape.clip_rect));
+                }
+            }
+        });
+        assert_eq!(action, None);
+    }
+
+    fn layout_page(&mut self, page: Panel) {
+        self.menu.change(page);
+        self.idle();
+        self.idle();
+    }
+
+    #[track_caller]
+    fn assert_focus(&self, label: &str) {
+        assert_eq!(self.menu.focused_label(), Some(label));
+    }
+
     fn key(&mut self, key: Key) -> Option<Action> {
         self.send(keys(key))
     }
@@ -153,14 +156,11 @@ impl Driver {
             viewport.contains(pos),
             "control centre {pos:?} outside {viewport:?}"
         );
-        let event = |pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        assert_eq!(self.send(vec![Event::PointerMoved(pos), event(true)]), None);
-        self.send(vec![event(false)])
+        assert_eq!(
+            self.send(vec![Event::PointerMoved(pos), pointer(pos, true)]),
+            None
+        );
+        self.send(vec![pointer(pos, false)])
     }
 
     fn click(&mut self, name: &str) -> Option<Action> {
@@ -172,29 +172,25 @@ impl Driver {
         self.idle();
     }
 
-    fn replace(&mut self, event: Event) {
-        let mut select = keys(Key::A);
-        for e in &mut select {
-            if let Event::Key { modifiers, .. } = e {
-                modifiers.ctrl = true;
-                modifiers.command = true;
-            }
-        }
-        select.push(event);
-        assert_eq!(self.send(select), None);
+    #[track_caller]
+    fn click_setting(&mut self, label: &str) -> Settings {
+        let Some(Action::Settings(settings)) = self.click(label) else {
+            panic!("Expected settings change for {label}");
+        };
+        settings
     }
-}
 
-fn keys(key: Key) -> Vec<Event> {
-    [true, false]
-        .map(|pressed| Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        })
-        .to_vec()
+    fn edit_number(&mut self, field: Rect, text: &str) {
+        assert_eq!(self.click_at(field.center()), None);
+        self.idle();
+        self.replace(Event::Text(text.into()));
+        assert!(matches!(self.key(Key::Enter), Some(Action::Settings(_))));
+    }
+
+    fn replace(&mut self, event: Event) {
+        let events = vec![select_all(true), select_all(false), event];
+        assert_eq!(self.send(events), None);
+    }
 }
 
 #[test]
@@ -225,14 +221,12 @@ fn binding_capture_handles_conflicts_cancel_focus_and_restore() {
     assert_eq!(d.key(Key::PageDown), None);
     d.idle();
     assert!(d.menu.navigation.offset > 0.);
-    let Some(Action::Settings(defaults)) = d.click("恢复默认按键") else {
-        panic!("missing reset")
-    };
+    let defaults = d.click_setting("恢复默认按键");
     assert_eq!(defaults.bindings, input::Bindings::default());
     assert_eq!(d.key(Key::Escape), None);
     assert_eq!(d.menu.panel(), Panel::Pause);
     d.idle();
-    assert_eq!(d.menu.focused_label(), Some("按键绑定"));
+    d.assert_focus("按键绑定");
 }
 
 #[cfg(feature = "gpu")]
@@ -292,50 +286,29 @@ fn missing_font_diagnostic() {
     assert!(error.to_string().contains("settings.cfg"));
     d.open("单人游戏");
     assert_eq!(d.menu.panel(), Panel::SinglePlayer);
-    assert!(
-        d.menu.focused_label() == Some("沙盒世界"),
-        "Expected sandbox focus"
-    );
+    d.assert_focus("沙盒世界");
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert!(
-        d.menu.focused_label() == Some("单人游戏"),
-        "Expected single-player focus"
-    );
+    d.assert_focus("单人游戏");
 }
 
 #[test]
 fn multiplayer_edit_and_cancel_deferred_controller_start() {
     let mut d = Driver::new();
-    assert!(
-        d.menu.focused_label() == Some("单人游戏"),
-        "Single-player focus was not restored"
-    );
+    d.assert_focus("单人游戏");
     assert_eq!(d.key(Key::ArrowDown), None);
-    assert!(
-        d.menu.focused_label() == Some("多人游戏"),
-        "Expected multiplayer focus"
-    );
+    d.assert_focus("多人游戏");
     assert_eq!(d.key(Key::Enter), None);
     d.idle();
     assert_eq!(d.menu.ui().focus, Focus::Text);
-    assert!(
-        d.menu.focused_label() == Some("服务器地址与端口"),
-        "Expected server endpoint focus"
-    );
+    d.assert_focus("服务器地址与端口");
     d.replace(Event::Text("127.0.0.1:".into()));
     assert_eq!(d.send(vec![Event::Text("41328".into())]), None);
     assert_eq!(d.key(Key::Tab), None);
-    assert!(
-        d.menu.focused_label() == Some("玩家名称"),
-        "Expected player name focus"
-    );
+    d.assert_focus("玩家名称");
     d.replace(Event::Ime(ImeEvent::Commit("林间 7".into())));
     assert_eq!(d.key(Key::Tab), None);
-    assert!(
-        d.menu.focused_label() == Some("服务器证书 (.der)"),
-        "Expected certificate focus"
-    );
+    d.assert_focus("服务器证书 (.der)");
     d.replace(Event::Text(" ".into()));
     assert_eq!(d.click("连接服务器"), None);
     d.idle();
@@ -363,10 +336,7 @@ fn multiplayer_edit_and_cancel_deferred_controller_start() {
     let _ = d.controller.disconnect();
     d.idle();
     assert_eq!(d.controller.frame().flow, Flow::Home);
-    assert!(
-        d.menu.focused_label() == Some("多人游戏"),
-        "Multiplayer focus was not restored"
-    );
+    d.assert_focus("多人游戏");
 }
 
 #[test]
@@ -385,18 +355,12 @@ fn modes_errors_back_and_exit() {
             d.menu.feedback == "无法打开世界",
             "Missing world load failure"
         );
-        assert!(
-            d.menu.focused_label() == Some("单人游戏"),
-            "Expected single-player focus"
-        );
+        d.assert_focus("单人游戏");
     }
     d.open("多人游戏");
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert!(
-        d.menu.focused_label() == Some("多人游戏"),
-        "Expected multiplayer focus"
-    );
+    d.assert_focus("多人游戏");
     assert_eq!(d.click("退出游戏"), Some(Action::RequestExit));
     let _ = d.controller.request_exit();
     d.idle();
@@ -415,24 +379,15 @@ fn settings_relayout_once_numeric_input_and_save() {
             }
         }),
     );
-    assert!(
-        matches!(d.click("界面缩放"), Some(Action::Settings(_))),
-        "UI scale did not emit settings"
-    );
+    d.click_setting("界面缩放");
     assert_eq!(d.passes, 2);
     assert_eq!(d.menu.settings.scale, UiScale::Percent100);
     assert_eq!(d.cue, Some(Cue::Click));
     d.idle();
-    assert!(
-        matches!(d.click("全局光照"), Some(Action::Settings(_))),
-        "Global illumination did not emit settings"
-    );
+    d.click_setting("全局光照");
     assert_eq!(d.menu.settings.preset(), Preset::Custom);
     assert!(!d.menu.settings.quality().gi);
-    assert!(
-        matches!(d.click("画质"), Some(Action::Settings(_))),
-        "Graphics quality did not emit settings"
-    );
+    d.click_setting("画质");
     assert_eq!(d.menu.settings.preset(), Preset::Low);
     assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
     assert_eq!(d.menu.settings.preset(), Preset::Custom);
@@ -452,20 +407,12 @@ fn settings_relayout_once_numeric_input_and_save() {
         .find(|row| row.label == "视野范围")
         .unwrap()
         .rect;
-    assert_eq!(d.click_at(fov.center()), None);
-    d.idle();
-    d.replace(Event::Text("84".into()));
-    assert!(matches!(d.key(Key::Enter), Some(Action::Settings(_))));
+    d.edit_number(fov, "84");
     assert_eq!(d.menu.settings.fov(), 84.);
-    assert!(
-        matches!(d.click("世界静音"), Some(Action::Settings(_))),
-        "World mute did not emit settings"
-    );
+    d.click_setting("世界静音");
     assert!(d.menu.settings.world_muted);
     assert_eq!(d.cue, Some(Cue::Click));
-    let Some(Action::Settings(settings)) = d.click("界面音效") else {
-        panic!("settings not submitted")
-    };
+    let settings = d.click_setting("界面音效");
     assert_eq!(d.cue, None);
     assert!(!settings.ui_sound);
     d.file.values = settings.clone();
@@ -476,10 +423,7 @@ fn settings_relayout_once_numeric_input_and_save() {
     assert!(d.menu.navigation.offset <= 1.);
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert!(
-        d.menu.focused_label() == Some("设置"),
-        "Expected settings focus"
-    );
+    d.assert_focus("设置");
 }
 
 #[test]
@@ -489,9 +433,7 @@ fn external_settings_change_leaves_localized_retry_feedback() {
     let path = d.menu.startup.paths.settings.clone();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "[video]\nfov=76").unwrap();
-    let Some(Action::Settings(settings)) = d.click("全屏显示") else {
-        panic!("Fullscreen toggle did not emit settings");
-    };
+    let settings = d.click_setting("全屏显示");
     d.file.values = settings;
     let error = d.file.save().unwrap_err();
     assert!(error
@@ -519,10 +461,7 @@ fn controls_restore_custom_quality_and_retry_save() {
     let mut d = Driver::new();
     d.open("设置");
     for label in ["全屏显示", "阴影", "雨雪粒子", "抗锯齿"] {
-        assert!(
-            matches!(d.click(label), Some(Action::Settings(_))),
-            "Settings toggle did not submit a change"
-        );
+        d.click_setting(label);
         d.idle();
     }
     let quality = d.menu.settings.quality();
@@ -530,10 +469,7 @@ fn controls_restore_custom_quality_and_retry_save() {
     assert_eq!(quality.particles, Particles::Sparse);
     assert_eq!(quality.antialiasing, Antialiasing::Taa);
     assert!(d.menu.settings.fullscreen);
-    assert!(
-        matches!(d.click("画质"), Some(Action::Settings(_))),
-        "Graphics quality did not emit settings"
-    );
+    d.click_setting("画质");
     assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
     assert_eq!(d.menu.settings.quality(), quality);
     d.menu
@@ -541,10 +477,7 @@ fn controls_restore_custom_quality_and_retry_save() {
     d.idle();
     assert_eq!(d.key(Key::PageDown), None);
     d.idle();
-    assert!(
-        matches!(d.click("界面动效与受伤提示"), Some(Action::Settings(_))),
-        "Motion and injury option did not emit settings"
-    );
+    d.click_setting("界面动效与受伤提示");
     assert!(!d.menu.settings.motion);
     for (label, text) in [("鼠标灵敏度", "1.65"), ("世界音量", "39")] {
         let input = d
@@ -555,10 +488,7 @@ fn controls_restore_custom_quality_and_retry_save() {
             .find(|r| r.label == label && r.text)
             .unwrap()
             .rect;
-        assert_eq!(d.click_at(input.center()), None);
-        d.idle();
-        d.replace(Event::Text(text.into()));
-        assert!(matches!(d.key(Key::Enter), Some(Action::Settings(_))));
+        d.edit_number(input, text);
     }
     assert_eq!(d.menu.settings.sensitivity(), 1.65);
     assert_eq!(d.menu.settings.world_volume(), 39.);
@@ -584,7 +514,7 @@ fn small_window_focus_scroll_and_keyboard_activation() {
     for expected in ["多人游戏", "设置"] {
         assert_eq!(d.key(Key::ArrowDown), None);
         d.idle();
-        assert_eq!(d.menu.focused_label(), Some(expected));
+        d.assert_focus(expected);
         assert!(d
             .menu
             .navigation
@@ -608,16 +538,10 @@ fn small_window_focus_scroll_and_keyboard_activation() {
             "Selected row {expected} is outside the viewport"
         );
     }
-    assert!(
-        d.menu.focused_label() == Some("返回"),
-        "Expected back button focus"
-    );
+    d.assert_focus("返回");
     d.open("返回");
     d.idle();
-    assert!(
-        d.menu.focused_label() == Some("设置"),
-        "Expected settings focus"
-    );
+    d.assert_focus("设置");
     assert!(
         d.menu
             .navigation
@@ -688,12 +612,7 @@ fn pause_does_not_capture_or_leak_clicks() {
     let _ = d
         .controller
         .event(input::Event::Button(Button::Left, Edge::Release), false);
-    let escape = input::Event::Key {
-        logical: input::Key::Escape,
-        physical: input::Key::Escape,
-        edge: Edge::Press,
-        modifiers: input::Modifiers::default(),
-    };
+    let escape = key_event(input::Key::Escape, false, Edge::Press);
     let intent = d.controller.event(escape, false).intent.unwrap();
     assert_eq!(intent.command, input::Command::Open(Panel::Pause));
     let _ = d.controller.set_ui(d.menu.pause().unwrap());
@@ -702,10 +621,7 @@ fn pause_does_not_capture_or_leak_clicks() {
     d.open("设置");
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert!(
-        d.menu.focused_label() == Some("设置"),
-        "Settings focus was not restored"
-    );
+    d.assert_focus("设置");
     assert_eq!(d.click("继续漫游"), None);
     assert!(d.consumed);
     let _ = d.controller.event(left, d.consumed);
@@ -728,15 +644,11 @@ fn menu_title_bounds() {
     fn check(d: &mut Driver, page: Panel, title: &str) {
         assert_eq!(d.menu.panel(), page);
         let mut bounds = None;
-        let action = d.inspect(vec![], |shapes| {
-            bounds = shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == title => {
-                    Some((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect))
-                }
-                _ => None,
-            });
+        d.inspect_text(|text, area| {
+            if text == title && bounds.is_none() {
+                bounds = Some(area);
+            }
         });
-        assert_eq!(action, None);
         let (rect, clip) = bounds.unwrap_or_else(|| panic!("Missing title on {page:?}"));
         let top = rect.top() - clip.top();
         assert!(
@@ -757,21 +669,14 @@ fn menu_title_bounds() {
         ] {
             d.pixels = pixels;
             d.dpi = dpi;
-            for scale in [
-                UiScale::Auto,
-                UiScale::Percent100,
-                UiScale::Percent110,
-                UiScale::Percent125,
-            ] {
+            for scale in SCALES {
                 d.menu.settings.scale = scale;
                 for (page, title) in [
                     (Panel::SinglePlayer, "单人游戏"),
                     (Panel::Multiplayer, "多人游戏"),
                     (Panel::Settings, "设置"),
                 ] {
-                    d.menu.change(page);
-                    d.idle();
-                    d.idle();
+                    d.layout_page(page);
                     check(&mut d, page, title);
                     let nav = &d.menu.navigation;
                     let first = nav.rows[0].rect;
@@ -817,20 +722,13 @@ fn short_single_player_page_keeps_save_note_and_sandbox_button_visible() {
             d.menu.startup.paths.save_override = None;
             "两种模式分别存档，进入时自动继续。"
         };
-        d.menu.change(Panel::SinglePlayer);
-        d.idle();
-        d.idle();
+        d.layout_page(Panel::SinglePlayer);
         let mut lines = Vec::new();
-        let action = d.inspect(vec![], |shapes| {
-            for s in shapes {
-                if let egui::Shape::Text(t) = &s.shape {
-                    if ["单人游戏", note].contains(&t.galley.text()) {
-                        lines.push((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect));
-                    }
-                }
+        d.inspect_text(|text, area| {
+            if ["单人游戏", note].contains(&text) {
+                lines.push(area);
             }
         });
-        assert_eq!(action, None);
         assert_eq!(lines.len(), 2);
         assert!(
             lines.iter().all(|(rect, clip)| clip.contains_rect(*rect)),
@@ -856,12 +754,7 @@ fn real_layout_across_scales_and_small_high_dpi_viewports() {
     ] {
         d.pixels = pixels;
         d.dpi = dpi;
-        for scale in [
-            UiScale::Auto,
-            UiScale::Percent100,
-            UiScale::Percent110,
-            UiScale::Percent125,
-        ] {
+        for scale in SCALES {
             d.menu.settings.scale = scale;
             for page in [
                 Panel::Home,
@@ -869,9 +762,7 @@ fn real_layout_across_scales_and_small_high_dpi_viewports() {
                 Panel::Multiplayer,
                 Panel::Settings,
             ] {
-                d.menu.change(page);
-                d.idle();
-                d.idle();
+                d.layout_page(page);
                 let area = d.menu.navigation.viewport;
                 let screen = d.ctx.content_rect();
                 assert!(screen.expand(1.).contains_rect(area));
@@ -933,12 +824,7 @@ fn home_shows_certificate_error_and_retry_together() {
     for (size, dpi) in [([1280, 800], 1.25), ([961, 601], 1.5), ([640, 400], 2.)] {
         d.pixels = size;
         d.dpi = dpi;
-        for scale in [
-            UiScale::Auto,
-            UiScale::Percent100,
-            UiScale::Percent110,
-            UiScale::Percent125,
-        ] {
+        for scale in SCALES {
             d.menu.settings.scale = scale;
             d.menu.change(Panel::Busy);
             let frame = d.controller.frame();
@@ -951,22 +837,11 @@ fn home_shows_certificate_error_and_retry_together() {
             d.idle();
             let mut warning = None;
             let mut retry = None;
-            assert_eq!(
-                d.inspect(vec![], |shapes| {
-                    for s in shapes {
-                        let egui::Shape::Text(t) = &s.shape else {
-                            continue;
-                        };
-                        let bounds = (t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect);
-                        match t.galley.text() {
-                            "证书读取失败，请检查路径。" => warning = Some(bounds),
-                            "多人游戏" => retry = Some(bounds),
-                            _ => {}
-                        }
-                    }
-                }),
-                None
-            );
+            d.inspect_text(|text, area| match text {
+                "证书读取失败，请检查路径。" => warning = Some(area),
+                "多人游戏" => retry = Some(area),
+                _ => {}
+            });
             let (text, clip) = warning.expect("Missing certificate warning");
             let (retry, button_clip) = retry.expect("Missing retry text");
             assert!(

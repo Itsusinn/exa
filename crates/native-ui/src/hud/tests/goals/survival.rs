@@ -33,24 +33,21 @@ fn review() -> Driver {
 fn learned_steps_never_supply_a_missing_knife_or_provisions() {
     let mut d = review();
     assert!(d.labels.contains("食物 0  饮用水 0  绷带 0") && d.labels.contains("按 H 采果"));
-    d.world.survival.as_mut().unwrap().needs.near_spawn = true;
+    d.needs().near_spawn = true;
     d.idle();
     assert!(d.labels.contains("按 K 领食水和绷带"));
-    d.world.survival.as_mut().unwrap().needs.claim_in = 30;
-    d.world.inventory.slots[35] = Some(stack(BERRIES));
-    d.world.inventory.slots[1] = Some(stack(RATION));
+    d.needs().claim_in = 30;
+    d.world.inventory.slots[35] = Some(stack(BERRIES, 1));
+    d.world.inventory.slots[1] = Some(stack(RATION, 1));
     d.idle();
     assert!(d.labels.contains("食物 2  饮用水 0") && d.labels.contains("搜箱找饮用水"));
     assert!(!d.labels.contains("按 K"));
-    d.world.inventory.slots[2] = Some(stack(DRINK));
-    d.world.inventory.slots[8] = Some(stack(BANDAGE));
+    d.world.inventory.slots[2] = Some(stack(DRINK, 1));
+    d.world.inventory.slots[8] = Some(stack(BANDAGE, 1));
     d.idle();
     assert!(d.labels.contains("食物 2  饮用水 1  绷带 1") && d.labels.contains("天黑前"));
     d.world.inventory.slots[8] = None;
-    d.world.inventory.slots[31] = Some(InventoryEntry {
-        quantity: 2,
-        ..stack("exa:craft/cloth")
-    });
+    d.world.inventory.slots[31] = Some(stack("exa:craft/cloth", 2));
     d.idle();
     assert!(d.labels.contains("搜箱找绷带") && !d.labels.contains("用石刀"));
     d.world.inventory.slots[32] = Some(knife());
@@ -73,15 +70,13 @@ fn learned_steps_never_supply_a_missing_knife_or_provisions() {
 #[test]
 fn evening_and_night_follow_the_clock_and_only_enclosure_offers_sheltered_rest() {
     let mut d = review();
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     assert_eq!(d.game.capture(), Capture::Captured);
     show(&mut d, clock(DUSK - 1));
     assert!(d.labels.contains("食物 0"));
     show(&mut d, clock(DUSK));
     assert!(d.labels.contains("傍晚") && d.labels.contains("感知中"));
-    d.world.survival.as_mut().unwrap().needs.thermal.shelter = Shelter::Open;
+    d.needs().thermal.shelter = Shelter::Open;
     show(&mut d, clock(NIGHT - 1));
     assert!(d.labels.contains("傍晚") && d.labels.contains("露天") && d.labels.contains("三面墙"));
     show(&mut d, clock(NIGHT));
@@ -93,22 +88,22 @@ fn evening_and_night_follow_the_clock_and_only_enclosure_offers_sheltered_rest()
         (Shelter::Covered, "仅遮顶", false),
         (Shelter::Open, "露天", false),
     ] {
-        d.world.survival.as_mut().unwrap().needs.thermal.shelter = state;
+        d.needs().thermal.shelter = state;
         d.idle();
         assert!(d.labels.contains(label));
         assert_eq!(d.labels.contains("确认安全"), rest);
         assert_eq!(d.labels.contains("Z 短休"), rest);
     }
-    d.world.survival.as_mut().unwrap().needs.fatigue = 5600;
+    d.needs().fatigue = 5600;
     d.idle();
     assert!(d.labels.contains("先找庇护再短休"));
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.fatigue = 0;
     n.thermal.shelter = Shelter::Enclosed;
     n.thermal.cold = Cold::Chilly;
     show(&mut d, clock(16 * HOUR));
     assert!(d.labels.contains("回暖") && !d.labels.contains("天亮了"));
-    d.world.survival.as_mut().unwrap().needs.rest = Some(RestView {
+    d.needs().rest = Some(RestView {
         action_id: 1,
         remaining_seconds: 30,
         healing_blocked: false,
@@ -116,7 +111,7 @@ fn evening_and_night_follow_the_clock_and_only_enclosure_offers_sheltered_rest()
     });
     d.idle();
     assert!(d.labels.contains("留意敌人") && !d.labels.contains("按 Z 短休"));
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.rest = None;
     n.water = 5000;
     d.idle();
@@ -162,7 +157,7 @@ fn morning_route_yields_to_live_supplies_at_seven() {
     }
     show(&mut d, time);
     assert!(d.labels.contains("天亮了") && d.labels.contains("规划供水"));
-    d.world.inventory.slots[0] = Some(stack(BERRIES));
+    d.world.inventory.slots[0] = Some(stack(BERRIES, 1));
     time.advance_tick();
     show(&mut d, time);
     assert!(d.labels.contains("食物 1") && !d.labels.contains("天亮了"));
@@ -248,22 +243,14 @@ fn review_yields_to_warnings_crafting_and_panels_in_a_small_window() {
     d.pixels = [430, 370];
     d.dpi = 1.25;
     d.settings.scale = UiScale::Percent125;
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     d.idle();
     assert!(d.labels.contains("食物 0") && !d.hud.consumes(Some(Pos2::new(172., 148.))));
-    craft_state(&mut d).active = Some(CraftActionView {
-        action_id: 5,
-        recipe_id: "exa:craft_stone_knife".into(),
-        target_slot: None,
-        total_ticks: 90,
-        remaining_ticks: 45,
-    });
+    craft_state(&mut d).active = Some(knife_job(5, 45));
     d.idle();
     assert!(d.labels.contains("制作中") && !d.labels.contains("食物 0"));
     craft_state(&mut d).active = None;
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.water = 0;
     n.damage_in = 3;
     n.wounds[0].bleeding = 2;

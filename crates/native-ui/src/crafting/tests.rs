@@ -1,7 +1,8 @@
 //! Use offline layout with long nonsubmittable names. Live validation reads only the login catalogue.
 use super::*;
+use crate::test_input::{key_press, pointer, tap};
 use crate::{hud, Menu};
-use egui::{vec2, Event as Raw, PointerButton, Pos2};
+use egui::{vec2, Event as Raw, Pos2};
 use exa_native_client::{
     input::{Edge, Key, Mode},
     settings::{Settings, Startup},
@@ -75,30 +76,6 @@ struct Driver {
 
 fn directory() -> PathBuf {
     crate::host_dir::create("m6d", false)
-}
-
-fn tap(game: &mut Controller, key: Key, shift: bool) -> Intent<'static> {
-    let event = |edge| input::Event::Key {
-        physical: key,
-        logical: key,
-        edge,
-        modifiers: input::Modifiers {
-            shift,
-            ..Default::default()
-        },
-    };
-    let intent = game.event(event(Edge::Press), false).intent.unwrap();
-    assert!(game.event(event(Edge::Release), true).intent.is_none());
-    intent
-}
-
-fn pointer(pos: Pos2, pressed: bool) -> Raw {
-    Raw::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    }
 }
 
 fn sample_rows() -> Vec<Recipe> {
@@ -234,16 +211,7 @@ impl Driver {
     fn key(&mut self, key: Key, shift: bool, raw: egui::Key) -> Output {
         let intent = tap(&mut self.game, key, shift);
         assert!(self.page.intent(&intent));
-        self.draw(vec![Raw::Key {
-            key: raw,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers {
-                shift,
-                ..Default::default()
-            },
-        }])
+        self.draw(vec![key_press(raw, shift)])
     }
 
     fn rect(&self, key: Button) -> Rect {
@@ -326,13 +294,7 @@ fn consumed_shortcuts_raw_keys_and_hidden_focus_do_not_activate() {
     command.inventory = None;
     command.scope = Scope::default();
     assert!(!d.page.intent(&command));
-    let raw = d.draw(vec![Raw::Key {
-        key: egui::Key::Escape,
-        pressed: true,
-        physical_key: None,
-        repeat: false,
-        modifiers: Default::default(),
-    }]);
+    let raw = d.draw(vec![key_press(egui::Key::Escape, false)]);
     assert!(raw.ui.is_none() && raw.cue.is_none() && raw.request.is_none());
     let _ = d.click(Button::Row(1));
     d.idle();
@@ -408,16 +370,9 @@ fn search_handles_ime_confirmation_and_shortcuts_on_relayout() {
     let _ = d.key(Key::Enter, false, egui::Key::Enter);
     d.idle();
     assert!(d.page.editing());
-    let raw_key = |key| Raw::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Default::default(),
-    };
     let out = d.draw(vec![
         Raw::Ime(egui::ImeEvent::Commit("工具".into())),
-        raw_key(egui::Key::Enter),
+        key_press(egui::Key::Enter, false),
     ]);
     assert!(out.ui.is_none() && out.request.is_none() && d.page.editing());
     assert_eq!(d.page.query, "工具");
@@ -425,7 +380,10 @@ fn search_handles_ime_confirmation_and_shortcuts_on_relayout() {
         let intent = tap(&mut d.game, key, false);
         assert!(!d.page.intent(&intent));
     }
-    let out = d.draw(vec![Raw::Text(" c/".into()), raw_key(egui::Key::Enter)]);
+    let out = d.draw(vec![
+        Raw::Text(" c/".into()),
+        key_press(egui::Key::Enter, false),
+    ]);
     assert_eq!(d.page.query, "工具 c/");
     assert!(!d.page.editing() && out.request.is_none() && out.ui.is_none() && out.slash.is_none());
     d.idle();

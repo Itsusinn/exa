@@ -3,14 +3,6 @@ use exa_protocol::{CraftActionView, CraftResult, CraftStatus, CraftView, Progres
 
 mod survival;
 
-fn stack(id: &str) -> InventoryEntry {
-    InventoryEntry {
-        item_id: id.into(),
-        quantity: 1,
-        instance: None,
-    }
-}
-
 fn publish(d: &mut Driver, position: [f32; 3]) {
     let world = &mut d.world;
     world.apply_legacy_snapshot(Snapshot3d {
@@ -63,7 +55,7 @@ fn actual_movement_and_bag_are_independent_of_keys_and_order() {
         ("exa:birch_wood", "白桦原木"),
         ("exa:pine_wood", "松木"),
     ] {
-        d.world.inventory.slots[35] = Some(stack(id));
+        d.world.inventory.slots[35] = Some(stack(id, 1));
         d.idle();
         assert!(d.labels.contains(&format!("木板 ×4 · {label}")));
         assert!(d.labels.contains("开局目标 3/5"));
@@ -84,7 +76,7 @@ fn actual_movement_and_bag_are_independent_of_keys_and_order() {
 fn start_success_rejection_and_interruption_never_award_boards() {
     let mut d = Driver::new();
     publish(&mut d, [0., 0., 1.]);
-    d.world.inventory.slots[2] = Some(stack("exa:pine_wood"));
+    d.world.inventory.slots[2] = Some(stack("exa:pine_wood", 1));
     d.panel = Panel::Inventory;
     d.idle();
     d.panel = Panel::None;
@@ -104,9 +96,9 @@ fn start_success_rejection_and_interruption_never_award_boards() {
     });
     d.idle();
     assert!(d.labels.contains("站稳等候") && d.labels.contains("开局目标 3/5"));
-    d.world.survival.as_mut().unwrap().needs.fatigue = 6000;
+    d.needs().fatigue = 6000;
     assert_eq!(d.alerts(), ["近战变慢 · 先结束制作"]);
-    d.world.survival.as_mut().unwrap().needs.fatigue = 0;
+    d.needs().fatigue = 0;
     craft_state(&mut d).active = None;
     for status in [
         CraftStatus::Interrupted,
@@ -117,7 +109,7 @@ fn start_success_rejection_and_interruption_never_award_boards() {
         d.idle();
         assert!(d.labels.contains("木板 ×4 · 松木") && !d.labels.contains("采集石块"));
     }
-    d.world.inventory.slots[2] = Some(stack("exa:plank"));
+    d.world.inventory.slots[2] = Some(stack("exa:plank", 1));
     d.idle();
     assert!(d.labels.contains("开局目标 4/5") && d.labels.contains("石刀"));
     d.world.inventory.slots[2] = None;
@@ -129,14 +121,14 @@ fn start_success_rejection_and_interruption_never_award_boards() {
 #[test]
 fn supplies_skip_prerequisites_and_only_current_materials_unlock_the_knife_tip() {
     let mut d = Driver::new();
-    d.world.inventory.slots[35] = Some(stack("exa:wood"));
+    d.world.inventory.slots[35] = Some(stack("exa:wood", 1));
     d.idle();
     assert!(d.labels.contains("按 Tab 打开背包") && !d.labels.contains("向树"));
-    d.world.inventory.slots[35] = Some(stack("exa:plank"));
+    d.world.inventory.slots[35] = Some(stack("exa:plank", 1));
     d.generation += 1;
     d.idle();
     assert!(d.labels.contains("开局目标 4/5") && d.labels.contains("采集石块"));
-    d.world.inventory.slots[8] = Some(stack("exa:stone"));
+    d.world.inventory.slots[8] = Some(stack("exa:stone", 1));
     d.idle();
     assert!(d.labels.contains("制作暂不可用"));
     craft_state(&mut d);
@@ -151,12 +143,16 @@ fn supplies_skip_prerequisites_and_only_current_materials_unlock_the_knife_tip()
 }
 
 fn knife() -> InventoryEntry {
-    InventoryEntry {
-        instance: Some(ItemInstance {
-            uuid: [3; 16],
-            durability: 10,
-        }),
-        ..stack("exa:craft/stone_knife")
+    tool("exa:craft/stone_knife", [3; 16], 10)
+}
+
+fn knife_job(action_id: u64, remaining_ticks: u16) -> CraftActionView {
+    CraftActionView {
+        action_id,
+        recipe_id: "exa:craft_stone_knife".into(),
+        target_slot: None,
+        total_ticks: 90,
+        remaining_ticks,
     }
 }
 
@@ -199,13 +195,7 @@ fn only_the_finished_knife_job_of_this_character_counts_without_an_item() {
         let mut d = Driver::new();
         let v = craft_state(&mut d);
         v.request_id = 7;
-        v.active = Some(CraftActionView {
-            action_id: 7,
-            recipe_id: "exa:craft_stone_knife".into(),
-            target_slot: None,
-            total_ticks: 90,
-            remaining_ticks: 1,
-        });
+        v.active = Some(knife_job(7, 1));
         v.result = Some(CraftResult {
             request_id: 7,
             status: CraftStatus::Success,
@@ -232,7 +222,7 @@ fn only_the_finished_knife_job_of_this_character_counts_without_an_item() {
 fn toggle_is_local_to_a_live_survival_character_and_survives_blur() {
     let mut d = Driver::new();
     d.redraw = true;
-    d.world.inventory.slots[0] = Some(stack("exa:plank"));
+    d.world.inventory.slots[0] = Some(stack("exa:plank", 1));
     d.generation += 1;
     d.idle();
     assert_eq!(d.hud.goals.steps(), [true, true, true, true, false]);
@@ -288,7 +278,7 @@ fn toggle_is_local_to_a_live_survival_character_and_survives_blur() {
 fn receipts_expire_and_new_lives_or_refocus_do_not_replay_them() {
     let mut d = Driver::new();
     d.redraw = true;
-    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    let n = d.needs();
     n.request_id = 8;
     n.feedback = "采得一份野果。".into();
     d.idle();
@@ -300,7 +290,7 @@ fn receipts_expire_and_new_lives_or_refocus_do_not_replay_them() {
     d.time += 4.;
     d.idle();
     assert!(!d.labels.contains("取空后再拆"));
-    d.world.survival.as_mut().unwrap().needs.request_id += 1;
+    d.needs().request_id += 1;
     d.idle();
     assert!(d.labels.contains("采得一份野果"));
     craft_state(&mut d).result = Some(CraftResult {
@@ -332,16 +322,9 @@ fn crafting_progress_survives_simultaneous_feedback_and_yields_to_panels() {
     d.pixels = [430, 370];
     d.dpi = 1.25;
     d.settings.scale = UiScale::Percent125;
-    let v = craft_state(&mut d);
-    v.active = Some(CraftActionView {
-        action_id: 5,
-        recipe_id: "exa:craft_stone_knife".into(),
-        target_slot: None,
-        total_ticks: 90,
-        remaining_ticks: 45,
-    });
+    craft_state(&mut d).active = Some(knife_job(5, 45));
     d.world.container_error = "物品已变化。".into();
-    d.world.survival.as_mut().unwrap().needs.feedback = "采得一份野果。".into();
+    d.needs().feedback = "采得一份野果。".into();
     d.idle();
     assert!(d.labels.contains("制作中 · 剩余 1.5 秒") && d.labels.contains("物品已变化"));
     assert!(!d.labels.contains("采得一份野果"));
@@ -361,12 +344,10 @@ fn crafting_progress_survives_simultaneous_feedback_and_yields_to_panels() {
 #[test]
 fn stack_quantity_does_not_restart_the_caption_or_duplicate_the_placement_name() {
     let mut d = Driver::new();
-    d.world.inventory.slots[0] = Some(stack("exa:plank"));
+    d.world.inventory.slots[0] = Some(stack("exa:plank", 1));
     d.idle();
     assert!(d.labels.contains("木板  ·  ×1"));
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     d.aim(exa_protocol::STONE, Harvest::Available);
     d.block = Some(exa_native_client::industry::BlockHint {
         place: Some(exa_native_client::industry::Placement {

@@ -1,7 +1,8 @@
 //! Offline fixtures supply read-only fields. Isolated loopback servers publish interactive devices.
 use super::*;
+use crate::test_input::{key_event, key_press};
 use crate::{hud, Menu};
-use egui::{vec2, Event, PointerButton, Pos2};
+use egui::{vec2, Event, Pos2};
 use exa_native_client::{
     input::{Edge, Key},
     settings::{Settings, Startup},
@@ -123,15 +124,7 @@ pub(crate) fn device(kind: Kind) -> Equipment {
 }
 
 fn tap(game: &mut Controller, key: Key, shift: bool) -> controller::Effects<'static> {
-    let event = |edge| input::Event::Key {
-        logical: key,
-        physical: key,
-        edge,
-        modifiers: input::Modifiers {
-            shift,
-            ..Default::default()
-        },
-    };
+    let event = |edge| key_event(key, shift, edge);
     let effects = game.event(event(Edge::Press), false);
     assert!(game.event(event(Edge::Release), true).intent.is_none());
     effects
@@ -148,15 +141,7 @@ fn fixture_key(scope: Scope, key: Key, shift: bool) -> Intent<'static> {
         focus: Focus::Control,
         ..Default::default()
     });
-    let event = input::Event::Key {
-        logical: key,
-        physical: key,
-        edge: Edge::Press,
-        modifiers: input::Modifiers {
-            shift,
-            ..Default::default()
-        },
-    };
+    let event = key_event(key, shift, Edge::Press);
     Intent {
         scope,
         view: keys.view(),
@@ -168,12 +153,7 @@ fn fixture_key(scope: Scope, key: Key, shift: bool) -> Intent<'static> {
 fn pointer(pos: Pos2, pressed: bool) -> Vec<Event> {
     vec![
         Event::PointerMoved(pos),
-        Event::PointerButton {
-            pos,
-            pressed,
-            button: PointerButton::Primary,
-            modifiers: Default::default(),
-        },
+        crate::test_input::pointer(pos, pressed),
     ]
 }
 
@@ -319,16 +299,7 @@ impl Driver {
             tap(&mut self.game, key, shift).intent.unwrap()
         };
         assert!(self.page.intent(&intent));
-        self.draw(vec![Event::Key {
-            key: raw,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers {
-                shift,
-                ..Default::default()
-            },
-        }])
+        self.draw(vec![key_press(raw, shift)])
     }
 
     fn pos(&self, key: &Button<()>) -> Pos2 {

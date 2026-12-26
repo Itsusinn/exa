@@ -7,9 +7,7 @@ use exa_protocol::{
 
 fn aimed() -> Driver {
     let mut d = Driver::new();
-    let _ = d
-        .game
-        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.left_button(Edge::Press);
     d.redraw = true;
     d
 }

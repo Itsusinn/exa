@@ -12,10 +12,6 @@ impl Driver {
         pass.now = self.time;
         pass.alerts().into_iter().map(|row| row.text).collect()
     }
-
-    fn needs(&mut self) -> &mut NeedsView {
-        &mut self.world.survival.as_mut().unwrap().needs
-    }
 }
 
 #[test]
@@ -61,9 +57,7 @@ fn fatigue_warns_before_each_melee_penalty_and_stays_quiet_while_resting() {
 fn low_supplies_use_actual_slot_and_controls_without_guessing_a_deadline() {
     let mut d = Driver::new();
     for edge in [Edge::Press, Edge::Release] {
-        let _ = d
-            .game
-            .event(input::Event::Button(Button::Left, edge), false);
+        d.left_button(edge);
     }
     d.needs().water = 6001;
     assert!(d.alerts().is_empty());
@@ -76,11 +70,7 @@ fn low_supplies_use_actual_slot_and_controls_without_guessing_a_deadline() {
     assert_eq!(d.alerts(), ["水分偏低 · 瞄准水面按 H"]);
     d.needs().water = 6000;
     assert_eq!(d.alerts(), ["水分不足 · 瞄准水面按 H"]);
-    d.world.inventory.slots[0] = Some(InventoryEntry {
-        item_id: DRINK.into(),
-        instance: None,
-        quantity: 1,
-    });
+    d.world.inventory.slots[0] = Some(stack(DRINK, 1));
     for (value, stage) in [(2001, "不足"), (2000, "告急"), (1, "告急")] {
         d.needs().water = value;
         assert_eq!(d.alerts(), [format!("水分{stage} · U 饮水")]);
@@ -145,11 +135,7 @@ fn thermal_and_injury_advice_respects_every_recovery_gate() {
         Some("全部止血、食水均补至超过 60%、回暖至 35°C")
     );
     assert_eq!(d.alerts(), ["流血 · 寻找绷带", "失温 · 留在庇护处回暖"]);
-    d.world.inventory.slots[8] = Some(InventoryEntry {
-        item_id: BANDAGE.into(),
-        instance: None,
-        quantity: 1,
-    });
+    d.world.inventory.slots[8] = Some(stack(BANDAGE, 1));
     assert_eq!(d.alerts()[0], "流血 · Tab → 状态 B");
     d.needs().dressing = Some(DressingView {
         action_id: 9,
