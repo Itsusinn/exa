@@ -1,6 +1,13 @@
 //! Per-session inspection replies. Reports are derived and never saved.
 use super::*;
 
+fn tracks_structure(report: &AssemblyReport) -> bool {
+    matches!(
+        report.status,
+        AssemblyStatus::Complete | AssemblyStatus::Incomplete
+    )
+}
+
 impl VoxelWorld {
     pub(super) fn check_assembly(
         &mut self,
@@ -76,8 +83,9 @@ impl VoxelWorld {
                 message: error.to_string(),
             },
         };
-        self.industry
-            .set_assembly_structure(crate::assembly::structure(&self.terrain.equipment));
+        if tracks_structure(&report) {
+            self.industry.track_assembly(&self.terrain.equipment);
+        }
         let p = self.players.get_mut(&player).unwrap();
         p.connection.assembly_after = self.tick.saturating_add(15);
         p.connection.assembly_report = Some(report.clone());
@@ -87,30 +95,24 @@ impl VoxelWorld {
     /// No repeated matching or process solving. A single bounded structural comparison
     /// invalidates inspected reports on construction/direction changes, including new pipes.
     pub(super) fn broadcast_assembly_reports(&mut self) {
-        if !self.players.values().any(|p| {
-            p.connection.assembly_report.as_ref().is_some_and(|r| {
-                matches!(
-                    r.status,
-                    AssemblyStatus::Complete | AssemblyStatus::Incomplete
-                )
-            })
-        }) {
+        let has_reports = self.players.values().any(|p| {
+            p.connection
+                .assembly_report
+                .as_ref()
+                .is_some_and(tracks_structure)
+        });
+        if !self
+            .industry
+            .invalidate_assembly(&self.terrain.equipment, has_reports)
+        {
             return;
         }
-        let current = crate::assembly::structure(&self.terrain.equipment);
-        if self.industry.assembly_structure() == current {
-            return;
-        }
-        self.industry.set_assembly_structure(current);
         let mut slow = vec![];
         for (&id, p) in &mut self.players {
             let Some(report) = &mut p.connection.assembly_report else {
                 continue;
             };
-            if !matches!(
-                report.status,
-                AssemblyStatus::Complete | AssemblyStatus::Incomplete
-            ) {
+            if !tracks_structure(report) {
                 continue;
             }
             report.status = AssemblyStatus::Stale;
@@ -150,6 +152,101 @@ mod tests {
         let delta = [0.0f32, 1.5 - (1.0 + exa_simulation::EYE_HEIGHT), 2.5];
         w.check_assembly(1, req, 1, 0, std::f32::consts::PI, delta[1].atan2(delta[2]));
     }
+    fn next_report(rx: &mut mpsc::Receiver<ServerMessage>) -> AssemblyReport {
+        let ServerMessage::AssemblyReport(report) = rx.try_recv().unwrap() else {
+            panic!("expected an assembly report");
+        };
+        assert!(report.valid());
+        report
+    }
+
+    #[test]
+    fn stale_before_retry_then_check_against_the_new_pump_direction() {
+        let (mut w, mut rx) = world();
+        check(&mut w, 1);
+        assert_eq!(next_report(&mut rx).status, AssemblyStatus::Complete);
+        w.terrain.equipment.get_mut(&11).unwrap().pump_reversed = true;
+        w.tick += 15;
+        check(&mut w, 2);
+        let stale = next_report(&mut rx);
+        assert_eq!((stale.request_id, stale.status), (1, AssemblyStatus::Stale));
+        assert!(stale.lines.is_empty());
+        let next = next_report(&mut rx);
+        assert_eq!(
+            (next.request_id, next.status),
+            (2, AssemblyStatus::Incomplete)
+        );
+        assert!(next.lines[0].message.contains("泵方向错误"));
+        w.broadcast_assembly_reports();
+        assert!(rx.try_recv().is_err());
+        check(&mut w, 2);
+        assert_eq!(next_report(&mut rx), next);
+        w.terrain.equipment.get_mut(&11).unwrap().pump_reversed = false;
+        w.broadcast_assembly_reports();
+        w.broadcast_assembly_reports();
+        let stale = next_report(&mut rx);
+        assert_eq!((stale.request_id, stale.status), (2, AssemblyStatus::Stale));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn reports_ignore_racks_and_controls_but_include_the_whole_column_design() {
+        use crate::assembly::tests::device;
+        let (mut w, mut rx) = world();
+        let mut tower = device(40, EquipmentKind::Column, [20, 1, 0]);
+        tower.column_design = Some(ColumnDesign::default());
+        w.terrain.equipment.insert(40, tower);
+        check(&mut w, 1);
+        assert_eq!(next_report(&mut rx).status, AssemblyStatus::Complete);
+
+        let rack = device(90, EquipmentKind::PipeRack, [-1, 1, 0]);
+        w.terrain.equipment.insert(90, rack);
+        w.terrain.equipment.get_mut(&11).unwrap().enabled = true;
+        w.terrain.equipment.get_mut(&10).unwrap().revision += 1;
+        w.broadcast_assembly_reports();
+        w.terrain.equipment.remove(&90);
+        w.broadcast_assembly_reports();
+        assert!(rx.try_recv().is_err());
+
+        let tower = w.terrain.equipment.get_mut(&40).unwrap();
+        let geometry = tower.geometry();
+        tower.column_design.as_mut().unwrap().spec.reflux_ratio += 1.0;
+        assert!(tower.valid());
+        assert_eq!(tower.geometry(), geometry);
+        w.broadcast_assembly_reports();
+        assert_eq!(next_report(&mut rx).status, AssemblyStatus::Stale);
+        w.broadcast_assembly_reports();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_rejected_or_departing_viewer_cannot_retire_another_viewers_report() {
+        for disconnect in [false, true] {
+            let (mut w, mut rx) = world();
+            let (tx, mut other) = mpsc::channel(16);
+            w.register_at(2, tx, [1.0, 1.0, -2.0]).unwrap();
+            check(&mut w, 1);
+            let pitch = (1.5 - (1.0 + exa_simulation::EYE_HEIGHT)).atan2(2.5);
+            w.check_assembly(2, 10, 1, 0, std::f32::consts::PI, pitch);
+            assert_eq!(next_report(&mut rx).status, AssemblyStatus::Complete);
+            assert_eq!(next_report(&mut other).status, AssemblyStatus::Complete);
+            if disconnect {
+                w.unregister_player(2);
+            } else {
+                // The second viewer replaces only their own report during cooldown.
+                w.check_assembly(2, 11, 1, 0, std::f32::consts::PI, pitch);
+                assert_eq!(next_report(&mut other).status, AssemblyStatus::Rejected);
+            }
+            w.broadcast_assembly_reports();
+            assert!(rx.try_recv().is_err());
+            w.terrain.equipment.remove(&13);
+            w.broadcast_assembly_reports();
+            let stale = next_report(&mut rx);
+            assert_eq!((stale.request_id, stale.status), (1, AssemblyStatus::Stale));
+            assert!(other.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn closed_inspection_queue_ends_fresh_cached_and_invalidated_reports() {
         for case in ["fresh", "cached", "stale"] {

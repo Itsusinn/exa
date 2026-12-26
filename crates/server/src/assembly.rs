@@ -2,7 +2,7 @@
 //! This is a construction report, never a condition for process execution.
 use connections::{pump_matches, Connections};
 use exa_protocol::{
-    AssemblyLine, AssemblyReport, AssemblyStatus, Equipment, EquipmentKind, TankSize, MAX_EQUIPMENT,
+    AssemblyLine, AssemblyReport, AssemblyStatus, Equipment, EquipmentKind, MAX_EQUIPMENT,
 };
 use exa_simulation::equipment::EquipmentPort;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,34 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod connections;
 mod reflux;
 
-/// Only built structure affects report validity; running material/control readings do not.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Structure {
-    id: u64,
-    kind: EquipmentKind,
-    origin: [i32; 3],
-    axis: u8,
-    ends: Option<[u8; 2]>,
-    size: Option<TankSize>,
-    reversed: bool,
-    design: Option<exa_protocol::ColumnDesign>,
-}
-pub fn structure(devices: &BTreeMap<u64, Equipment>) -> Vec<Structure> {
-    devices
-        .values()
-        .filter(|d| d.kind != EquipmentKind::PipeRack)
-        .map(|d| Structure {
-            id: d.id,
-            kind: d.kind,
-            origin: d.origin,
-            axis: d.axis,
-            ends: d.pipe_ends,
-            size: d.tank_size,
-            design: d.column_design.clone(),
-            reversed: d.kind == EquipmentKind::Pump && d.pump_reversed,
-        })
-        .collect()
-}
+pub use crate::installation::{structure, Structure};
 
 pub fn inspect(
     devices: &BTreeMap<u64, Equipment>,
@@ -206,12 +179,12 @@ fn check_tanks(devices: &BTreeMap<u64, Equipment>, lines: &mut [AssemblyLine], c
     if column {
         return;
     }
-    for circuit in lines.chunks_exact_mut(2) {
-        let (Some(left), Some(right)) = (circuit[0].tank_id, circuit[1].tank_id) else {
+    for [inlet, outlet] in lines.as_chunks_mut::<2>().0 {
+        let (Some(left), Some(right)) = (inlet.tank_id, outlet.tank_id) else {
             continue;
         };
         if devices[&left].kind != devices[&right].kind {
-            for line in circuit {
+            for line in [inlet, outlet] {
                 line.valid = false;
                 line.message = "同一流道不能混接常压水罐与烃密闭罐。".into();
             }
@@ -222,6 +195,7 @@ fn check_tanks(devices: &BTreeMap<u64, Equipment>, lines: &mut [AssemblyLine], c
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use exa_model::TankSize;
     pub(crate) fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
         Equipment {
             id,

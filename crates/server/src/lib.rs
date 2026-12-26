@@ -5,6 +5,7 @@ pub mod config;
 pub mod entity_data;
 pub mod frontier_data;
 pub mod industry_data;
+mod installation;
 pub mod items;
 pub mod network;
 pub mod player_data;

@@ -1,5 +1,6 @@
 //! Authority-owned counters, ledger and publication of validated equipment changes.
 use crate::industry_data::ExchangeLedger;
+use crate::installation::{matches_structure, same_installation, structure, Structure};
 use crate::voxel::{industrial_commit, inventory, pipe_laying};
 use anyhow::{Context, Result};
 use exa_model::{Equipment, PlayerInventory, MAX_EQUIPMENT};
@@ -8,25 +9,13 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
-// Unlike render geometry, a fixed installation includes the full construction
-// specification. Controls and flow candidates have different rules for other fields.
-pub(super) fn same_installation(old: &Equipment, device: &Equipment) -> bool {
-    old.id == device.id
-        && old.kind == device.kind
-        && old.origin == device.origin
-        && old.axis == device.axis
-        && old.pipe_ends == device.pipe_ends
-        && old.tank_size == device.tank_size
-        && old.column_design == device.column_design
-}
-
 #[derive(Debug)]
 pub(in crate::voxel) struct IndustryState {
     revision: u64,
     interrupted: bool,
     next_equipment_id: u64,
     ledger: ExchangeLedger,
-    assembly_structure: Vec<crate::assembly::Structure>,
+    assembly_structure: Option<Vec<Structure>>,
 }
 
 impl IndustryState {
@@ -41,9 +30,6 @@ impl IndustryState {
     }
     pub(in crate::voxel) fn ledger_ref(&self) -> &ExchangeLedger {
         &self.ledger
-    }
-    pub(in crate::voxel) fn assembly_structure(&self) -> &[crate::assembly::Structure] {
-        &self.assembly_structure
     }
     pub(in crate::voxel) fn interrupt(&mut self) {
         self.interrupted = true;
@@ -188,11 +174,24 @@ impl IndustryState {
         )
     }
 
-    pub(in crate::voxel) fn set_assembly_structure(
+    // check_assembly refreshes older reports before issuing a new one.
+    pub(in crate::voxel) fn track_assembly(&mut self, devices: &BTreeMap<u64, Equipment>) {
+        self.assembly_structure
+            .get_or_insert_with(|| structure(devices));
+    }
+
+    pub(in crate::voxel) fn invalidate_assembly(
         &mut self,
-        structure: Vec<crate::assembly::Structure>,
-    ) {
-        self.assembly_structure = structure;
+        devices: &BTreeMap<u64, Equipment>,
+        has_reports: bool,
+    ) -> bool {
+        if !has_reports {
+            self.assembly_structure = None;
+            return false;
+        }
+        self.assembly_structure
+            .take_if(|previous| !matches_structure(previous, devices))
+            .is_some()
     }
 
     pub(super) fn restore_archive(&mut self, revision: u64, next_id: u64, ledger: ExchangeLedger) {
@@ -226,7 +225,7 @@ impl Default for IndustryState {
             interrupted: false,
             next_equipment_id: 1,
             ledger: ExchangeLedger::default(),
-            assembly_structure: Vec::new(),
+            assembly_structure: None,
         }
     }
 }

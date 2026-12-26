@@ -1,6 +1,6 @@
 //! Check a worker proposal without mutating authority records or re-solving the group.
+use crate::installation::same_installation;
 use crate::process::{stored_energy_j, FlowStep};
-use crate::voxel::industry::state::same_installation;
 use exa_model::Equipment;
 use std::collections::BTreeMap;
 
