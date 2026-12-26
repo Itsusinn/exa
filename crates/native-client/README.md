@@ -43,9 +43,9 @@
 
 控制器中的 `Host` 沿用现有 UUID 路径规则。隔离测试可在首次菜单绘制前指定身份路径。单人通过回环 TLS QUIC 登录，已有存档的模式优先。离线漫游只演示移动与碰撞。
 
-- 控制器用采样当时的 `Frame.scope` 搭配 `PlayerInput`，攻击和拾取只传按下边沿。失焦或打开面板时立即清空按键和未进入固定步的动作，保持中性输入。
-- 用 `frame()` 借阅本帧。相机使用 `render_position` 和 `rotation`，预测身体见 `world.body`，在线权威身体见 `world.authoritative_body()`。首次就绪或复活按出生朝向和 `world.inventory.selected` 初始化。地面物品借用 `world.ground_items()`，同一来源以 `ground_changed_at()` 判断变化。
-- `dispatch` 使用按钮绘制时的作用域。车辆、居民和追踪操作统一交给下文的 `Frontier`，由它保留当时的来源和原始意图，并独占读取 `Controller::take_frontier_events`。角色或会话失效时丢弃旧界面。
+- [帧输入](src/input.rs)沿用 `FrameInput` 名称，直接导出共享的 [`PlayerInput`](../model/src/player.rs)。控制器将它和采样时的 `Frame.scope` 一起交给宿主，攻击和拾取只传按下边沿。失焦或打开面板时立即清空按键和未进入固定步的动作，保持中性输入。
+- 用 `frame()` 借阅本帧。相机按 `render_position` 和[模拟层视点](../simulation/src/targeting.rs)计算眼睛位置，朝向取 `rotation`。预测身体见 `world.body`，在线权威身体见 `world.authoritative_body()`。首次就绪或复活按出生朝向和 `world.inventory.selected` 初始化。地面物品借用 `world.ground_items()`，同一来源以 `ground_changed_at()` 判断变化。
+- [命令分发](src/controller/commands.rs)使用按钮绘制时的作用域。快捷键操作和不可用提示取自同一次背包查询。车辆、居民和追踪操作统一交给下文的 `Frontier`，由它保留当时的来源和原始意图，并独占读取 `Controller::take_frontier_events`。角色或会话失效时丢弃旧界面。
 - 取消或返回首页用 `disconnect`，换世界可直接 `start`，关窗用 `request_exit`。在 `Stopping` 继续逐帧轮询，等到 `Exited` 再退出进程。若保存失败会返回 `Home`，显示 `status` 并等待玩家再次选择。
 
 从仓库根运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --all-features -- --test-threads=1`。测试使用独立的临时世界、身份、证书和 IPv4 回环随机端口，仅验证运行逻辑与网络。测试中的绘制回执和鼠标事件均由用例注入，未验证实窗和 GPU。

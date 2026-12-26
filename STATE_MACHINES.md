@@ -73,7 +73,8 @@
 | 菜单与焦点 | [菜单](crates/native-ui/src/menu.rs)管理页面与设置草稿，[桌面宿主](crates/native-desktop/src/ui/bridge.rs)消费 Start、Disconnect、RequestExit 和设置动作 | 登录可取消，停服等待保存完成。关闭菜单时保持光标自由 |
 | 按键绑定 | 游戏菜单进入[按键绑定](crates/native-ui/src/menu/bindings.rs)，选择动作后等候一次按键，成功后应用并保存 | 冲突保留原绑定。Esc、失焦和离开页面取消等候。只在控制视角时映射世界操作，面板和聊天保留原键 |
 | 角色面板 | Tab 打开[随身物品](crates/native-ui/src/inventory.rs)。B 和 T 切换状态与任务，C 进入制作，行动记录仍由 HUD 接管 | 任务页只读本人的开局进度、时段建议和委托页。切页时清理上页的按下状态，容器继续使用独立的存取界面 |
-| 世界输入 | [Input](crates/native-client/src/input.rs)仅在玩家主动左击后申请捕获，[Owner](crates/native-desktop/src/lib.rs)核对请求编号并释放指针 | 首击只接管视角。失焦、死亡或打开界面清空按键和动作。虚拟输入不操作桌面指针 |
+| 世界输入 | [Input](crates/native-client/src/input.rs)直接采样[共享输入](crates/model/src/player.rs)，仅在玩家主动左击后申请捕获，[Owner](crates/native-desktop/src/lib.rs)核对请求编号并释放指针 | 首击只接管视角。失焦、死亡或打开界面清空按键和动作。虚拟输入不操作桌面指针 |
+| 面板焦点 | [顺序切换](crates/native-ui/src/focus.rs)从首次匹配的当前控件移到相邻控件，首尾相接。焦点缺失时正向从首项进入，反向从末项进入 | 建造和设计跳过加减按钮。设备检查在数字编辑后等待重新布局，再执行挂起的切换。面板自行检查点击和键盘选择冲突 |
 | 背包、聊天和箱子 | [世界面板](crates/native-desktop/src/ui/world.rs)与控制器同步当前界面。[背包](crates/native-client/src/host/inventory.rs)区分等待箱子和已打开箱子 | 只接受请求位置的新快照。等候超过 3 秒、访问丢失或位置变化时关闭。旧快照不能重开 |
 | 只读容器预览 | [临时访问](crates/native-client/src/host/inventory/preview.rs)与正式开箱分开，预览不能签发存取操作。两者都通过[有序会话](crates/client/src/session/containers.rs)在 Open 后发送 Ping，等匹配的 Pong 后才接受同一玩家、世代和位置的新快照 | 松键、换目标、失焦、访问丢失或 3 秒没有新快照时撤销预览。Close 入队失败会重试，后续受限操作须排在 Close 之后。按 E 重新申请正式访问 |
 | 生存教学与清晨提示 | [开局教学](crates/native-ui/src/hud/goals.rs)只在本机记住是否学过。制刀后按 F1 查看[当前物资与庇护建议](crates/native-ui/src/hud/survival.rs)。同一存活角色连续看到夜间跨入 06:00 时显示远行建议，07:00 恢复白天提示 | 相邻同步时刻须单调且相差不超过 30 步。换人、重连、失焦、死亡或退出生存 HUD 时清除观察记录。学习标记不提供物资或过夜证明 |

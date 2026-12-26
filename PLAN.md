@@ -26,7 +26,7 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 Tab 打开[角色面板](crates/native-ui/src/inventory/grid/board.rs)，默认保留背包。状态页显示生命、生存读数、六处伤势和护理操作。[任务页](crates/native-ui/src/hud/goals.rs)复用 F1 的教学进度与时段建议，读取本人的当前委托页，收起 F1 后仍可回顾。Linux 虚拟输入覆盖切页和失焦，Vulkan 回读检查了宽窄窗口的状态、任务、真实包扎进度与取消按钮。另在隔离 Xvfb 窗口进入单人生存新档，使用虚拟输入和 Vulkan 软件渲染核对 1280×800 的背包、任务、状态和 Esc 菜单，关闭后确认已停服并返回首页。
 
-Esc 菜单的[按键绑定](crates/native-ui/src/menu/bindings.rs)复用本机设置的保存与重试流程。17 项[世界操作](crates/native-client/src/input/bindings.rs)支持字母键和空格，面板快捷键和文字输入独立。[桌面测试](crates/native-desktop/src/ui/tests.rs)验证修改后立即应用和重启读回，另有按键冲突、失焦取消与恢复默认测试。尚未在 Windows 和实体键盘上验收。
+Esc 菜单的[按键绑定](crates/native-ui/src/menu/bindings.rs)复用本机设置的保存与重试流程。17 项[世界操作](crates/native-client/src/input/bindings.rs)支持字母键和空格，面板快捷键和文字输入独立。建造、设计、制作、设备检查和车辆居民面板共用[焦点轮转](crates/native-ui/src/focus.rs)，各自决定可选项和按键冲突处理。[桌面测试](crates/native-desktop/src/ui/tests.rs)验证修改后立即应用和重启读回，另有按键冲突、失焦取消与恢复默认测试。尚未在 Windows 和实体键盘上验收。
 
 ### 开局引导与交互反馈（2026-12-26）
 
