@@ -1,7 +1,10 @@
 use crate::terrain;
 use exa_client::{
     movement::Movement,
-    session::{FrontierEvents, Interaction, Model, PageTurn, Session, SubmitError, VehicleClick},
+    session::{
+        ActionFailure, FrontierEvents, Interaction, Model, PageTurn, Session, SubmitError,
+        VehicleClick,
+    },
 };
 use exa_client_core::voxel::WorldPhase;
 use exa_protocol::{CharacterLife, GameMode, PlayerInput};
@@ -131,6 +134,15 @@ pub enum CommandError {
     UnreadReply,
     Craft(exa_client::session::CraftFailure),
     Frontier(SubmitError),
+}
+
+impl From<ActionFailure> for CommandError {
+    fn from(error: ActionFailure) -> Self {
+        match error {
+            ActionFailure::Unavailable => Self::Unavailable,
+            ActionFailure::NotSent(reason) => Self::NotSent(reason),
+        }
+    }
 }
 
 #[derive(Default)]

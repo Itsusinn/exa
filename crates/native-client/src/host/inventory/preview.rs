@@ -100,7 +100,8 @@ impl Host {
             Phase::Aim(start) if tick_frame && now.duration_since(start) >= DWELL => {
                 let position = key.position;
                 let phase = if self
-                    .try_action(|s| s.container(ContainerCommand::Open { position }))
+                    .session
+                    .send_container(ContainerCommand::Open { position })
                     .is_ok()
                 {
                     Phase::Following {

@@ -89,7 +89,13 @@ fn holes_drag_quantity_keyboard_and_quick_move() {
             })
         );
     }
-    let cancel = v.click(Player(5), Click::Left).unwrap();
+    let move_stack = v.click(Player(27), Click::Left).unwrap();
+    assert_eq!(
+        h.submit_inventory(move_stack.clone()),
+        Err(CommandError::Unavailable)
+    );
+    assert_eq!(view(&h).click(Player(27), Click::Left), Some(move_stack));
+    let cancel = view(&h).click(Player(5), Click::Left).unwrap();
     h.submit_inventory(cancel).unwrap();
     assert!(view(&h).held().is_none());
 }
@@ -135,6 +141,13 @@ fn storage_preserves_both_versions_and_never_retargets() {
         view(&h).movement(drag, None),
         Ok(transfer(0, None, 32, false))
     );
+    // A rejected send must leave the same transfer available for retry.
+    assert!(matches!(
+        h.submit_inventory(automatic.clone()),
+        Err(CommandError::NotSent(_))
+    ));
+    assert_eq!(view(&h).transfer_held().as_ref(), Some(&automatic));
+    assert!(h.session.model.container_error.is_empty());
     let old = view(&h).click(Player(9), Click::Left).unwrap();
     h.session.model.container.as_mut().unwrap().revision += 1;
     assert_eq!(h.submit_inventory(old), Err(CommandError::Stale));

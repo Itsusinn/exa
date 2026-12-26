@@ -24,6 +24,13 @@ use exa_protocol::*;
 use exa_simulation::{equipment, grid::Grid, step_in_grid};
 use pipe::{PipePlanKey, Route};
 
+/// Synchronous rejection before the authority sees an action.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActionFailure {
+    Unavailable,
+    NotSent(String),
+}
+
 pub type Model = Client3d;
 
 pub struct Session {
@@ -211,6 +218,11 @@ impl Session {
     }
 
     pub fn needs(&mut self, action: NeedsAction) -> bool {
+        let result = self.send_needs(action);
+        self.report_action(result)
+    }
+
+    pub fn send_needs(&mut self, action: NeedsAction) -> Result<(), ActionFailure> {
         let generation = self.life_generation();
         let provision = matches!(
             action,
@@ -221,14 +233,13 @@ impl Session {
             || generation == 0
             || provision && self.provision_pending()
         {
-            return false;
+            return Err(ActionFailure::Unavailable);
         }
-        let Some((wire, ids)) = self.connection.request_sender() else {
-            return false;
-        };
-        let Some(request) = ids.needs.prepare(wire) else {
-            return false;
-        };
+        let (wire, ids) = self
+            .connection
+            .request_sender()
+            .ok_or(ActionFailure::Unavailable)?;
+        let request = ids.needs.prepare(wire).ok_or(ActionFailure::Unavailable)?;
         let message = ClientMessage::Needs(NeedsRequest {
             player_id: self.model.player_id,
             generation,
@@ -236,18 +247,11 @@ impl Session {
             revision: self.model.inventory.revision,
             action,
         });
-        match request.send(message) {
-            Ok(request_id) => {
-                if provision {
-                    self.provision_request = Some((generation, request_id));
-                }
-                true
-            }
-            Err(e) => {
-                self.model.container_error = e;
-                false
-            }
+        let request_id = request.send(message).map_err(ActionFailure::NotSent)?;
+        if provision {
+            self.provision_request = Some((generation, request_id));
         }
+        Ok(())
     }
 
     pub fn gather_target(&self, yaw: f32, pitch: f32) -> Option<NeedsAction> {
@@ -287,15 +291,34 @@ impl Session {
 
     /// This confirms enqueueing on the current connection only. Snapshots update authoritative inventory.
     pub fn try_inventory(&mut self, command: InventoryCommand) -> bool {
-        let Some(t) = self.connection.transport() else {
-            return false;
-        };
-        if let Err(e) = t.send(ClientMessage::Inventory(self.life_generation(), command)) {
-            self.model.container_error = e;
-            return false;
-        }
-        true
+        let result = self.send_inventory(command);
+        self.report_action(result)
     }
+
+    pub fn send_inventory(&self, command: InventoryCommand) -> Result<(), ActionFailure> {
+        self.enqueue(ClientMessage::Inventory(self.life_generation(), command))
+    }
+
+    fn enqueue(&self, message: ClientMessage) -> Result<(), ActionFailure> {
+        self.connection
+            .transport()
+            .ok_or(ActionFailure::Unavailable)?
+            .send(message)
+            .map_err(ActionFailure::NotSent)
+    }
+
+    // The original boolean and void APIs report failed sends through the model.
+    fn report_action<T>(&mut self, result: Result<T, ActionFailure>) -> bool {
+        match result {
+            Ok(_) => true,
+            Err(ActionFailure::Unavailable) => false,
+            Err(ActionFailure::NotSent(error)) => {
+                self.model.container_error = error;
+                false
+            }
+        }
+    }
+
     pub fn container_target(&self, yaw: f32, pitch: f32) -> Option<[i32; 3]> {
         exa_simulation::targeted_container(
             &self.model.terrain,
@@ -304,20 +327,17 @@ impl Session {
             pitch,
         )
     }
+
     pub fn configure_equipment(&mut self, command: EquipmentCommand) -> bool {
+        let result = self.send_equipment(command);
+        self.report_action(result)
+    }
+
+    fn send_equipment(&self, command: EquipmentCommand) -> Result<(), ActionFailure> {
         if !self.model.ready || self.demo() || matches!(command, EquipmentCommand::Utility(_)) {
-            return false;
+            return Err(ActionFailure::Unavailable);
         }
-        let Some(transport) = self.connection.transport() else {
-            return false;
-        };
-        match transport.send(ClientMessage::Equipment(self.life_generation(), command)) {
-            Ok(()) => true,
-            Err(error) => {
-                self.model.container_error = error;
-                false
-            }
-        }
+        self.enqueue(ClientMessage::Equipment(self.life_generation(), command))
     }
 
     pub fn set_unit_enabled(
@@ -839,9 +859,16 @@ mod tests {
         let peer = fixture::Peer::attach(&mut session);
         peer.login(&mut session);
         assert!(session.try_inventory(select(2)));
+        session.model.container_error = "previous".into();
+        assert!(matches!(
+            session.send_inventory(select(5)),
+            Err(ActionFailure::NotSent(_))
+        ));
+        assert_eq!(session.model.container_error, "previous");
         assert!(!session.try_inventory(select(5)));
         let error = std::mem::take(&mut session.model.container_error);
         assert!(!error.is_empty());
+        assert_ne!(error, "previous");
         session.inventory(select(7));
         assert_eq!(session.model.container_error, error);
         assert!(matches!(

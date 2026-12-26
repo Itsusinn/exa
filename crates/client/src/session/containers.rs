@@ -37,7 +37,8 @@ impl Session {
         }
     }
 
-    fn send_container(&mut self, command: ContainerCommand) -> Result<(), String> {
+    /// Return the enqueue result directly, preserving the last published container error.
+    pub fn send_container(&mut self, command: ContainerCommand) -> Result<(), String> {
         let life = self.life_generation();
         if command == ContainerCommand::Close {
             self.model.container = None;

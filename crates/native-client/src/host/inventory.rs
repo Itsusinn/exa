@@ -267,7 +267,7 @@ impl Host {
     }
 
     pub(super) fn submit_inventory(&mut self, action: Action) -> Result<(), CommandError> {
-        use CommandError::{Stale, Unavailable};
+        use CommandError::{NotSent, Stale};
         let items = self.items(View::default());
         if action.stamp != items.stamp() {
             return Err(Stale);
@@ -283,8 +283,8 @@ impl Host {
             }
             Operation::Move(drag, target) => {
                 match items.movement(&drag, target)? {
-                    slots::Move::Player(c) => self.session.inventory(c),
-                    slots::Move::Chest(c) => self.session.container(c),
+                    slots::Move::Player(c) => self.session.send_inventory(c)?,
+                    slots::Move::Chest(c) => self.session.send_container(c).map_err(NotSent)?,
                 }
                 self.inventory.held = None;
             }
@@ -292,9 +292,7 @@ impl Host {
                 if !items.current(&request) {
                     return Err(Stale);
                 }
-                if !self.try_action(|s| s.needs(request))? {
-                    return Err(Unavailable);
-                }
+                self.session.send_needs(request)?;
             }
             Operation::Open(view, position) => {
                 if self.inventory.access.is_some()
@@ -302,7 +300,9 @@ impl Host {
                 {
                     return Err(Stale);
                 }
-                self.try_action(|s| s.container(ContainerCommand::Open { position }))?;
+                self.session
+                    .send_container(ContainerCommand::Open { position })
+                    .map_err(NotSent)?;
                 self.inventory.access = Some(Access {
                     chest: Chest::Waiting(position),
                     since: Instant::now(),
