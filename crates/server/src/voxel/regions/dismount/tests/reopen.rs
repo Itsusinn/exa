@@ -7,38 +7,7 @@ fn advance(w: &mut VoxelWorld, input: PlayerInput) {
         .unwrap();
     let step = drive::step(&local.view(&w.terrain), row.state, row.assembly, input).unwrap();
     assert_eq!(step.stop, None);
-    let mut energy = w.frontier.energy;
-    if step.spent_millijoules != 0 {
-        energy = energy
-            .preview(
-                Transfer::Drive(step.spent_millijoules),
-                row.assembly.fuel_millijoules(),
-                step.assembly.fuel_millijoules(),
-            )
-            .unwrap();
-    }
-    let (id, revision) = (row.id, row.revision);
-    let receipt = w
-        .frontier
-        .fleet
-        .replace(
-            id,
-            revision,
-            Change::Drive { driver: 1, step },
-            &w.terrain,
-            &local.actors,
-        )
-        .unwrap();
-    w.frontier.energy = energy;
-    let body = &mut w.players.get_mut(&1).unwrap().character.body;
-    body.position = receipt.state.pose.driver_feet();
-    body.velocity = receipt
-        .state
-        .pose
-        .forward()
-        .map(|v| v * receipt.state.speed_mm_s() as f32 / 1000.);
-    body.grounded = false;
-    w.advance_calendar().unwrap();
+    test_fixture::driving::commit_drive(w, 1, step, &local.actors);
 }
 
 #[test]
@@ -49,32 +18,10 @@ fn v29_moving_and_braked_seats_freeze_only_the_captured_frame() {
         let mut w = world();
         w.set_save_path(path.clone());
         let rx = login(&mut w, 1, A);
-        let p = w.players.get_mut(&1).unwrap();
-        let personal = p.character.inventory.slots[0]
-            .as_ref()
-            .unwrap()
-            .instance
-            .unwrap()
-            .uuid;
-        p.character.hp = 83;
-        p.character.yaw = 0.7;
-        p.character.pitch = -0.23;
-        p.character.inventory.selected = 2;
-        let id = car(&mut w, PARK, 0.);
-        change(
-            &mut w,
-            id,
-            Change::Deposit {
-                slot: 8,
-                item: knife(),
-            },
-        );
+        let personal = prepare_driver(&mut w);
+        let id = loaded_car(&mut w);
         board(&mut w, id, 1);
-        let gas = PlayerInput {
-            forward: 1.,
-            sprint: true,
-            ..Default::default()
-        };
+        let gas = gas();
         for _ in 0..43 {
             advance(&mut w, gas);
         }

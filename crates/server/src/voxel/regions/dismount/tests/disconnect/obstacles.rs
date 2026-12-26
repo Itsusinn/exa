@@ -104,14 +104,10 @@ fn v29_disconnect_trapped_driver_retries_after_reopen_and_recovers_every_slot() 
     let _rx = login(&mut w, 1, A);
     let id = loaded_car(&mut w);
     board(&mut w, id, 1);
-    assert!(advance(&mut w, 1).state.speed_mm_s() > 0);
+    assert!(advance_queued(&mut w, 1, 1).state.speed_mm_s() > 0);
     let p = w.players.get_mut(&1).unwrap();
     for slot in &mut p.character.inventory.slots {
-        slot.get_or_insert_with(|| InventoryEntry {
-            item_id: "exa:plank".into(),
-            instance: None,
-            quantity: 1,
-        });
+        slot.get_or_insert_with(|| test_fixture::stack("exa:plank", 1));
     }
     p.character.inventory.selected = 8;
     p.character.hp = 78;

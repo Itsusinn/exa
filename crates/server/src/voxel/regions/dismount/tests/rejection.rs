@@ -136,15 +136,7 @@ fn v29_projection_keeps_guest_tool_audit_and_writer_ordering() {
     let _rx = login(&mut w, 1, A);
     let (tx, _guest) = mpsc::channel(32);
     w.register_player(2, tx).unwrap();
-    let id = car(&mut w, PARK, 0.);
-    change(
-        &mut w,
-        id,
-        Change::Deposit {
-            slot: 8,
-            item: knife(),
-        },
-    );
+    let id = loaded_car(&mut w);
     board(&mut w, id, 1);
     let stale = w.snapshot_for(&path).unwrap();
     w.save(&path).unwrap();

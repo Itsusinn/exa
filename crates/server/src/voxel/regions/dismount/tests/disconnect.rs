@@ -1,83 +1,14 @@
 //! Exercise the public teardown and login paths with pre-boarded drivers.
 //! The driving command and tick integration are deliberately not prerequisites.
 use super::*;
+use fleet::Change;
+use test_fixture::driving::{advance_queued, break_front_axle, reopen_v29};
 
 mod obstacles;
 mod rejection;
 
 fn scratch() -> tempfile::TempDir {
     crate::test_dir("r7-c3b2a-validation/worlds")
-}
-
-fn loaded_car(w: &mut VoxelWorld) -> VehicleId {
-    let id = car(w, PARK, 0.);
-    change(
-        w,
-        id,
-        Change::Deposit {
-            slot: 8,
-            item: knife(),
-        },
-    );
-    id
-}
-
-fn gas() -> PlayerInput {
-    PlayerInput {
-        forward: 1.,
-        sprint: true,
-        ..Default::default()
-    }
-}
-
-// One real queued input and solver result per step. Carry the accepted
-// receipt (which may force parking at the revision boundary) into the body.
-fn advance(w: &mut VoxelWorld, seq: u32) -> drive::DriveStep {
-    w.input(1, seq, gas()).unwrap();
-    let input = w
-        .players
-        .get_mut(&1)
-        .unwrap()
-        .connection
-        .inputs
-        .execute(PlayerInput::default(), |_| {});
-    let car = w.frontier.fleet.driven_by(1).unwrap();
-    let local = w
-        .vehicle_neighbors(car.state.pose.position(), 1, Some(car.id))
-        .unwrap();
-    let step = drive::step(&local.view(&w.terrain), car.state, car.assembly, input).unwrap();
-    let mut energy = w.frontier.energy;
-    if step.spent_millijoules > 0 {
-        energy = energy
-            .preview(
-                Transfer::Drive(step.spent_millijoules),
-                car.assembly.fuel_millijoules(),
-                step.assembly.fuel_millijoules(),
-            )
-            .unwrap();
-    }
-    let receipt = w
-        .frontier
-        .fleet
-        .replace(
-            car.id,
-            car.revision,
-            Change::Drive { driver: 1, step },
-            &w.terrain,
-            &local.actors,
-        )
-        .unwrap();
-    w.frontier.energy = energy;
-    let body = &mut w.players.get_mut(&1).unwrap().character.body;
-    body.position = receipt.state.pose.driver_feet();
-    body.velocity = receipt
-        .state
-        .pose
-        .forward()
-        .map(|v| v * receipt.state.speed_mm_s() as f32 / 1000.);
-    body.grounded = false;
-    w.advance_calendar().unwrap();
-    step
 }
 
 fn offline(w: &VoxelWorld, feet: Option<[f32; 3]>) -> PlayerData {
@@ -95,13 +26,7 @@ fn save_reopen(w: &VoxelWorld, path: &Path) -> VoxelWorld {
     let frame = w.snapshot_for(path).unwrap();
     assert_eq!(frame.frontier, expected);
     frame.write().unwrap();
-    assert!(fs::read(path)
-        .unwrap()
-        .starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
-    let reopened = VoxelWorld::load(path).unwrap();
-    assert_eq!(reopened.frontier_snapshot().unwrap(), expected);
-    assert_eq!((reopened.tick, reopened.clock), (w.tick, w.clock));
-    reopened
+    reopen_v29(w, path, expected)
 }
 
 #[test]
@@ -110,22 +35,12 @@ fn v29_disconnect_moving_driver_parks_once_before_relogin() {
     let path = dir.path().join("world.bin");
     let mut w = world();
     let _rx = login(&mut w, 1, A);
-    let p = w.players.get_mut(&1).unwrap();
-    let personal = p.character.inventory.slots[0]
-        .as_ref()
-        .unwrap()
-        .instance
-        .unwrap()
-        .uuid;
-    p.character.inventory.selected = 2;
-    p.character.hp = 83;
-    p.character.yaw = 0.7;
-    p.character.pitch = -0.23;
-    let life = p.character.life;
+    let personal = prepare_driver(&mut w);
+    let life = w.players[&1].character.life;
     let id = loaded_car(&mut w);
     board(&mut w, id, 1);
     for seq in 1..=43 {
-        assert_eq!(advance(&mut w, seq).stop, None);
+        assert_eq!(advance_queued(&mut w, 1, seq).stop, None);
     }
     w.input(1, 44, gas()).unwrap();
     let stream = &w.players[&1].connection.inputs;
@@ -204,9 +119,9 @@ fn v29_disconnect_final_revision_after_powered_step_and_closed_tx() {
     w.frontier.fleet = fleet::Fleet::restore(fleet, &w.terrain, |_| false).unwrap();
     board(&mut w, id, 1);
     for seq in 1..=42 {
-        assert_eq!(advance(&mut w, seq).stop, None);
+        assert_eq!(advance_queued(&mut w, 1, seq).stop, None);
     }
-    let last = advance(&mut w, 43);
+    let last = advance_queued(&mut w, 1, 43);
     assert!(last.state.speed_mm_s() > 0 && last.spent_millijoules > 0);
     let row = w.frontier.fleet.driven_by(1).unwrap();
     assert_eq!(row.revision, fleet::MAX_REVISION - 1);
@@ -234,18 +149,7 @@ fn v29_disconnect_broken_axle_via_full_terrain_queue_keeps_other_driver() {
     w.register_profile(1, A, "driver-7".into(), tx).unwrap();
     let _peer = login(&mut w, 2, B);
     let id = loaded_car(&mut w);
-    let mut assembly = w.frontier.fleet.get(id).unwrap().assembly;
-    assembly.impact(VehicleSlot::FrontAxle, 11_900).unwrap();
-    change(&mut w, id, Change::Service(assembly));
-    let other = car(&mut w, [33.5, 7., 36.5], 0.);
-    board(&mut w, id, 1);
-    board(&mut w, other, 2);
-    w.input(2, 1, gas()).unwrap();
-    w.terrain.set([40, 7, 24], STONE);
-    let impact = (1..=60)
-        .find_map(|seq| advance(&mut w, seq).impact)
-        .unwrap();
-    assert_eq!(impact.damage, 1);
+    let other = break_front_axle(&mut w, id);
     let row = w.frontier.fleet.driven_by(1).unwrap();
     assert_eq!(row.state.speed_mm_s(), 0);
     assert_eq!(row.assembly.fields().front_axle, Some(0));

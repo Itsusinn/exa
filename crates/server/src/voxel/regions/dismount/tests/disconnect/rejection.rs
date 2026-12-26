@@ -16,7 +16,7 @@ fn v29_disconnect_invalid_seat_profile_or_capture_preserves_both_bindings_and_ol
     let second = car(&mut w, [33.5, 7., 36.5], 0.);
     board(&mut w, first, 1);
     board(&mut w, second, 2);
-    advance(&mut w, 1);
+    advance_queued(&mut w, 1, 1);
     w.input(1, 2, gas()).unwrap();
     w.save(&path).unwrap();
     let manifest = fs::read(&path).unwrap();

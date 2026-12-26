@@ -1,6 +1,7 @@
 //! Deterministic maps, players and inventory for world tests.
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
+pub(super) mod driving;
 pub(super) mod residents;
 pub(super) mod survival;
 

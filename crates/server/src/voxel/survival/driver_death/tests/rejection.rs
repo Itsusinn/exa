@@ -5,15 +5,7 @@ fn invalid_driver_or_occupied_pose_keeps_live_bindings_items_and_input_for_retry
     let mut w = world();
     let _a = login(&mut w, 1, A);
     let _b = login(&mut w, 2, B);
-    let id = car(&mut w, PARK, 0.);
-    change(
-        &mut w,
-        id,
-        Change::Deposit {
-            slot: 8,
-            item: knife(),
-        },
-    );
+    let id = loaded_car(&mut w);
     let other = car(&mut w, [33.5, 7., 36.5], 0.);
     board(&mut w, id, 1);
     board(&mut w, other, 2);
@@ -90,7 +82,7 @@ fn retirement_clock_rejection_does_not_publish_prepared_leave() {
     let id = car(&mut w, PARK, 0.);
     board(&mut w, id, 1);
     let old_clock = w.clock;
-    advance(&mut w, 1, 1);
+    advance_queued(&mut w, 1, 1);
     let current = w.clock;
     let before = w.frontier_snapshot().unwrap();
     let state = w.frontier.fleet.get(id).unwrap().state;
@@ -118,7 +110,7 @@ fn last_persistable_bag_id_is_inclusive_and_exhaustion_rejects_both_commits() {
     let _a = login(&mut w, 1, A);
     let id = car(&mut w, PARK, 0.);
     board(&mut w, id, 1);
-    let moving = advance(&mut w, 1, 1).state;
+    let moving = advance_queued(&mut w, 1, 1).state;
     assert!(moving.speed_mm_s() > 0);
     w.input(1, 2, gas()).unwrap();
     lethal(&mut w);
@@ -152,15 +144,7 @@ fn last_persistable_bag_id_is_inclusive_and_exhaustion_rejects_both_commits() {
 fn driver_cargo_and_profile_errors_precede_the_archive_id_limit() {
     let mut w = world();
     let _a = login(&mut w, 1, A);
-    let id = car(&mut w, PARK, 0.);
-    change(
-        &mut w,
-        id,
-        Change::Deposit {
-            slot: 8,
-            item: knife(),
-        },
-    );
+    let id = loaded_car(&mut w);
     board(&mut w, id, 1);
     lethal(&mut w);
     w.survival.last_id = i64::MAX as u64 - 1;
