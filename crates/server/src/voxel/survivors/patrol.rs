@@ -156,13 +156,28 @@ impl Patrol {
                 || horizontal(f.position, feet(if f.outbound { f.start } else { f.end })) <= EPS)
     }
 
-    /// Recheck at the interaction commit, after authenticating the caller
-    /// and resolving the live target. Greeting is neither required nor proof.
+    /// Check the expected identity and proximity without requiring aim.
+    /// Greeting is neither required nor proof of visibility.
     pub fn can_interact(&self, player: u32, target: Identity, local: &Local<'_>) -> bool {
         target == self.0.identity
             && local
                 .ready(self.0.position)
                 .is_some_and(|sight| sight.visible(player))
+    }
+
+    /// Return the live patrol's identity only on a confirmed hit.
+    /// target_distance includes the same visibility check as can_interact.
+    pub(in crate::voxel) fn targeted_by(
+        &self,
+        player: u32,
+        yaw: f32,
+        pitch: f32,
+        local: &Local<'_>,
+    ) -> Option<Identity> {
+        local
+            .ready(self.0.position)?
+            .target_distance(player, yaw, pitch)?;
+        Some(self.0.identity)
     }
 
     /// Exactly one 30 Hz step per active world tick; no catch-up on wake.
@@ -306,7 +321,12 @@ fn greeting_and_proximity_do_not_require_crosshair_contact() {
     assert_eq!(sight.target_distance(7, std::f32::consts::PI, 0.), None);
     assert!(sight.visible(7));
     assert!(patrol.can_interact(7, identity, &local));
+    assert_eq!(patrol.targeted_by(7, 0., 0., &local), Some(identity));
     assert_eq!(patrol.step(1, &local), Behavior::Greeting(7));
+    assert_eq!(
+        patrol.targeted_by(7, std::f32::consts::PI, 0., &local),
+        None
+    );
     assert_eq!(patrol.facts().position, facts.position);
 }
 

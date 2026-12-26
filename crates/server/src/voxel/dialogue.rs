@@ -8,7 +8,7 @@ use super::{GameMode, LifePhase, VoxelWorld};
 use exa_protocol::community::{Action, Panel, Receipt, Request};
 use exa_simulation::{
     distance,
-    targeting::resident::{Sight, CONTACT_EPS, REACH},
+    targeting::resident::{CONTACT_EPS, REACH},
 };
 
 #[cfg(test)]
@@ -45,26 +45,14 @@ impl VoxelWorld {
         // A wire ID is only a key into the published roster. Reject distant
         // targets before collecting even the bounded neighborhood.
         let patrol = self.frontier.roster.as_ref()?.patrol(target)?;
-        let facts = patrol.facts();
-        if !(0.0..=REACH + CONTACT_EPS)
-            .contains(&distance(p.character.body.position, facts.position))
-        {
+        if !(0.0..=REACH + CONTACT_EPS).contains(&distance(
+            p.character.body.position,
+            patrol.facts().position,
+        )) {
             return None;
         }
         let data = self.resident_local(target)?;
-        let local = data.local(&self.terrain);
-        if !patrol.can_interact(id, facts.identity, &local) {
-            return None;
-        }
-        Sight::new(
-            local.grid,
-            facts.position,
-            local.players,
-            local.others,
-            local.vehicles,
-        )?
-        .target_distance(id, yaw, pitch)?;
-        Some(facts.identity)
+        patrol.targeted_by(id, yaw, pitch, &data.local(&self.terrain))
     }
 
     /// Supply the current connection ID independently of the packet. Process

@@ -33,6 +33,69 @@ fn greeting_does_not_authorize_and_refresh_uses_confirmed_gaze() {
 }
 
 #[test]
+fn clear_aim_and_greeting_cannot_override_lost_support_or_occupied_feet() {
+    let (mut w, target, _peer) = room(None);
+    w.step_residents();
+    let first = open(&mut w, 1, target);
+    let [x, y, z] = facts(&w, target).start;
+    let floor = [x, y - 1, z];
+    w.terrain.set(floor, AIR);
+    assert!(roster(&w).greeting(target, w.tick));
+    send(&mut w, 1, accept(first), false);
+    assert_eq!(
+        w.community_receipt(1).unwrap().message,
+        "当前无法与该居民互动"
+    );
+    w.terrain.set(floor, PLANK);
+    assert!(w.community_panel(1).is_none());
+    let second = open(&mut w, 1, target);
+    assert_ne!(second.key.token, first.key.token);
+    assert_eq!(second.phase, first.phase);
+
+    // The actor overlaps the resident's side but misses both sight lines.
+    let blocker = w.spawn_test_npc(5, [MEDIC[0], MEDIC[1], MEDIC[2] + 0.5]);
+    let data = w.resident_local(target).unwrap();
+    let local = data.local(&w.terrain);
+    let sight = Sight::new(
+        local.grid,
+        MEDIC,
+        local.players,
+        local.others,
+        local.vehicles,
+    )
+    .unwrap();
+    assert!(sight
+        .target_distance(1, w.players[&1].character.yaw, 0.)
+        .is_some());
+    assert!(w.community_panel(1).is_none());
+    send(&mut w, 1, Action::View { id: target }, false);
+    w.npcs.despawn(blocker);
+    assert!(w.community_panel(1).is_none());
+    let fresh = open(&mut w, 1, target);
+    send(&mut w, 1, accept(fresh), true);
+}
+
+#[test]
+fn disconnected_visitor_loses_access_but_still_blocks_until_removed() {
+    let (mut w, target, _peer) = room(None);
+    let first = open(&mut w, 1, target);
+    let other = login(&mut w, 2);
+    face(&mut w, 2, [-16., 15., -8.5], target);
+    let closer = open(&mut w, 2, target);
+    let req = request(&w, 2, accept(closer));
+    drop(other);
+    assert!(w.community_panel(2).is_none());
+    w.community_command(2, req);
+    assert!(w.community_receipt(2).is_none());
+    send(&mut w, 1, accept(first), false);
+    w.unregister_player(2);
+    assert!(w.community_panel(1).is_none());
+    let fresh = open(&mut w, 1, target);
+    assert_eq!(fresh.phase, first.phase);
+    assert_ne!(fresh.key.token, first.key.token);
+}
+
+#[test]
 fn published_remote_and_unknown_ids_do_not_query_local_buckets_or_generate_terrain() {
     let remote = record(Faction::RoadCrew, [21.5, 15., -8.5]);
     let (mut w, target, _peer) = room(Some(remote));
