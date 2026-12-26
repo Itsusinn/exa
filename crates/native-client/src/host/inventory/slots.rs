@@ -87,7 +87,29 @@ pub(super) enum Move {
     Chest(ContainerCommand),
 }
 
+impl Action {
+    /// Only moves between the player and open container affect both inventories.
+    pub fn transfer(&self) -> Option<&Drag> {
+        let Operation::Move(drag, target) = &self.operation else {
+            return None;
+        };
+        self.stamp.container?;
+        match (drag.source, target) {
+            (Slot::Player(_), Some(Slot::Player(_))) => None,
+            _ => Some(drag),
+        }
+    }
+}
+
 impl<'a> Inventory<'a> {
+    /// Automatic placement with the original selection, including split stacks.
+    pub fn transfer_held(&self) -> Option<Action> {
+        self.container()?;
+        let drag = self.held()?;
+        self.matches_drag(drag)
+            .then(|| self.action(Operation::Move(Box::new(drag.clone()), None)))
+    }
+
     pub fn selected(&self) -> u8 {
         self.session.model.inventory.selected
     }

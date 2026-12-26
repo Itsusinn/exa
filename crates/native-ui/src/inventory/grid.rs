@@ -1,7 +1,7 @@
 use super::{Choice, Control, Pass};
 use crate::theme::{display, ACCENT, BORDER, GOOD, HOVER, INK, MUTED, PAPER, SURFACE};
 use crate::{icons, vitals};
-use egui::{vec2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui};
+use egui::{vec2, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
 use exa_native_client::inventory::{Drag, Slot, Stack};
 use exa_protocol::{ItemKind, UseEffect, CONTAINER_SLOTS, HOTBAR_SLOTS, INVENTORY_SLOTS};
 
@@ -69,123 +69,21 @@ fn number(slot: Slot) -> u8 {
     }
 }
 
-const CELL: f32 = 76.;
-const GAP: f32 = 4.;
-const GRID: f32 = (CELL + GAP) * HOTBAR_SLOTS as f32 - GAP;
+mod board;
 
 impl<'a> Pass<'a> {
     fn stack(&self, slot: Slot) -> Option<Stack<'a>> {
-        self.items.as_ref()?.stack(slot)
+        match slot {
+            Slot::Player(_) => self.items.as_ref()?.stack(slot),
+            Slot::Chest(i) => {
+                let model = self.frame.world;
+                let entry = model.container.as_ref()?.items.get(usize::from(i))?;
+                Some(Stack::from_entry(model, entry))
+            }
+        }
     }
 
-    pub(super) fn inventory(&mut self, ui: &mut Ui) {
-        let storage = self.items.as_ref().and_then(|i| i.container()).is_some();
-        let selected = Slot::Player(self.frame.world.inventory.selected);
-        let cursor = self.items.as_ref().and_then(|v| v.cursor());
-        let held = self.items.as_ref().and_then(|v| v.held());
-        if cursor.is_none() {
-            self.state.focus = None;
-        }
-        if let Some(load) = self.items.as_ref().and_then(|v| v.load()) {
-            let mut label = format!(
-                "随身合计    {}    ·    {}",
-                measure(Some(load.mass_g), "kg"),
-                measure(Some(load.volume_ml), "L")
-            );
-            if load.unmeasured > 0 {
-                label.push_str(&format!("    ·    {} 件数据不全", load.unmeasured));
-            }
-            ui.colored_label(GOOD, label);
-        } else if self.frame.demo {
-            ui.colored_label(
-                MUTED,
-                "漫游时背包和快捷栏始终为空。进入单人或多人游戏后可采集、拾取和整理物品。",
-            );
-        } else {
-            ui.colored_label(MUTED, "尚无重量和体积数据");
-        }
-        if !self.frame.demo {
-            self.filters(ui, storage);
-        }
-        let wide = ui.available_width() >= GRID + 234.;
-        let mut hovered = None;
-        ui.horizontal_top(|ui| {
-            let width = if wide { GRID } else { ui.available_width() };
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                ScrollArea::horizontal()
-                    .min_scrolled_width(1.)
-                    .animated(false)
-                    .show(ui, |ui| {
-                        ui.set_width(GRID);
-                        if storage {
-                            let name = self
-                                .items
-                                .as_ref()
-                                .and_then(|v| v.container_name())
-                                .unwrap_or("容器");
-                            self.section(
-                                ui,
-                                name,
-                                8,
-                                (0..CONTAINER_SLOTS as u8).map(Slot::Chest),
-                                &mut hovered,
-                            );
-                        }
-                        let bar = HOTBAR_SLOTS as u8;
-                        self.section(
-                            ui,
-                            "背包",
-                            bar,
-                            (bar..INVENTORY_SLOTS as u8).map(Slot::Player),
-                            &mut hovered,
-                        );
-                        self.section(ui, "快捷栏", bar, (0..bar).map(Slot::Player), &mut hovered);
-                        ui.add_space(12.);
-                    });
-            });
-            if wide {
-                ui.vertical(|ui| {
-                    self.details(
-                        ui,
-                        held.map(Drag::source)
-                            .or(hovered)
-                            .or(cursor)
-                            .unwrap_or(selected),
-                    )
-                });
-            }
-        });
-        if !wide {
-            self.details(
-                ui,
-                held.map(Drag::source)
-                    .or(hovered)
-                    .or(cursor)
-                    .unwrap_or(selected),
-            );
-        }
-        // Horizontal scrolling consumes cell requests. Forward vertical position separately to the outer panel.
-        if let Some(row) = self.reveal_row.take() {
-            ui.scroll_to_rect(row, None);
-        }
-        if self.frame.demo {
-            return;
-        }
-        if storage {
-            ui.colored_label(MUTED, "存入时自动合并，取出时可指定随身格。");
-        }
-        ui.colored_label(
-            MUTED,
-            "左键或拖放移动、合并或交换。右键取半组或放一个。按住 Shift 点击快速转移。",
-        );
-        ui.colored_label(
-            MUTED,
-            "方向键选格，Enter 选取或放入，空格相当于右键。Shift + Enter 快移，Esc 先取消选择。",
-        );
-    }
-
-    fn filters(&mut self, ui: &mut Ui, storage: bool) {
+    fn filters(&mut self, ui: &mut Ui, rect: Rect, storage: bool) {
         use Filter::*;
         let present = |f: Filter| {
             (0..INVENTORY_SLOTS as u8)
@@ -198,63 +96,61 @@ impl<'a> Pass<'a> {
         if self.state.filter == Other && !other || self.state.filter == Unknown && !unknown {
             self.state.filter = All;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.colored_label(MUTED, "高亮");
-            for filter in [
-                All, Block, Equipment, Tool, Supply, Stackable, Other, Unknown,
-            ] {
-                if filter == Other && !other || filter == Unknown && !unknown {
-                    continue;
-                }
-                self.button(
-                    ui,
-                    filter.label(),
-                    Control::Filter(filter),
-                    Some(Choice::Filter(filter)),
-                    self.state.filter == filter,
-                );
-            }
-        });
+        let options = [All, Block, Equipment, Tool, Supply, Stackable]
+            .into_iter()
+            .chain(other.then_some(Other))
+            .chain(unknown.then_some(Unknown));
+        let count = options.clone().count();
+        for (i, filter) in options.enumerate() {
+            self.tile(
+                ui,
+                board::column(rect, i, count),
+                filter.label(),
+                Control::Filter(filter),
+                Some(Choice::Filter(filter)),
+                self.state.filter == filter,
+            );
+        }
     }
 
     fn section(
         &mut self,
         ui: &mut Ui,
-        label: &str,
-        columns: u8,
-        slots: impl ExactSizeIterator<Item = Slot> + Clone,
+        grid: Rect,
+        columns: usize,
+        slots: impl ExactSizeIterator<Item = Slot>,
         hovered: &mut Option<Slot>,
     ) {
-        let free = slots.clone().filter(|&s| self.stack(s).is_none()).count();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(label).font(display(17.)));
-            ui.colored_label(
-                if free == 0 { ACCENT } else { GOOD },
-                format!("空位  {free} / {}", slots.len()),
-            );
-        });
-        let rows = slots.len().div_ceil(usize::from(columns));
-        let (grid, _) = ui.allocate_exact_size(vec2(GRID, rows as f32 * 61. - GAP), Sense::hover());
-        let stride = (GRID + GAP) / f32::from(columns);
+        let rows = slots.len().div_ceil(columns);
+        let step = grid.height() / rows as f32;
+        let stride = grid.width() / columns as f32;
+        let gap = if stride < 48. || step < 48. { 2. } else { 4. };
         for (i, slot) in slots.enumerate() {
-            let x = (i % usize::from(columns)) as f32 * stride;
-            let y = (i / usize::from(columns)) as f32 * 61.;
-            let rect = Rect::from_min_size(grid.min + vec2(x, y), vec2(stride - GAP, 57.));
-            let id = ui.make_persistent_id((label, i));
+            let x = (i % columns) as f32 * stride;
+            let y = (i / columns) as f32 * step;
+            let rect =
+                Rect::from_min_size(grid.min + vec2(x, y), vec2(stride, step)).shrink(gap * 0.5);
+            let id = ui.make_persistent_id((
+                "slot",
+                matches!(slot, Slot::Chest(_)),
+                number(slot),
+                matches!(slot, Slot::Player(i) if i < HOTBAR_SLOTS as u8),
+            ));
             let response = ui.interact(rect, id, Sense::click_and_drag());
-            if response.hovered() && self.stack(slot).is_some() {
+            let hover = response.hovered() && !self.state.keyboard;
+            if hover && self.stack(slot).is_some() {
                 *hovered = Some(slot);
             }
             let focus = self.items.as_ref().and_then(|v| v.cursor()) == Some(slot);
-            if focus {
-                if self.state.focus != Some(Control::Cell(slot)) {
-                    self.reveal_row = Some(rect);
-                }
-                self.reveal(Control::Cell(slot), &response);
-            }
-            self.cell(ui, slot, rect, response.contains_pointer(), focus);
+            self.cell(
+                ui,
+                slot,
+                rect,
+                !self.state.keyboard && response.contains_pointer(),
+                focus,
+            );
             self.track(Control::Cell(slot), &response, None);
-            if response.hovered() && self.state.press.is_none() {
+            if hover && self.state.press.is_none() {
                 if let Some(s) = self.stack(slot) {
                     response.on_hover_ui(|ui| {
                         ui.label(format!("{} ×{}", s.name, s.entry.quantity));
@@ -327,7 +223,7 @@ impl<'a> Pass<'a> {
             dim,
             held: held.map(Drag::quantity),
         }
-        .paint(&p, rect, stack.as_ref());
+        .paint_slot(&p, rect, stack.as_ref());
     }
 
     fn details(&mut self, ui: &mut Ui, slot: Slot) {

@@ -1,4 +1,4 @@
-//! Walk every row with a virtual keyboard and inspect the post-scroll pointer targets.
+//! Walk every row with a virtual keyboard and inspect the visible pointer targets on each page.
 use super::*;
 use exa_native_client::settings::UiScale;
 use grid::Filter;
@@ -47,6 +47,12 @@ fn grid(d: &mut Driver, chest: bool) {
         .hits
         .iter()
         .any(|(c, _)| matches!(c, Control::Filter(Filter::Unknown | Filter::Other))));
+    let hotbar = std::array::from_fn::<_, 9, _>(|i| hit(d, Control::Cell(Player(i as u8))));
+    if chest && d.pixels[0] as f32 / d.scale >= 920. {
+        assert!(hit(d, Control::Cell(Stored(7))).right() < hit(d, Control::Cell(Player(9))).left());
+        assert!(hit(d, Control::Cell(Stored(23))).bottom() < hotbar[0].top());
+        assert!(hit(d, Control::Cell(Player(35))).bottom() < hotbar[0].top());
+    }
     d.key(Key::Arrow(Right));
     let mut rows = vec![(Player(0), 9)];
     if chest {
@@ -64,11 +70,13 @@ fn grid(d: &mut Driver, chest: bool) {
             d.idle();
             let control = Control::Cell(slot);
             let r = hit(d, control);
-            let w = if columns == 9 { 76. } else { 86. };
             assert!(
-                r.height() >= 56. && r.width() >= w - 1.,
+                r.height() >= 29. && r.width() >= 32.,
                 "Clipped slot {slot:?} {r:?}"
             );
+            for (i, bar) in hotbar.iter().enumerate() {
+                assert_eq!(*bar, hit(d, Control::Cell(Player(i as u8))));
+            }
             let output = d.send(vec![Event::PointerMoved(r.center())]);
             assert!(output.request.is_none() && output.ui.is_none());
             assert_eq!(r, hit(d, control));
@@ -130,9 +138,20 @@ fn panel_navigation() {
             assert_eq!(d.game.frame().world.inventory, bag);
         }
     }
+    for (pixels, scale) in [([1280, 800], 1.875), ([430, 370], 1.25)] {
+        d.pixels = pixels;
+        d.scale = scale;
+        d.key(Key::Tab);
+        grid(&mut d, false);
+        d.key(Key::Escape);
+        d.open_chest();
+        grid(&mut d, true);
+        d.key(Key::Escape);
+        d.wait(|f| f.world.container.is_none());
+        d.idle();
+        assert_eq!(d.game.frame().world.inventory, bag);
+    }
     let _ = d.game.request_exit();
     d.wait(|f| f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending);
-    eprintln!(
-        "Verified 16 combinations of 36 player slots, 6 body parts and 60 container panel slots"
-    );
+    eprintln!("Verified 18 layouts for all slots and 16 for all body parts");
 }

@@ -32,6 +32,8 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 [制作页](crates/native-ui/README.md#随身制作与职业)优先列出可准备配方，支持教学定位、分类、中文搜索和同角色浏览恢复。[连续制作](crates/native-ui/src/crafting/batch.rs)逐件等待完工并重新预检。Linux 单人回环验证了两份松木做三次时产出八块木板后停止，以及主动停止、离页、换页和失焦。Vulkan 回读检查了松木定位、窄屏列表和连续制作确认页。
 
+[背包与容器](crates/native-ui/src/inventory/grid/board.rs)在宽屏并排显示，窄窗按侧或行切换。快捷栏固定在底部，跨页保留来源和选取数量。Linux [单人回环](crates/native-ui/src/inventory/tests/online/pages.rs)验证分半存入、重开后跨页取回和键盘快移，另检查 18 组尺寸与缩放下的全槽导航。[双人争用](crates/native-desktop/src/ui/world/tests/station/workshop/warehouse/aisle.rs)核对撬棍归属和双方提示。满箱与其他玩家随后存入的画面用合成快照，满箱回滚由服务端测试覆盖。
+
 [方块反馈](crates/native-client/src/controller/feedback.rs)在提交后最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。
 
 [方块轮廓与近处照明](crates/native-renderer/README.md#方块轮廓与近处照明)在原生三维场景中显示选中表面和按朝向绘制的放置预览。Linux Vulkan 单人沙盒回环向下挖掘八次，核对站立放置被拒后背包不变、没有碎屑，起跳后放置成功。夜间画面用 20 时的天空参数，窄坑自救提示与三维场景分别回读。

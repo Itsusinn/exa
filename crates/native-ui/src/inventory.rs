@@ -15,6 +15,7 @@ mod grid;
 mod layout;
 #[cfg(test)]
 mod tests;
+mod transfer;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Control {
@@ -27,11 +28,14 @@ enum Control {
     Claim,
     Use(u8),
     Clear,
+    Transfer,
+    Browse(Slot),
 }
 
 enum Choice {
     Page(Panel),
     Filter(grid::Filter),
+    Preview(Slot),
     Submit(Action),
     Unavailable,
 }
@@ -84,6 +88,10 @@ pub struct State {
     press: Option<Press>,
     filter: grid::Filter,
     focus: Option<Control>,
+    page_slot: Option<Slot>,
+    board: Option<egui::Rect>,
+    keyboard: bool,
+    transfer: Option<transfer::Pending>,
     notice: Option<&'static str>,
     pending: Option<(Scope, Panel, Choice)>,
     #[cfg(test)]
@@ -110,7 +118,16 @@ impl Request {
                 ..Default::default()
             };
         }
+        let transfer = self
+            .action
+            .transfer()
+            .and_then(|drag| transfer::Pending::new(game, drag));
         let out = game.dispatch(self.stamp.scope, Command::Inventory(self.action));
+        if matches!(out.dispatch, Some(Ok(())))
+            && (transfer.is_some() || game.inventory().is_some_and(|v| v.held().is_some()))
+        {
+            state.transfer = transfer;
+        }
         state.notice = match &out.dispatch {
             Some(Ok(())) => None,
             Some(Err(CommandError::Stale)) => Some("物品或行动已变化，请重新选择。"),
@@ -137,7 +154,6 @@ pub struct Pass<'a> {
     items: Option<Inventory<'a>>,
     active: bool,
     shown: bool,
-    reveal_row: Option<egui::Rect>,
     sound: bool,
     choice: Option<Choice>,
     out: Output,
@@ -244,6 +260,15 @@ impl State {
             }
         }
         if consumed {
+            if choice.is_some() {
+                self.keyboard = true;
+            } else if raw
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }))
+            {
+                self.keyboard = false;
+            }
             raw.events.retain(|event| {
                 !matches!(event, Event::Key { .. } | Event::Text(_) | Event::Ime(_))
             });
@@ -264,7 +289,6 @@ impl State {
             items: game.inventory(),
             active,
             shown: false,
-            reveal_row: None,
             sound: ui_sound,
             choice,
             out,
@@ -289,6 +313,7 @@ impl Pass<'_> {
         match choice {
             Choice::Page(p) => self.out.ui = Some(page(p)),
             Choice::Filter(filter) => self.state.filter = filter,
+            Choice::Preview(slot) => self.state.page_slot = Some(slot),
             Choice::Submit(action) => {
                 self.out.request = Some(Request {
                     stamp,

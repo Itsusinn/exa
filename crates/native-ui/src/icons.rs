@@ -122,8 +122,35 @@ pub(super) struct Cell<'a> {
 }
 
 impl Cell<'_> {
+    pub fn paint_slot(&self, p: &Painter, rect: Rect, stack: Option<&Stack<'_>>) {
+        if rect.width() < 48. || rect.height() < 38. {
+            // Tiny inventory pages show the name in the inspection strip.
+            // Use the full lower row for the count instead of clipping digits.
+            let r = rect.shrink(2.);
+            let (top, bottom) = r.split_top_bottom_at_fraction(0.55);
+            let (key, icon) = top.split_left_right_at_fraction(0.46);
+            let (value, bar) = bottom.split_top_bottom_at_fraction(0.86);
+            self.draw(
+                p,
+                Layout {
+                    key,
+                    value,
+                    icon,
+                    name: Rect::NOTHING,
+                    bar,
+                },
+                stack,
+            );
+        } else {
+            self.paint(p, rect, stack);
+        }
+    }
+
     pub fn paint(&self, p: &Painter, rect: Rect, stack: Option<&Stack<'_>>) {
-        let layout = Layout::new(rect);
+        self.draw(p, Layout::new(rect), stack);
+    }
+
+    fn draw(&self, p: &Painter, layout: Layout, stack: Option<&Stack<'_>>) {
         let key_color = if self.selected { ACCENT } else { MUTED };
         reading(p, layout.key, self.key, key_color);
         let Some(s) = stack else { return };

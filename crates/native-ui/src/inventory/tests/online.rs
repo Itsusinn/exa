@@ -1,5 +1,6 @@
 //! Run exclusively on IPv4 TLS QUIC loopback. Route clicks and drags through egui.
 mod aid;
+mod pages;
 mod scales;
 
 use super::*;

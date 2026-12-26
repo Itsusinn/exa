@@ -130,6 +130,11 @@ pub(super) fn compete(p: &Peer<'_>, r: &mut Run) -> Result<bool> {
             "Expected stale chest rejection"
         );
     }
+    let feedback = r.frame()?;
+    ensure!(
+        feedback.has("已取出 撬棍 ×1") == winner && feedback.has("箱子内容已变化") != winner,
+        "Transfer feedback disagrees with the published inventory"
+    );
     ensure!(bag(r) == expected, "Incorrect post-transfer ownership");
     eprintln!("Toolbox empty at revision 1, won {winner}");
     close(r)?;

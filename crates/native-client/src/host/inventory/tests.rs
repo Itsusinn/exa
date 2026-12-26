@@ -136,9 +136,17 @@ fn storage_preserves_both_versions_and_never_retargets() {
         movement(&h, Player(35), Click::Right),
         transfer(0, Some(35), 1, false)
     );
+    let automatic = view(&h).transfer_held().unwrap();
+    let drag = automatic.transfer().unwrap();
+    assert_eq!(
+        view(&h).movement(drag, None),
+        Ok(transfer(0, None, 32, false))
+    );
     let old = view(&h).click(Player(9), Click::Left).unwrap();
     h.session.model.container.as_mut().unwrap().revision += 1;
     assert_eq!(h.submit_inventory(old), Err(CommandError::Stale));
+    assert_eq!(h.submit_inventory(automatic), Err(CommandError::Stale));
+    assert!(view(&h).transfer_held().is_none());
     h.refresh_inventory();
     assert!(view(&h).held().is_none());
     let drag = view(&h).drag(BoxSlot(0)).unwrap();

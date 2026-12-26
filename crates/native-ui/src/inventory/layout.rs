@@ -17,60 +17,70 @@ impl Pass<'_> {
         self.shown = true;
         #[cfg(test)]
         self.state.hits.clear();
+        let slots = matches!(panel, Panel::Chest | Panel::Inventory);
         let height = match panel {
             Panel::RequestingChest => 200.,
-            Panel::Chest => 800.,
+            Panel::Chest | Panel::Inventory => 548.,
             _ => 654.,
         };
-        let size = area.shrink(6.).size().min(vec2(1016., height));
+        let tight = slots && (area.width() < 530. || area.height() < 390.);
+        let width = if panel == Panel::Chest { 1190. } else { 1016. };
+        let size = area
+            .shrink(if tight { 2. } else { 6. })
+            .size()
+            .min(vec2(width, height));
         let card = Rect::from_center_size(area.center(), size);
         let painter = root.painter_at(area);
         painter.rect_filled(area, 0, INK.gamma_multiply(0.56));
         painter.rect_filled(card, 9, INK);
-        let inner = card.shrink(12.);
+        let inner = card.shrink(if tight { 4. } else { 12. });
         let mut child = root.new_child(
             UiBuilder::new()
                 .id_salt(("inventory", self.state.epoch))
                 .max_rect(inner),
         );
         child.set_clip_rect(inner);
-        ScrollArea::vertical()
-            .min_scrolled_height(1.)
-            .auto_shrink([false, false])
-            .animated(false)
-            .show(&mut child, |ui| {
-                ui.set_width((ui.available_width() - 14.).max(1.));
-                self.header(ui);
-                if let Some(message) = self.state.notice {
-                    ui.colored_label(DANGER, message);
-                }
-                if !self.frame.world.container_error.is_empty() {
-                    ui.colored_label(DANGER, &self.frame.world.container_error);
-                }
-                if let Some(n) = self.items.as_ref().and_then(|v| v.body()).map(|b| b.needs) {
-                    if self.items.as_ref().is_some_and(|v| v.provision_pending()) {
-                        ui.colored_label(ACCENT, "等待补给确认…");
-                    } else if !n.feedback.is_empty() {
-                        ui.colored_label(
-                            ACCENT,
-                            format!(
-                                "行动 #{}  {}",
-                                n.request_id,
-                                crate::vitals::receipt(&n.feedback)
-                            ),
-                        );
+        if slots {
+            self.inventory(&mut child, inner);
+        } else {
+            ScrollArea::vertical()
+                .min_scrolled_height(1.)
+                .auto_shrink([false, false])
+                .animated(false)
+                .show(&mut child, |ui| {
+                    ui.set_width((ui.available_width() - 14.).max(1.));
+                    self.header(ui);
+                    if let Some(message) = self.state.notice {
+                        ui.colored_label(DANGER, message);
                     }
-                }
-                ui.separator();
-                match panel {
-                    Panel::Body => self.body(ui),
-                    Panel::RequestingChest => {
-                        ui.colored_label(MUTED, "正在等待服务器确认。可按 Esc 取消。");
+                    if !self.frame.world.container_error.is_empty() {
+                        ui.colored_label(DANGER, &self.frame.world.container_error);
                     }
-                    _ => self.inventory(ui),
-                }
-                ui.add_space(8.);
-            });
+                    if let Some(n) = self.items.as_ref().and_then(|v| v.body()).map(|b| b.needs) {
+                        if self.items.as_ref().is_some_and(|v| v.provision_pending()) {
+                            ui.colored_label(ACCENT, "等待补给确认…");
+                        } else if !n.feedback.is_empty() {
+                            ui.colored_label(
+                                ACCENT,
+                                format!(
+                                    "行动 #{}  {}",
+                                    n.request_id,
+                                    crate::vitals::receipt(&n.feedback)
+                                ),
+                            );
+                        }
+                    }
+                    ui.separator();
+                    match panel {
+                        Panel::Body => self.body(ui),
+                        Panel::RequestingChest => {
+                            ui.colored_label(MUTED, "正在等待服务器确认。可按 Esc 取消。");
+                        }
+                        _ => unreachable!(),
+                    }
+                    ui.add_space(8.);
+                });
+        }
         if let Some(drag) = self.state.press.as_ref().and_then(|p| p.drag.as_ref()) {
             if let (Some(pos), Some(s)) = (
                 root.input(|i| i.pointer.interact_pos()),
@@ -96,24 +106,12 @@ impl Pass<'_> {
         let title = match panel {
             Panel::Body => "身体状况",
             Panel::RequestingChest => "正在打开容器",
-            Panel::Chest => self
-                .items
-                .as_ref()
-                .and_then(|v| v.container_name())
-                .unwrap_or("容器"),
-            _ => "随身物品",
+            _ => unreachable!(),
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(title).font(display(24.)).color(PAPER));
-            if matches!(panel, Panel::Inventory | Panel::Body) {
-                if panel == Panel::Body {
-                    self.page_button(ui, "返回背包  B", Panel::Inventory, true);
-                } else {
-                    let body = self.items.as_ref().is_some_and(|v| v.body().is_some());
-                    self.page_button(ui, "身体  B", Panel::Body, body);
-                    let craft = self.frame.world.craft_view().is_some();
-                    self.page_button(ui, "随身制作  C", Panel::Craft, craft);
-                }
+            if panel == Panel::Body {
+                self.page_button(ui, "返回背包  B", Panel::Inventory, true);
                 let log = if self.frame.demo {
                     "行动记录"
                 } else {
@@ -195,7 +193,11 @@ impl Pass<'_> {
                 } else if button == secondary {
                     Click::Right
                 } else {
-                    drag = items.drag(slot);
+                    drag = match items.held() {
+                        Some(held) if held.source() == slot => Some(held.clone()),
+                        Some(_) => None,
+                        None => items.drag(slot),
+                    };
                     Click::Left
                 };
                 choice = items.click(slot, click).map(Choice::Submit);

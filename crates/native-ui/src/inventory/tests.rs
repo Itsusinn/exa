@@ -12,6 +12,7 @@ mod online;
 struct Driver {
     #[cfg(feature = "gpu")]
     recording: Option<Box<Recording>>,
+    fixture: Option<Box<exa_client::session::Model>>,
     start: Startup,
     ctx: Context,
     state: State,
@@ -55,6 +56,7 @@ impl Driver {
         Self {
             #[cfg(feature = "gpu")]
             recording: None,
+            fixture: None,
             ctx,
             game,
             menu: Menu::new(&start, &file.values),
@@ -94,6 +96,10 @@ impl Driver {
         let mut pass = self
             .state
             .begin(&self.game, self.panel, &mut raw, self.sound);
+        if let Some(model) = self.fixture.as_deref() {
+            assert!(raw.events.is_empty());
+            pass.frame.world = model;
+        }
         let settings = exa_native_client::settings::Settings::default();
         let view = hud::View::new(&self.game, pass.panel(), &settings);
         let mut hud = self.hud.begin(&self.ctx, &frame, &mut raw, view);
@@ -105,6 +111,7 @@ impl Driver {
         let out = self
             .menu
             .run_with(&self.ctx, raw, &self.game.frame(), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0, theme::SURFACE);
                 if let Some(mut area) = hud.show(ui) {
                     area.min.y = area.min.y.max(76.);
                     pass.show(ui, area);
@@ -157,7 +164,10 @@ impl Driver {
             physical: key,
             logical: key,
             edge,
-            modifiers: Default::default(),
+            modifiers: input::Modifiers {
+                shift: self.modifiers.shift,
+                ..Default::default()
+            },
         };
         let intent = self.game.event(event(Edge::Press), false).intent.unwrap();
         let _ = self.game.event(event(Edge::Release), true);
@@ -262,6 +272,32 @@ fn small_scaled_window_and_old_press_after_blur() {
     assert!(out.ui.is_none() && out.request.is_none() && out.cue.is_none());
     d.key(Key::Escape);
     assert_eq!(d.panel, Panel::None);
+}
+
+#[test]
+fn demo_short_pages_keep_all_nine_hotbar_targets_and_remain_read_only() {
+    let mut d = Driver::new(false);
+    d.pixels = [430, 370];
+    d.scale = 1.25;
+    d.key(Key::Tab);
+    let bar = std::array::from_fn::<_, 9, _>(|i| d.center(Control::Cell(Slot::Player(i as u8))));
+    for start in [18, 27, 9] {
+        let page = d.click(Control::Browse(Slot::Player(start)), PointerButton::Primary);
+        assert!(page.request.is_none() && page.ui.is_none());
+        d.apply(page);
+        d.idle();
+        for i in 0..9 {
+            assert_eq!(
+                bar[usize::from(i)],
+                d.center(Control::Cell(Slot::Player(i)))
+            );
+            let cell = d.click(
+                Control::Cell(Slot::Player(start + i)),
+                PointerButton::Primary,
+            );
+            assert!(cell.request.is_none() && cell.ui.is_none() && cell.cue.is_none());
+        }
+    }
 }
 
 #[test]
