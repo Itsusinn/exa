@@ -136,31 +136,84 @@ struct Group {
     actions: Vec<Action>,
 }
 
-type Choices = Vec<(String, Action)>;
+/// Compare choices in order against the last draw. Only a draw can issue new tickets.
+struct Choices<'a> {
+    group: &'a mut Group,
+    buttons: Option<&'a mut Vec<Button>>,
+    count: usize,
+    description: String,
+    vehicle_ready: bool,
+    resident_ready: bool,
+}
 
 impl Group {
-    fn bind(&mut self, stamp: Stamp, choices: Choices) -> Vec<Button> {
-        if self.stamp != Some(stamp)
-            || !self.actions.iter().copied().eq(choices.iter().map(|c| c.1))
-        {
-            self.version = Scope::default();
-            self.stamp = Some(stamp);
-            self.actions = choices.iter().map(|c| c.1).collect();
-        }
-        choices
-            .into_iter()
-            .map(|(label, action)| Button {
-                label,
-                ticket: Ticket {
-                    version: self.version,
-                    action,
-                },
-            })
-            .collect()
-    }
-
     fn active(&self) -> bool {
         self.stamp.is_some() && !self.actions.is_empty()
+    }
+
+    fn choices<'a>(&'a mut self, buttons: Option<&'a mut Vec<Button>>) -> Choices<'a> {
+        Choices {
+            group: self,
+            buttons,
+            count: 0,
+            description: String::new(),
+            vehicle_ready: true,
+            resident_ready: true,
+        }
+    }
+}
+
+impl Choices<'_> {
+    fn drawing(&self) -> bool {
+        self.buttons.is_some()
+    }
+
+    fn push(&mut self, action: Action, label: impl FnOnce() -> String) {
+        match action {
+            Action::Vehicle(_) | Action::Open(_) if !self.vehicle_ready => return,
+            Action::Resident(_) if !self.resident_ready => return,
+            _ => {}
+        }
+        if self.group.actions.get(self.count) != Some(&action) {
+            self.group.stamp = None;
+        }
+        self.count += 1;
+        if let Some(buttons) = &mut self.buttons {
+            buttons.push(Button {
+                label: label(),
+                ticket: Ticket {
+                    version: self.group.version,
+                    action,
+                },
+            });
+        }
+    }
+
+    fn describe(&mut self, text: impl FnOnce() -> String) {
+        if self.drawing() {
+            if self.description.is_empty() {
+                self.description = text();
+            } else {
+                self.description += &text();
+            }
+        }
+    }
+
+    fn finish(self, stamp: Stamp) -> String {
+        let group = self.group;
+        if group.stamp != Some(stamp) || group.actions.len() != self.count {
+            group.stamp = None;
+            if let Some(buttons) = self.buttons {
+                group.version = Scope::default();
+                group.stamp = Some(stamp);
+                group.actions.clear();
+                for button in buttons {
+                    button.ticket.version = group.version;
+                    group.actions.push(button.action());
+                }
+            }
+        }
+        self.description
     }
 }
 
@@ -168,6 +221,8 @@ impl Group {
 pub struct Frontier {
     owner: Option<Owner>,
     selected: Option<u64>,
+    // A tab may outlive both groups of tickets between draws.
+    scope: Scope,
     tab: Tab,
     actions: Group,
     pages: Group,
@@ -183,7 +238,7 @@ impl Frontier {
         self.pages.stamp = None;
     }
 
-    fn sync(&mut self, frame: &Frame<'_>) -> Option<Owner> {
+    fn sync(&mut self, frame: &Frame<'_>) -> Option<Stamp> {
         let current = owner(frame);
         if current != self.owner {
             *self = Self {
@@ -197,20 +252,21 @@ impl Frontier {
             Some(Selection::Vehicle(c)) => Some(c.target.id),
             _ => None,
         };
-        if self
-            .actions
-            .stamp
-            .or(self.pages.stamp)
-            .is_some_and(|s| s.scope != frame.scope)
-        {
+        if self.scope != frame.scope {
             self.close();
+            self.scope = frame.scope;
         }
         if self.selected != selected {
             self.actions.stamp = None;
             self.tab = Tab::Home;
             self.selected = selected;
         }
-        Some(current)
+        Some(Stamp {
+            owner: current,
+            scope: frame.scope,
+            rotation: frame.rotation,
+            context: None,
+        })
     }
 
     /// This model exclusively consumes three Controller receipt channels and keeps their latest HUD state.
@@ -220,15 +276,12 @@ impl Frontier {
     }
 
     fn update(&mut self, frame: &Frame<'_>, events: FrontierEvents) {
-        if self.sync(frame).is_none() {
+        let Some(stamp) = self.sync(frame) else {
             return;
-        }
+        };
         self.feedback.receive(&mut self.unread, events);
         self.feedback.pending(frame);
-        // Losing access between draws permanently invalidates previously drawn buttons.
-        if self.actions.active() || self.pages.active() {
-            let _ = self.panel(frame);
-        }
+        self.recheck(frame, stamp);
     }
 
     pub fn feedback(&self) -> &Feedback {
@@ -284,10 +337,10 @@ impl Frontier {
             return Err(CommandError::Stale);
         }
         let stamp = displayed.stamp.ok_or(CommandError::Stale)?;
-        // Reproject only to verify revisions. Submit the original ticket even when labels match.
-        self.panel(frame).ok_or(CommandError::Stale)?;
+        let latest = self.sync(frame).ok_or(CommandError::Stale)?;
+        self.recheck(frame, latest);
         let current = self.group(ticket.action);
-        if current.version != ticket.version {
+        if current.version != ticket.version || current.stamp.is_none() {
             return Err(CommandError::Stale);
         }
         current.stamp = None;

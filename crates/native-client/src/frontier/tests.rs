@@ -131,6 +131,31 @@ fn restored_private_access_between_draws_cannot_revive_discard() {
 }
 
 #[test]
+fn scope_change_closes_confirmation_after_both_groups_expire_between_draws() {
+    let mut s = Scene::new();
+    let mut ui = Frontier::default();
+    s.garage(car());
+    open(&mut ui, &s, Tab::Service);
+    let service = ui.panel(&s.frame()).unwrap();
+    let confirm = find(&service, |a| matches!(a, Action::Open(Tab::Confirm(_))));
+    assert!(ui.resolve(&s.frame(), confirm).unwrap().is_none());
+    let panel = ui.panel(&s.frame()).unwrap();
+    let discard = find(&panel, |a| matches!(a, Action::Vehicle(_)));
+    let first = find(&panel, |a| matches!(a, Action::First(_)));
+
+    let original = s.rotation;
+    s.rotation[0] += 0.1;
+    ui.update(&s.frame(), FrontierEvents::default());
+    s.rotation = original;
+    ui.update(&s.frame(), FrontierEvents::default());
+    stale(&mut ui, &s, discard);
+    stale(&mut ui, &s, first);
+    s.scope = Scope::default();
+    ui.update(&s.frame(), FrontierEvents::default());
+    assert_eq!(ui.panel(&s.frame()).unwrap().tab, Tab::Home);
+}
+
+#[test]
 fn discard_never_rebinds_fuel_target_or_bag_even_between_confirm_and_press() {
     let mut s = Scene::new();
     let mut ui = Frontier::default();
@@ -257,12 +282,19 @@ fn service_distinguishes_installs_repairs_removals_and_each_fuel_source() {
             target: row.target,
             slots: None,
         };
-        let mut choices = Choices::new();
+        let mut group = Group::default();
+        let mut buttons = Vec::new();
         let mut tab = Tab::Service;
-        garage::panel(&world, &row, &cargo, &mut tab, &mut choices);
-        choices
+        garage::panel(
+            &world,
+            &row,
+            &cargo,
+            &mut tab,
+            &mut group.choices(Some(&mut buttons)),
+        );
+        buttons
             .into_iter()
-            .filter_map(|(_, a)| match a {
+            .filter_map(|button| match button.action() {
                 Action::Vehicle(Car::Operate { operation, .. }) => Some(operation),
                 _ => None,
             })

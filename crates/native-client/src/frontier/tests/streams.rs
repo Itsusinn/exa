@@ -146,6 +146,78 @@ fn quote_and_page_have_independent_frozen_actions_and_three_real_model_echoes() 
 }
 
 #[test]
+fn transient_page_cursor_change_expires_both_page_buttons_but_preserves_vehicle() {
+    let mut s = Scene::new();
+    let mut ui = Frontier::default();
+    let mine = Scene::new().resident(Holder::Mine { accepted_at: 0 });
+    s.private().tracking = page(mine, 100);
+    s.garage(car());
+    let panel = ui.panel(&s.frame()).unwrap();
+    let close = find(&panel, |a| a == Action::Vehicle(Car::Close));
+    let first = find(&panel, |a| matches!(a, Action::First(_)));
+    let next = find(&panel, |a| matches!(a, Action::Next(_)));
+    for start in [101, 100] {
+        s.private().tracking = page(mine, start);
+        let _ = s.publish();
+        ui.update(&s.frame(), FrontierEvents::default());
+    }
+    stale(&mut ui, &s, first);
+    stale(&mut ui, &s, next);
+    let fresh = ui.panel(&s.frame()).unwrap();
+    assert_ne!(first, find(&fresh, |a| a == first.action));
+    assert_ne!(next, find(&fresh, |a| a == next.action));
+    assert_eq!(close, find(&fresh, |a| a == close.action));
+    assert!(matches!(
+        ui.resolve(&s.frame(), close),
+        Ok(Some((_, Command::Vehicle(SOURCE, _))))
+    ));
+}
+
+#[test]
+fn transient_cargo_change_expires_even_unchanged_actions_but_preserves_page() {
+    let mut s = Scene::new();
+    let mut ui = Frontier::default();
+    s.garage(car());
+    open(&mut ui, &s, Tab::Cargo);
+    open(&mut ui, &s, Tab::Slot(0));
+    let set_quantity = |s: &mut Scene, quantity| {
+        let Some(Selection::Vehicle(cargo)) = &mut s.private().selection else {
+            panic!()
+        };
+        cargo.slots.as_mut().unwrap()[0] = Some(InventoryEntry {
+            quantity,
+            ..stack("exa:stone")
+        });
+        let _ = s.publish();
+    };
+    set_quantity(&mut s, 3);
+    let panel = ui.panel(&s.frame()).unwrap();
+    let first = find(&panel, |a| matches!(a, Action::First(_)));
+    let single = find(&panel, |a| {
+        matches!(
+            a,
+            Action::Vehicle(Car::Operate {
+                operation: Op::Withdraw { quantity: 1, .. },
+                ..
+            })
+        )
+    });
+    // Only the trailing "withdraw all" choice disappears. The target and revision stay fixed.
+    for quantity in [1, 3] {
+        set_quantity(&mut s, quantity);
+        ui.update(&s.frame(), FrontierEvents::default());
+    }
+    stale(&mut ui, &s, single);
+    let fresh = ui.panel(&s.frame()).unwrap();
+    assert_ne!(single, find(&fresh, |a| a == single.action));
+    assert_eq!(first, find(&fresh, |a| a == first.action));
+    assert!(matches!(
+        ui.resolve(&s.frame(), first),
+        Ok(Some((_, Command::Page(SOURCE, _))))
+    ));
+}
+
+#[test]
 fn board_wait_suppresses_input_and_actions_until_real_rejection() {
     let mut s = Scene::new();
     s.garage(car());
@@ -156,6 +228,7 @@ fn board_wait_suppresses_input_and_actions_until_real_rejection() {
     stale(&mut ui, &s, close);
     let panel = ui.panel(&s.frame()).unwrap();
     let board = find(&panel, |a| matches!(a, Action::Vehicle(Car::Board { .. })));
+    let first = find(&panel, |a| matches!(a, Action::First(_)));
     let Some((_, Command::Vehicle(SOURCE, click))) = ui.resolve(&s.frame(), board).unwrap() else {
         panic!()
     };
@@ -166,22 +239,46 @@ fn board_wait_suppresses_input_and_actions_until_real_rejection() {
         "Full queue accepted a vehicle request"
     );
     assert!(!s.frame().seat_pending);
+    ui.update(&s.frame(), FrontierEvents::default());
     stale(&mut ui, &s, board);
+    let retry = ui.panel(&s.frame()).unwrap();
+    assert_eq!(first, find(&retry, |a| a == first.action));
+    let fresh = find(&retry, |a| a == board.action);
+    assert_ne!(board, fresh);
+    let Some((_, Command::Vehicle(SOURCE, click))) = ui.resolve(&s.frame(), fresh).unwrap() else {
+        panic!()
+    };
     let req = s.world.request_vehicle(SOURCE, click, |_| Ok(())).unwrap();
     assert_eq!(s.publish().vehicle, VehicleEffect::Waiting);
     assert!(s.frame().seat_pending);
     let pending = ui.panel(&s.frame()).unwrap();
     assert!(pending.actions.is_empty() && pending.pages.is_empty());
-    s.private().vehicle_result = Some(VehicleResult {
+    let reply = VehicleResult {
         request_id: req.request_id,
         success: false,
         id: Some(10),
         revision: None,
         message: "座位已占用".into(),
-    });
-    assert_eq!(s.publish().vehicle, VehicleEffect::Rejected);
+    };
+    s.private().vehicle_result = Some(reply.clone());
+    let effect = s.publish().vehicle;
+    assert_eq!(effect, VehicleEffect::Rejected);
+    ui.update(
+        &s.frame(),
+        FrontierEvents {
+            vehicle: Some((req, reply, effect)),
+            ..Default::default()
+        },
+    );
     assert!(!s.frame().seat_pending);
+    let unread = ui.panel(&s.frame()).unwrap();
+    assert!(unread.actions.is_empty());
+    assert_ne!(first, find(&unread, |a| a == first.action));
+    assert_eq!(ui.take_events().vehicle.unwrap().0, req);
+    assert!(!ui.panel(&s.frame()).unwrap().actions.is_empty());
     stale(&mut ui, &s, board);
+    stale(&mut ui, &s, fresh);
+    stale(&mut ui, &s, first);
 }
 
 #[test]
