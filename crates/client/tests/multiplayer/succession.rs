@@ -1,35 +1,39 @@
 //! Partial remains, succession and ownership after restarting the authority.
 use super::*;
+use std::{fs, path::PathBuf};
+
+fn prepare_world() -> PathBuf {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/rescue-quic");
+    let live = root.join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir(&live).unwrap();
+    let initial = match std::env::var("EXA_RESCUE_FIXTURE") {
+        Ok(key) => {
+            assert!(!key.is_empty() && key.bytes().all(|c| c.is_ascii_digit()));
+            root.join(key)
+        }
+        Err(_) => live.join("initial"),
+    };
+    fs::create_dir(&initial).unwrap();
+    let source = initial.join("world3d.bin");
+    rescue_fixture(&source);
+    for id in [1, 2] {
+        fs::write(
+            initial.join(format!("{id}.uuid")),
+            uuid::Uuid::from_bytes([id; 16]).to_string(),
+        )
+        .unwrap();
+    }
+    // Reopen the actual export and let the production writer carry every archive
+    // into the live copy. Neither server run can overwrite the initial world.
+    let path = live.join("world3d.bin");
+    VoxelWorld::load(&source).unwrap().save(&path).unwrap();
+    path
+}
 
 #[tokio::test]
 async fn survival_partial_remains_succession_and_restart_over_quic() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/rescue-quic")
-        .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("world3d.bin");
-    rescue_fixture(&path);
-    if let Ok(key) = std::env::var("EXA_RESCUE_FIXTURE") {
-        assert!(!key.is_empty() && key.bytes().all(|c| c.is_ascii_digit()));
-        let dest = dir.parent().unwrap().join(key);
-        std::fs::create_dir(&dest).unwrap();
-        std::fs::copy(&path, dest.join("world3d.bin")).unwrap();
-        for ext in ["players", "chunks", "industry", "entities"] {
-            let copy = dest.join(format!("world3d.{ext}"));
-            std::fs::create_dir(&copy).unwrap();
-            for entry in std::fs::read_dir(path.with_extension(ext)).unwrap() {
-                let file = entry.unwrap();
-                std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
-            }
-        }
-        for id in [1, 2] {
-            std::fs::write(
-                dest.join(format!("{id}.uuid")),
-                uuid::Uuid::from_bytes([id; 16]).to_string(),
-            )
-            .unwrap();
-        }
-    }
+    let path = prepare_world();
     tokio::time::timeout(Duration::from_secs(45), async {
         let mut final_slots = None;
         for reopened in [false, true] {
