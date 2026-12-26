@@ -3,6 +3,43 @@ use crate::voxel::VoxelWorld;
 use std::time::Instant;
 
 #[test]
+fn wrong_patch_is_rejected_before_writing_town_steps() {
+    let towns = crate::voxel::terrain::towns::Towns::new(17, BTreeSet::new()).unwrap();
+    let roads = &towns.roads;
+    let patch = roads.patch([0, 0]).unwrap();
+    let town = TownLayout {
+        radius: 48,
+        roads: vec![[-2, 26, 4], [-2, 27, 5]],
+        exits: vec![],
+        lots: vec![],
+    };
+    let mut blocks = vec![AIR; SECTIONS_PER_COLUMN * exa_simulation::palette::CELLS];
+    let error = paint(roads, [-1, 0], &mut blocks, Some(&town), &patch).unwrap_err();
+    assert_eq!(error.to_string(), "wrong road patch");
+    assert!(blocks.iter().all(|&block| block == AIR));
+}
+
+#[test]
+fn guide_choice_belongs_to_a_single_world_and_its_protected_columns() {
+    let new = |seed, protected| crate::voxel::terrain::towns::Towns::new(seed, protected).unwrap();
+    let first = new(17, BTreeSet::new());
+    let second = new(200, BTreeSet::new());
+    let frozen = new(
+        17,
+        (0..4).flat_map(|x| (0..4).map(move |z| [x, z])).collect(),
+    );
+    for (t, expected) in [(&first, [28, 32]), (&second, [25, 31])] {
+        let [x, _, z] = t.roads.guide.unwrap();
+        assert_eq!([x, z], expected);
+        let patch = t.roads.patch([0, 0]).unwrap();
+        assert!(patch.roads.keys().any(|pair| pair.contains(&expected)));
+    }
+    assert_eq!(frozen.roads.guide, None);
+    let patch = frozen.roads.patch([0, 0]).unwrap();
+    assert!(patch.roads.keys().all(|pair| !pair.contains(&[28, 32])));
+}
+
+#[test]
 fn road_survey() {
     for seed in [12345, 17, 200, 9, 314, 91827] {
         let start = Instant::now();
@@ -227,9 +264,6 @@ fn road_bridge_trip() {
 fn directory() -> tempfile::TempDir {
     crate::test_dir("r3e")
 }
-
-// Both fixture seeds have no guide road under either rule. Switch the
-// untouched spawn manifest before exploring any disputed connections.
 
 // Both fixture seeds have no guide road under either rule. Switch the
 // untouched spawn manifest before exploring any disputed connections.

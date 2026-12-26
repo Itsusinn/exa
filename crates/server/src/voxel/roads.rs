@@ -14,6 +14,9 @@ type Xz = [i32; 2];
 pub(super) type Starts = Arc<RwLock<BTreeMap<Xz, Arc<TownLayout>>>>;
 type Frozen = Arc<BTreeSet<Xz>>;
 
+// Landscape::sites looks up both reservations with the same region key.
+const _: () = assert!(REGION == TOWN_REGION_EDGE);
+
 #[derive(Serialize, Deserialize)]
 pub(in crate::voxel) struct Boundary {
     pub(super) rules: u32,
@@ -53,67 +56,80 @@ impl Boundary {
 
 struct Landscape {
     seed: u64,
+    guide: Option<RoadSite>,
     planner: Arc<TownPlanner>,
     started: Starts,
     protected: Frozen,
     catalog: &'static structures::Catalog,
 }
 
-impl Landscape {
-    // Find a small, entirely dry junction near the spawn search centre.
-    // Both the landing and each candidate exit obey the earthwork limit.
-    fn guide(&self) -> Option<RoadSite> {
-        let mut choices = Vec::new();
-        for x in 4..60 {
-            for z in 4..60 {
-                choices.push(((x - 28) * (x - 28) + (z - 32) * (z - 32), [x, z]));
-            }
+fn road_surface(seed: u64, protected: &BTreeSet<Xz>, p: Xz) -> RoadSurface {
+    if protected.contains(&p.map(|v| v.div_euclid(CHUNK_EDGE))) {
+        return RoadSurface::Blocked;
+    }
+    let s = ecology::surface(seed, p[0], p[1]);
+    if s.water {
+        RoadSurface::Water(24)
+    } else {
+        RoadSurface::Land(s.height)
+    }
+}
+
+// Resolve the junction once per snapshot. A rejected site also stays absent.
+fn find_guide(
+    seed: u64,
+    protected: &BTreeSet<Xz>,
+    catalog: &structures::Catalog,
+) -> Option<RoadSite> {
+    let sample = |p| road_surface(seed, protected, p);
+    let mut choices = Vec::new();
+    for x in 4..60 {
+        for z in 4..60 {
+            choices.push(((x - 28) * (x - 28) + (z - 32) * (z - 32), [x, z]));
         }
-        choices.sort_unstable();
-        for (_, center @ [x, z]) in choices {
-            let Some(RoadSurface::Land(y)) = self.surface(center) else {
-                continue;
-            };
-            let dry = |a, b| matches!(self.surface([a,b]),Some(RoadSurface::Land(h)) if h.abs_diff(y)<=EARTHWORK);
-            if !(-1..=1).all(|a| (-1..=1).all(|b| dry(x + a, z + b))) {
-                continue;
-            }
-            if self
-                .catalog
-                .intersects(self.seed, [center.map(|v| v - 2), center.map(|v| v + 2)])
-            {
-                return None;
-            }
-            let mut exits = Vec::new();
-            for outward @ [dx, dz] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
-                let (a, b) = (x + dx * 2, z + dz * 2);
-                if (-1..=1).all(|i| dry(a + dz * i, b - dx * i)) {
-                    exits.push(Gate {
-                        at: [a, y, b],
-                        outward,
-                    });
-                }
-            }
-            if !exits.is_empty() {
-                return Some(RoadSite {
-                    center,
-                    radius: 2,
-                    exits,
+    }
+    choices.sort_unstable();
+    for (_, center @ [x, z]) in choices {
+        let RoadSurface::Land(y) = sample(center) else {
+            continue;
+        };
+        let dry =
+            |a, b| matches!(sample([a, b]), RoadSurface::Land(h) if h.abs_diff(y) <= EARTHWORK);
+        if !(-1..=1).all(|a| (-1..=1).all(|b| dry(x + a, z + b))) {
+            continue;
+        }
+        if catalog.intersects(seed, [center.map(|v| v - 2), center.map(|v| v + 2)]) {
+            return None;
+        }
+        let mut exits = Vec::new();
+        for outward @ [dx, dz] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            let (a, b) = (x + dx * 2, z + dz * 2);
+            if (-1..=1).all(|i| dry(a + dz * i, b - dx * i)) {
+                exits.push(Gate {
+                    at: [a, y, b],
+                    outward,
                 });
             }
         }
-        None
+        if !exits.is_empty() {
+            return Some(RoadSite {
+                center,
+                radius: 2,
+                exits,
+            });
+        }
     }
+    None
 }
 
 impl RoadSnapshot for Landscape {
     fn trailhead(&self) -> Option<Xz> {
-        self.guide().map(|s| s.center)
+        self.guide.as_ref().map(|s| s.center)
     }
     fn sites(&self, r: Xz) -> Option<Vec<RoadSite>> {
         let mut sites = self.catalog.road_sites(self.seed, r);
         if r == [0, 0] {
-            sites.extend(self.guide())
+            sites.extend(self.guide.clone());
         }
         if let Some(c) = self.planner.candidate(r) {
             let pinned = self.started.read().unwrap().get(&r).cloned();
@@ -134,7 +150,7 @@ impl RoadSnapshot for Landscape {
         }
         for s in &mut sites {
             let [min, max] =
-                [-s.radius, s.radius].map(|d| s.center.map(|v| (v + d).div_euclid(16)));
+                [-s.radius, s.radius].map(|d| s.center.map(|v| (v + d).div_euclid(CHUNK_EDGE)));
             if (min[0]..=max[0])
                 .any(|x| (min[1]..=max[1]).any(|z| self.protected.contains(&[x, z])))
             {
@@ -144,15 +160,7 @@ impl RoadSnapshot for Landscape {
         Some(sites)
     }
     fn surface(&self, p: Xz) -> Option<RoadSurface> {
-        if self.protected.contains(&p.map(|v| v.div_euclid(16))) {
-            return Some(RoadSurface::Blocked);
-        }
-        let s = ecology::surface(self.seed, p[0], p[1]);
-        Some(if s.water {
-            RoadSurface::Water(24)
-        } else {
-            RoadSurface::Land(s.height)
-        })
+        Some(road_surface(self.seed, &self.protected, p))
     }
 }
 
@@ -194,15 +202,18 @@ impl Roads {
         started: Starts,
         protected: Frozen,
     ) -> Result<Self> {
+        let catalog = structures::catalog()?;
         let landscape = Landscape {
             seed,
+            guide: find_guide(seed, &protected, catalog),
             planner,
             started,
             protected: protected.clone(),
-            catalog: structures::catalog()?,
+            catalog,
         };
         let guide = landscape
-            .guide()
+            .guide
+            .as_ref()
             .and_then(|s| s.exits.first().map(|g| [s.center[0], g.at[1], s.center[1]]));
         let net = Arc::new(
             RoadNetwork::new(
@@ -228,10 +239,7 @@ impl Roads {
                     if let Err(e) = complete(&net, c) {
                         tracing::error!(%e,"road generation deferred")
                     }
-                    running
-                        .lock()
-                        .unwrap()
-                        .remove(&c.map(|v| v.div_euclid(REGION / 16)));
+                    running.lock().unwrap().remove(&column_region(c));
                 }
             })?;
         Ok(Self {
@@ -251,7 +259,7 @@ impl Roads {
         if let Some(hit) = self.net.cached(c) {
             return Some(hit);
         }
-        let r = c.map(|v| v.div_euclid(REGION / 16));
+        let r = column_region(c);
         let mut pending = self.pending.lock().unwrap();
         if pending.insert(r) && self.queue.try_send(c).is_err() {
             pending.remove(&r);
@@ -267,14 +275,20 @@ pub(super) fn paint(
     layout: Option<&TownLayout>,
     patch: &RoadPatch,
 ) -> Result<()> {
-    let index = |[x, y, z]: [i32; 3]| (x.rem_euclid(16) + 16 * z.rem_euclid(16) + 256 * y) as usize;
+    let tiles = patch
+        .in_column(c)
+        .ok_or_else(|| anyhow!("wrong road patch"))?;
+    const AREA: i32 = CHUNK_EDGE * CHUNK_EDGE;
+    let index = |[x, y, z]: [i32; 3]| {
+        (x.rem_euclid(CHUNK_EDGE) + CHUNK_EDGE * z.rem_euclid(CHUNK_EDGE) + AREA * y) as usize
+    };
     if let Some(t) = layout {
-        let start = t.roads.partition_point(|p| p[0] < c[0] * 16);
+        let start = t.roads.partition_point(|p| p[0] < c[0] * CHUNK_EDGE);
         for &p in t.roads[start..]
             .iter()
-            .take_while(|p| p[0] < (c[0] + 1) * 16)
+            .take_while(|p| p[0] < (c[0] + 1) * CHUNK_EDGE)
         {
-            if p[2].div_euclid(16) != c[1] {
+            if p[2].div_euclid(CHUNK_EDGE) != c[1] {
                 continue;
             }
             if let Some(b) = riser(p, |q| {
@@ -283,7 +297,7 @@ pub(super) fn paint(
                     .ok()
                     .map(|i| t.roads[i][1])
             }) {
-                blocks[index(p) + 256] = b;
+                blocks[index(p) + AREA as usize] = b;
             }
         }
     }
@@ -291,7 +305,7 @@ pub(super) fn paint(
         if patch.roads.keys().any(|pair| pair.contains(&[x, z])) {
             for a in x - 1..=x + 1 {
                 for b in z - 1..=z + 1 {
-                    if [a.div_euclid(16), b.div_euclid(16)] != c {
+                    if [a.div_euclid(CHUNK_EDGE), b.div_euclid(CHUNK_EDGE)] != c {
                         continue;
                     }
                     for h in y - 6..WORLD_HEIGHT {
@@ -307,10 +321,7 @@ pub(super) fn paint(
             }
         }
     }
-    for tile in patch
-        .in_column(c)
-        .ok_or_else(|| anyhow!("wrong road patch"))?
-    {
+    for tile in tiles {
         let [x, y, z] = tile.pos;
         let i = index(tile.pos);
         if tile.bridge {
@@ -332,17 +343,18 @@ pub(super) fn paint(
             }
             blocks[i] = GRAVEL;
         }
-        let old = blocks[i + 256];
+        let above = i + AREA as usize;
+        let old = blocks[above];
         for h in y + 1..WORLD_HEIGHT {
             blocks[index([x, h, z])] = AIR
         }
         let step = patch.step([x, z]);
         if road_step(old) && step.is_some_and(|b| b != old) {
-            blocks[i + 256] = ROAD_LANDING
+            blocks[above] = ROAD_LANDING
         } else if road_step(old) {
-            blocks[i + 256] = old
+            blocks[above] = old
         } else if let Some(b) = step {
-            blocks[i + 256] = b
+            blocks[above] = b
         }
     }
     Ok(())
