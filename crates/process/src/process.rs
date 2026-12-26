@@ -1,18 +1,22 @@
-//! Bounded industrial steps over immutable facts. Legacy open tanks keep their
-//! single-liquid water model; `thermal` adds sealed hydrocarbon equilibrium and
-//! coupled heat exchange. Inline devices have zero holdup (no pipe filling).
+//! Bounded industrial steps over immutable facts. Topology and dispatch are
+//! shared across water, thermal and unit circuits. Inline devices have zero holdup.
+use crate::thermo;
 use exa_model::geometry::{
     ports, process_capacity_m3, process_centroid_height_m, tank_area_m2, tank_capacity_m3,
 };
-use exa_model::{
-    Equipment, EquipmentKind, EquipmentReading, MaterialAmount, OperatingState, MAX_EQUIPMENT,
-};
+use exa_model::{Equipment, EquipmentKind, EquipmentReading, MaterialAmount, OperatingState};
 use std::collections::{BTreeMap, BTreeSet};
 mod pump_power;
+mod solver;
 mod thermal;
+mod topology;
+mod units;
+mod water;
 mod water_exchange;
 pub use pump_power::{pump_demands, pump_hydraulic_power_w};
-pub use thermal::{charge, heat, solve, topology, Group};
+pub use solver::solve;
+pub use thermal::{charge, heat};
+pub use topology::{topology, Group};
 pub use water_exchange::{fill_water_up_to, withdraw_water_exact, WaterExchange};
 
 pub const WATER_MATERIAL: &str = "icheme:water";
@@ -65,10 +69,10 @@ fn potential(device: &Equipment) -> f64 {
             .contents
             .iter()
             .map(|c| {
-                crate::thermo::MATERIAL_IDS
+                thermo::MATERIAL_IDS
                     .iter()
                     .position(|id| *id == c.material)
-                    .map_or(0.0, |i| c.moles * crate::thermo::MOLAR_MASS_KG[i])
+                    .map_or(0.0, |i| c.moles * thermo::MOLAR_MASS_KG[i])
             })
             .sum();
         return mass * G * (f64::from(device.origin[1]) + process_centroid_height_m(device));
@@ -138,41 +142,6 @@ pub fn drain_water(device: &mut Equipment) -> Result<(f64, f64), String> {
     Ok(result)
 }
 
-#[derive(Clone, Debug)]
-struct Path {
-    a: usize,
-    b: usize,
-    inline: Vec<(usize, i8)>,
-}
-fn water_paths(devices: &[Equipment], links: &thermal::Links) -> Vec<Path> {
-    let mut paths = Vec::new();
-    for (a, tank) in devices
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| d.kind == EquipmentKind::Tank)
-    {
-        for start in 0..2 {
-            let mut cursor = links[a][start];
-            let mut seen = BTreeSet::new();
-            let mut inline = Vec::new();
-            while let Some((i, port)) = cursor {
-                if !seen.insert(i) {
-                    break;
-                }
-                if devices[i].kind == EquipmentKind::Tank {
-                    if tank.id < devices[i].id {
-                        paths.push(Path { a, b: i, inline });
-                    }
-                    break;
-                }
-                inline.push((i, if port == 0 { 1 } else { -1 }));
-                cursor = links[i][1 - port];
-            }
-        }
-    }
-    paths
-}
-
 fn water_reading(d: &Equipment, flow_m3_s: f64, status: String) -> EquipmentReading {
     let mass = water_moles(d) * WATER_MOLAR_MASS_KG;
     EquipmentReading {
@@ -218,138 +187,117 @@ pub fn water_tank_reading(
     Ok(reading)
 }
 
-/// One bounded step; no input is mutated even if the result fails validation.
-fn solve_water_paths(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<FlowStep, String> {
-    if input.len() > MAX_EQUIPMENT
-        || !dt_s.is_finite()
-        || !(0.0..=0.2).contains(&dt_s)
-        || dt_s == 0.0
-    {
-        return Err("invalid process step or equipment count".into());
-    }
-    let mut devices = input.to_vec();
-    for (i, d) in devices.iter().enumerate() {
-        validate(d)?;
-        if i > 0 && devices[i - 1].id == d.id {
-            return Err("duplicate equipment identity".into());
-        }
-    }
-    let initial_energy: f64 = devices.iter().map(stored_energy_j).sum();
-    let initial_moles: f64 = devices.iter().map(water_moles).sum();
-    let mut rates = vec![0.0; devices.len()];
-    let mut connected = vec![false; devices.len()];
-    let mut blocked = vec![false; devices.len()];
-    let mut work = 0.0;
-    for path in paths {
-        connected[path.a] = true;
-        connected[path.b] = true;
-        let mut head = 0.0;
-        let mut resistance = 1e6;
-        let mut closed = false;
-        let mut pump_direction = 0;
-        for &(i, direction) in &path.inline {
-            connected[i] = true;
-            match devices[i].kind {
-                EquipmentKind::Valve => {
-                    closed |= devices[i].opening == 0.0;
-                    resistance += 1e6 / devices[i].opening.max(0.001).powi(2);
-                }
-                EquipmentKind::Pump => {
-                    closed |= !devices[i].enabled;
-                    let sign = direction * if devices[i].pump_reversed { -1 } else { 1 };
-                    if pump_direction != 0 && pump_direction != sign {
-                        closed = true;
-                    }
-                    pump_direction = sign;
-                    head += f64::from(sign) * PUMP_PRESSURE_PA;
-                    resistance += 1e6;
-                }
-                _ => resistance += 1e6,
-            }
-        }
-        if closed {
-            for &(i, _) in &path.inline {
-                blocked[i] = true;
-            }
-            continue;
-        }
-        let surface = |d: &Equipment| f64::from(d.origin[1]) + volume(d) / tank_area_m2(d);
-        let drive =
-            WATER_DENSITY_KG_M3 * G * (surface(&devices[path.a]) - surface(&devices[path.b]))
-                + head;
-        let q = (drive / resistance).clamp(-MAX_FLOW, MAX_FLOW);
-        if q == 0.0 || (pump_direction != 0 && q.signum() != f64::from(pump_direction)) {
-            continue;
-        }
-        let (from, to) = if q > 0.0 {
-            (path.a, path.b)
-        } else {
-            (path.b, path.a)
-        };
-        // A liquid nozzle at 0.5 m cannot draw the heel beneath it.
-        let available = (volume(&devices[from]) - tank_area_m2(&devices[from]) * 0.5).max(0.0);
-        let capacity = (tank_capacity_m3(&devices[to]) - volume(&devices[to])).max(0.0);
-        // Do not cross the hydrostatic equilibrium in a finite explicit step.
-        let equilibrium = water_equilibrium_volume(drive, &devices[from], &devices[to]);
-        let dv = (q.abs() * dt_s)
-            .min(available)
-            .min(capacity)
-            .min(equilibrium);
-        if dv <= 0.0 {
-            continue;
-        }
-        let dn = dv * WATER_DENSITY_KG_M3 / WATER_MOLAR_MASS_KG;
-        let old_pe = potential(&devices[from]) + potential(&devices[to]);
-        let transferred_u = devices[from].internal_energy_j * (dn / water_moles(&devices[from]));
-        let from_n = water_moles(&devices[from]) - dn;
-        let to_n = water_moles(&devices[to]) + dn;
-        devices[from].contents = vec![MaterialAmount {
-            material: WATER_MATERIAL.into(),
-            moles: from_n,
-        }];
-        devices[to].contents = vec![MaterialAmount {
-            material: WATER_MATERIAL.into(),
-            moles: to_n,
-        }];
-        let pump_work = dv * head.abs();
-        let dissipated = old_pe - potential(&devices[from]) - potential(&devices[to]) + pump_work;
-        devices[from].internal_energy_j -= transferred_u;
-        devices[to].internal_energy_j += transferred_u + dissipated;
-        work += pump_work;
-        let signed_rate = dv / dt_s * q.signum();
-        rates[path.a] -= signed_rate;
-        rates[path.b] += signed_rate;
-        for &(i, direction) in &path.inline {
-            rates[i] += signed_rate * f64::from(direction);
-        }
-    }
-    for (i, d) in devices.iter_mut().enumerate() {
-        validate(d)?;
-        let status = if !connected[i] {
-            OperatingState::Disconnected
-        } else if blocked[i] {
-            OperatingState::Closed
-        } else {
-            OperatingState::from_flow(rates[i])
-        };
-        d.reading = Some(water_reading(d, rates[i], status.status()));
-    }
-    let final_energy: f64 = devices.iter().map(stored_energy_j).sum();
-    let final_moles: f64 = devices.iter().map(water_moles).sum();
-    if (final_energy - initial_energy - work).abs() > 1e-6 * initial_energy.abs().max(1.0)
-        || (final_moles - initial_moles).abs() > 1e-10 * initial_moles.max(1.0)
-    {
-        return Err("process conservation check failed".into());
-    }
-    Ok(FlowStep {
-        devices,
-        pump_work_j: work,
-    })
+#[derive(Clone)]
+struct State {
+    temperature: f64,
+    pressure: f64,
+    volume: f64,
+    hydro: Option<thermo::ThermoState>,
 }
-
+fn state(d: &Equipment) -> Result<Option<State>, String> {
+    match d.kind {
+        EquipmentKind::Tank => {
+            validate(d)?;
+            let v = volume(d);
+            Ok((v > 0.0).then(|| State {
+                temperature: 273.15
+                    + d.internal_energy_j
+                        / (water_moles(d) * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K),
+                pressure: ATM + WATER_DENSITY_KG_M3 * G * (v / tank_area_m2(d) - 0.5).max(0.0),
+                volume: v,
+                hydro: None,
+            }))
+        }
+        EquipmentKind::Vessel | EquipmentKind::Reboiler => {
+            if d.is_empty() {
+                if d.internal_energy_j != 0.0 {
+                    return Err("empty vessel has energy".into());
+                }
+                return Ok(None);
+            }
+            let s = thermo::uv(
+                d.internal_energy_j,
+                process_capacity_m3(d),
+                thermo::amounts_from_materials(&d.contents)?,
+            )?;
+            let liquid_volume = s.liquid.as_ref().map_or(0.0, |phase| {
+                phase.amounts.iter().sum::<f64>() * phase.molar_volume_m3
+            });
+            Ok(Some(State {
+                temperature: s.temperature_k,
+                pressure: s.pressure_pa,
+                volume: liquid_volume,
+                hydro: Some(s),
+            }))
+        }
+        _ => {
+            if !d.is_empty() || d.internal_energy_j != 0.0 {
+                return Err("inline inventory unsupported".into());
+            }
+            Ok(None)
+        }
+    }
+}
+#[derive(Clone)]
+struct Packet<P> {
+    from: usize,
+    to: usize,
+    amounts: [f64; 2],
+    water: f64,
+    h: f64,
+    base_h: f64,
+    pressure: f64,
+    work: f64,
+    rate: f64,
+    // Thermal paths are borrowed. Unit passages can be reversed for this step.
+    inline: P,
+}
+/// A zero-holdup line has no density profile to resolve a density inversion.
+/// Accept only a unique consistent donor, otherwise hold the group. Swapping
+/// endpoint identities must change only the sign of the result.
+fn hydrostatic_drive(base: f64, rho_a: f64, rho_b: f64, elevation: f64) -> Result<f64, String> {
+    let a = base + rho_a * G * elevation;
+    let b = base + rho_b * G * elevation;
+    let tolerance = 1e-10
+        * base
+            .abs()
+            .max((rho_a * G * elevation).abs())
+            .max((rho_b * G * elevation).abs())
+            .max(1.0);
+    if !a.is_finite() || !b.is_finite() {
+        return Err("non-finite hydraulic head".into());
+    }
+    if a.abs() <= tolerance || b.abs() <= tolerance {
+        return Ok(0.0);
+    }
+    if a.signum() != b.signum() {
+        return Err("unequal-density elevation needs a resolved line pressure profile".into());
+    }
+    Ok(if a > 0.0 { a } else { b })
+}
+impl<P> Packet<P> {
+    fn temperature_at(&self, h: f64) -> Result<f64, String> {
+        if self.water > 0.0 {
+            Ok(273.15 + h / (self.water * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K))
+        } else {
+            Ok(thermo::ph(self.pressure, h, self.amounts)?.temperature_k)
+        }
+    }
+    fn enthalpy_at(&self, t: f64) -> Result<f64, String> {
+        if self.water > 0.0 {
+            if !(273.15..=373.15).contains(&t) {
+                return Err("water heat limit".into());
+            }
+            Ok(self.water * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K * (t - 273.15))
+        } else {
+            Ok(thermo::tp(t, self.pressure, self.amounts)?.enthalpy_j)
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exa_model::MAX_EQUIPMENT;
     fn device(id: u64, kind: EquipmentKind, x: i32) -> Equipment {
         Equipment {
             id,
@@ -398,7 +346,7 @@ mod tests {
         ds.iter().map(water_moles).sum()
     }
     fn solve_water(ds: &[Equipment], dt: f64) -> Result<FlowStep, String> {
-        solve_water_paths(ds, dt, &water_paths(ds, &thermal::links(ds)?))
+        water::solve(ds, dt, &water::paths(ds, &topology::links(ds)?))
     }
 
     #[test]
@@ -464,6 +412,45 @@ mod tests {
         assert!(groups[0].solve(&b, 0.2).is_err());
         assert!(groups[1].solve(&b, f64::NAN).is_err());
         assert!(groups[1].solve(&b[..3], 0.2).is_err());
+    }
+
+    #[test]
+    fn cached_route_errors_yield_to_live_state_and_expire_with_geometry() {
+        let mut batch = [
+            device(1, EquipmentKind::Tank, 0),
+            device(2, EquipmentKind::Vessel, 2),
+        ];
+        fill_water(&mut batch[0], 3000.0, 300.0).unwrap();
+        let group = topology(&batch).unwrap().pop().unwrap();
+        let paused = group.solve(&batch, 0.2).unwrap();
+        let expected = OperatingState::Paused(
+            "legacy water and sealed hydrocarbons cannot share a fluid circuit",
+        )
+        .status();
+        assert!(paused
+            .devices
+            .iter()
+            .all(|d| d.reading.as_ref().unwrap().status == expected));
+        assert_eq!(paused.pump_work_j, 0.0);
+        assert_eq!(paused.devices[0].contents, batch[0].contents);
+
+        batch[1].internal_energy_j = 1.0;
+        let invalid = group.solve(&batch, 0.2).unwrap();
+        assert_eq!(
+            invalid.devices[1].reading.as_ref().unwrap().status,
+            OperatingState::Paused("empty vessel has energy").status()
+        );
+        batch[1].internal_energy_j = 0.0;
+        assert_eq!(group.solve(&batch, 0.2).unwrap().devices, paused.devices);
+
+        // Same IDs and port positions, but a different reservoir model.
+        batch[1].kind = EquipmentKind::Tank;
+        let current = batch.iter().cloned().map(|d| (d.id, d)).collect();
+        assert!(!group.matches_map(&current));
+        assert!(group.solve(&batch, 0.2).is_err());
+        let fresh = topology(&batch).unwrap().pop().unwrap();
+        assert_ne!(fresh, group);
+        assert!(water_moles(&fresh.solve(&batch, 0.2).unwrap().devices[1]) > 0.0);
     }
 
     #[test]

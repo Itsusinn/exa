@@ -2,6 +2,8 @@
 //! passages and the single liquid splitter have zero holdup. All proposals read
 //! one snapshot and are committed together after the ordinary conservation audit.
 use super::*;
+use super::{solver::audit, topology::Links};
+use exa_model::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
 
 const UA_W_K: f64 = 1500.0;
 const REBOILER_LIQUID_HEIGHT_M: f64 = 1.5;
@@ -26,8 +28,7 @@ pub(super) struct Line {
 }
 #[derive(Clone)]
 struct Transfer {
-    packet: Packet,
-    passages: Vec<Passage>,
+    packet: Packet<Vec<Passage>>,
     volume_m3: f64,
 }
 
@@ -297,10 +298,6 @@ fn transfer(
     if dv <= 0.0 {
         return Ok(None);
     }
-    let inline = passages
-        .iter()
-        .map(|p| (p.device, p.side, p.direction))
-        .collect();
     Ok(Some(Transfer {
         packet: Packet {
             from: from.device,
@@ -312,9 +309,8 @@ fn transfer(
             pressure: s.pressure,
             work: dv * pump_head.abs(),
             rate: dv / dt,
-            inline,
+            inline: passages,
         },
-        passages,
         volume_m3: dv,
     }))
 }
@@ -398,7 +394,7 @@ fn exchange(
         let mut reading = heat_reading(settings);
         let mut sides = [None; 2];
         for (ti, t) in transfers.iter().enumerate() {
-            for p in &t.passages {
+            for p in &t.packet.inline {
                 if p.device == i && sides[p.side].replace(ti).is_some() {
                     return Err("multiple streams in one unit passage".into());
                 }
@@ -585,7 +581,7 @@ fn commit(
         let rate = t.volume_m3 / reported_dt;
         rates[p.from] -= rate;
         rates[p.to] += rate;
-        for pass in t.passages {
+        for pass in p.inline {
             rates[pass.device] += rate * f64::from(pass.direction);
         }
     }

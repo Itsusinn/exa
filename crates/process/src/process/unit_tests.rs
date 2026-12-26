@@ -1,4 +1,5 @@
 use super::*;
+use crate::process::topology::links;
 
 fn prepared() -> Vec<Equipment> {
     let mut ds = exa_industry_fixtures::units([0, 20, 0]);
@@ -43,20 +44,13 @@ fn reading(ds: &[Equipment], id: u64) -> &ThermalReading {
     d.reading.as_ref().unwrap().thermal.as_ref().unwrap()
 }
 fn group(ds: &[Equipment], id: u64) -> Vec<Equipment> {
-    let connections = links(ds).unwrap();
-    let start = ds.iter().position(|d| d.id == id).unwrap();
-    let mut seen = BTreeSet::from([start]);
-    let mut queue = vec![start];
-    let mut cursor = 0;
-    while cursor < queue.len() {
-        for &(next, _) in connections[queue[cursor]].iter().flatten() {
-            if seen.insert(next) {
-                queue.push(next)
-            }
-        }
-        cursor += 1;
-    }
-    seen.into_iter().map(|i| ds[i].clone()).collect()
+    let groups = topology(ds).unwrap();
+    let members = groups.iter().find(|g| g.ids().contains(&id)).unwrap();
+    members
+        .ids()
+        .iter()
+        .map(|&id| get(ds, id).clone())
+        .collect()
 }
 
 #[test]
@@ -99,6 +93,31 @@ fn reboiler_and_condenser_transfer_the_actual_phases_and_conserve_finite_utiliti
             .all(|c| c.material == WATER_MATERIAL));
     }
     audit(&before, &result).unwrap();
+}
+
+#[test]
+fn cached_splitter_checks_unit_enablement_on_every_step() {
+    let mut batch = group(&prepared(), 21);
+    let group = topology(&batch).unwrap().pop().unwrap();
+    let running = group.solve(&batch, 0.2).unwrap();
+    assert!(changed(&batch, &running.devices, 22).iter().sum::<f64>() > 0.0);
+    get_mut(&mut batch, 21).unit_enabled = false;
+    let stopped = group.solve(&batch, 0.2).unwrap();
+    assert_eq!(stopped.pump_work_j, 0.0);
+    for (before, after) in batch.iter().zip(&stopped.devices) {
+        assert_eq!(after.contents, before.contents);
+        assert_eq!(after.internal_energy_j, before.internal_energy_j);
+        assert!(after
+            .reading
+            .as_ref()
+            .unwrap()
+            .status
+            .contains("工艺单元尚未运行"));
+    }
+    get_mut(&mut batch, 21).unit_enabled = true;
+    let restarted = group.solve(&batch, 0.2).unwrap();
+    assert_eq!(restarted.devices, running.devices);
+    assert_eq!(restarted.pump_work_j, running.pump_work_j);
 }
 
 #[test]

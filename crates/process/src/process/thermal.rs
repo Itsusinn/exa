@@ -1,9 +1,7 @@
 //! Coupled, bounded lumped-vessel transport. Hydraulic circuits exchange heat but never material.
 use super::*;
-use crate::thermo;
-use exa_model::{ControlState, EquipmentGeometry, HeatControlMode, ReadingQuality, ThermalReading};
-#[path = "units.rs"]
-mod units;
+use super::{solver::audit, topology::Links};
+use exa_model::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
 
 pub fn charge(device: &mut Equipment, amounts: [f64; 2], temperature: f64) -> Result<f64, String> {
     if !device.valid()
@@ -45,332 +43,16 @@ pub fn heat(device: &mut Equipment, joules: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn diagnostic(device: &mut Equipment, error: &str) {
-    let status = OperatingState::Paused(error).status();
-    device.reading = Some(EquipmentReading {
-        temperature_k: None,
-        pressure_pa: None,
-        volume_m3: 0.0,
-        capacity_m3: 0.0,
-        flow_m3_s: 0.0,
-        status,
-        thermal: matches!(
-            device.kind,
-            EquipmentKind::Vessel
-                | EquipmentKind::HeatExchanger
-                | EquipmentKind::Condenser
-                | EquipmentKind::Reboiler
-        )
-        .then(ThermalReading::default),
-    });
-}
-
-pub(super) type Links = Vec<Vec<Option<(usize, usize)>>>;
-pub(super) fn links(devices: &[Equipment]) -> Result<Links, String> {
-    let mut endpoints = BTreeMap::<[i32; 3], Vec<(usize, usize, [i32; 3])>>::new();
-    let mut links: Links = Vec::with_capacity(devices.len());
-    for (i, d) in devices.iter().enumerate() {
-        let device_ports = ports(d);
-        links.push(vec![None; device_ports.len()]);
-        for (p, port) in device_ports.iter().enumerate() {
-            endpoints
-                .entry(port.position.map(|v| (v * 2.0).round() as i32))
-                .or_default()
-                .push((i, p, port.normal));
-        }
-    }
-    for group in endpoints.values() {
-        if group.len() > 2 {
-            return Err("ambiguous port connection".into());
-        }
-        if let [a, b] = group.as_slice() {
-            if a.0 == b.0 || a.2 != b.2.map(|v| -v) {
-                return Err("invalid facing ports".into());
-            }
-            links[a.0][a.1] = Some((b.0, b.1));
-            links[b.0][b.1] = Some((a.0, a.1));
-        }
-    }
-    Ok(links)
-}
-
-#[derive(Clone, Debug)]
-enum Circuit {
-    Water(Vec<Path>),
-    Thermal(Result<Vec<Route>, String>),
-    Units(Result<Vec<units::Line>, String>),
-}
-
-#[derive(Clone, Debug)]
-pub struct Group {
-    ids: Vec<u64>,
-    // Cache only port geometry. Controls and inventories come from each step.
-    geometry: Vec<EquipmentGeometry>,
-    connections: Links,
-    // Trace paths in the worker, once per topology. An unsupported route
-    // remains local to this group and does not invalidate other equipment.
-    circuit: std::sync::OnceLock<Circuit>,
-}
-
-impl PartialEq for Group {
-    fn eq(&self, other: &Self) -> bool {
-        self.ids == other.ids
-            && self.geometry == other.geometry
-            && self.connections == other.connections
-    }
-}
-
-impl Group {
-    /// Members in the exact order required by [Self::solve].
-    pub fn ids(&self) -> &[u64] {
-        &self.ids
-    }
-
-    /// Check existing members only. A world owner must also account for
-    /// newly added equipment that might join this component.
-    pub fn matches_map(&self, devices: &BTreeMap<u64, Equipment>) -> bool {
-        self.ids.iter().zip(&self.geometry).all(|(id, geometry)| {
-            devices
-                .get(id)
-                .is_some_and(|d| d.id == *id && d.geometry() == *geometry)
-        })
-    }
-
-    /// Evaluate one immutable group snapshot. Reject stale layouts and retain
-    /// inventories with a diagnostic when the physical model cannot advance.
-    pub fn solve(&self, batch: &[Equipment], dt: f64) -> Result<FlowStep, String> {
-        validate_step(batch.len(), dt)?;
-        if batch.len() != self.ids.len()
-            || batch
-                .iter()
-                .zip(&self.ids)
-                .zip(&self.geometry)
-                .any(|((d, id), geometry)| d.id != *id || !d.valid() || d.geometry() != *geometry)
-        {
-            return Err("invalid equipment or stale process topology".into());
-        }
-        let result = if batch.iter().any(|d| d.kind.is_planning()) {
-            Err("蒸馏塔尚未运行；连接塔的管组保留事实".into())
-        } else if batch
-            .iter()
-            .any(|d| d.kind.is_process_unit() && !d.unit_enabled)
-        {
-            Err("工艺单元尚未运行；请在设备面板逐台启用".into())
-        } else {
-            let connections = &self.connections;
-            let circuit = self.circuit.get_or_init(|| {
-                if batch.iter().any(|d| d.kind.is_process_unit()) {
-                    Circuit::Units(units::paths(batch, connections))
-                } else if batch
-                    .iter()
-                    .any(|d| matches!(d.kind, EquipmentKind::Vessel | EquipmentKind::HeatExchanger))
-                {
-                    Circuit::Thermal(routes(batch, connections))
-                } else {
-                    Circuit::Water(water_paths(batch, connections))
-                }
-            });
-            match circuit {
-                Circuit::Water(paths) => solve_water_paths(batch, dt, paths),
-                Circuit::Thermal(paths) => solve_coupled(batch, dt, paths),
-                Circuit::Units(paths) => units::solve(batch, dt, paths),
-            }
-        };
-        let result = result.and_then(|step| {
-            audit(batch, &step)?;
-            Ok(step)
-        });
-        match result {
-            Ok(step) => Ok(step),
-            Err(error) => {
-                let mut devices = batch.to_vec();
-                for device in &mut devices {
-                    diagnostic(device, &error);
-                }
-                Ok(FlowStep {
-                    devices,
-                    pump_work_j: 0.0,
-                })
-            }
-        }
-    }
-}
-
-/// Input is in stable ID order. Connection indices in a Group refer only to
-/// that group's compact snapshot, even when the global IDs are interleaved.
-pub fn topology(devices: &[Equipment]) -> Result<Vec<Group>, String> {
-    if devices.len() > MAX_EQUIPMENT
-        || devices.iter().any(|d| !d.valid())
-        || devices.windows(2).any(|d| d[0].id >= d[1].id)
-    {
-        return Err("invalid equipment facts or unordered identity".into());
-    }
-    let connections = links(devices)?;
-    let mut groups = Vec::new();
-    let mut seen = vec![false; devices.len()];
-    let mut local = vec![0; devices.len()];
-    for start in 0..devices.len() {
-        if seen[start] {
-            continue;
-        }
-        seen[start] = true;
-        let mut group = vec![start];
-        let mut cursor = 0;
-        while cursor < group.len() {
-            for &(next, _) in connections[group[cursor]].iter().flatten() {
-                if !seen[next] {
-                    seen[next] = true;
-                    group.push(next);
-                }
-            }
-            cursor += 1;
-        }
-        group.sort_unstable();
-        for (index, &global) in group.iter().enumerate() {
-            local[global] = index;
-        }
-        groups.push(Group {
-            ids: group.iter().map(|&i| devices[i].id).collect(),
-            geometry: group.iter().map(|&i| devices[i].geometry()).collect(),
-            connections: group
-                .iter()
-                .map(|&i| {
-                    connections[i]
-                        .iter()
-                        .map(|link| link.map(|(j, port)| (local[j], port)))
-                        .collect()
-                })
-                .collect(),
-            circuit: std::sync::OnceLock::new(),
-        });
-    }
-    Ok(groups)
-}
-
-fn validate_step(count: usize, dt: f64) -> Result<(), String> {
-    if count > MAX_EQUIPMENT || !dt.is_finite() || dt <= 0.0 || dt > 0.2 {
-        return Err("invalid process step or equipment count".into());
-    }
-    Ok(())
-}
-
-/// Stand-alone callers can pass arbitrary input order. Use the same group
-/// planning, conservative solve, and diagnostics as the live authority.
-pub fn solve(input: &[Equipment], dt: f64) -> Result<FlowStep, String> {
-    validate_step(input.len(), dt)?;
-    let mut devices = input.to_vec();
-    devices.sort_by_key(|d| d.id);
-    let groups = topology(&devices)?;
-    let mut remaining: BTreeMap<_, _> = devices.into_iter().map(|d| (d.id, d)).collect();
-    let mut devices = Vec::with_capacity(input.len());
-    let mut work = 0.0;
-    for group in groups {
-        let batch = group
-            .ids
-            .iter()
-            .map(|id| remaining.remove(id).ok_or("missing group member"))
-            .collect::<Result<Vec<_>, _>>()?;
-        let step = group.solve(&batch, dt)?;
-        work += step.pump_work_j;
-        devices.extend(step.devices);
-    }
-    devices.sort_by_key(|d| d.id);
-    Ok(FlowStep {
-        devices,
-        pump_work_j: work,
-    })
-}
-fn audit(before: &[Equipment], after: &FlowStep) -> Result<(), String> {
-    let totals = |ds: &[Equipment]| {
-        let mut n = BTreeMap::<&str, f64>::new();
-        for d in ds {
-            for c in &d.contents {
-                *n.entry(&c.material).or_default() += c.moles;
-            }
-        }
-        n.into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect::<BTreeMap<_, _>>()
-    };
-    let a = totals(before);
-    let b = totals(&after.devices);
-    let close = |a: f64, b: f64| {
-        a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.0)
-    };
-    if a.keys()
-        .chain(b.keys())
-        .any(|k| !close(*a.get(k).unwrap_or(&0.0), *b.get(k).unwrap_or(&0.0)))
-        || !close(
-            before.iter().map(stored_energy_j).sum::<f64>() + after.pump_work_j,
-            after.devices.iter().map(stored_energy_j).sum(),
-        )
-    {
-        return Err("group conservation check failed".into());
-    }
-    Ok(())
-}
-
-#[derive(Clone)]
-struct State {
-    temperature: f64,
-    pressure: f64,
-    volume: f64,
-    hydro: Option<thermo::ThermoState>,
-}
-fn state(d: &Equipment) -> Result<Option<State>, String> {
-    match d.kind {
-        EquipmentKind::Tank => {
-            validate(d)?;
-            let v = volume(d);
-            Ok((v > 0.0).then(|| State {
-                temperature: 273.15
-                    + d.internal_energy_j
-                        / (water_moles(d) * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K),
-                pressure: ATM + WATER_DENSITY_KG_M3 * G * (v / tank_area_m2(d) - 0.5).max(0.0),
-                volume: v,
-                hydro: None,
-            }))
-        }
-        EquipmentKind::Vessel | EquipmentKind::Reboiler => {
-            if d.is_empty() {
-                if d.internal_energy_j != 0.0 {
-                    return Err("empty vessel has energy".into());
-                }
-                return Ok(None);
-            }
-            let s = thermo::uv(
-                d.internal_energy_j,
-                process_capacity_m3(d),
-                thermo::amounts_from_materials(&d.contents)?,
-            )?;
-            let liquid_volume = s.liquid.as_ref().map_or(0.0, |phase| {
-                phase.amounts.iter().sum::<f64>() * phase.molar_volume_m3
-            });
-            Ok(Some(State {
-                temperature: s.temperature_k,
-                pressure: s.pressure_pa,
-                volume: liquid_volume,
-                hydro: Some(s),
-            }))
-        }
-        _ => {
-            if !d.is_empty() || d.internal_energy_j != 0.0 {
-                return Err("inline inventory unsupported".into());
-            }
-            Ok(None)
-        }
-    }
-}
 fn reservoir(d: &Equipment) -> bool {
     matches!(d.kind, EquipmentKind::Tank | EquipmentKind::Vessel)
 }
 #[derive(Clone, Debug)]
-struct Route {
+pub(super) struct Route {
     a: usize,
     b: usize,
     inline: Vec<(usize, usize, i8)>,
 }
-fn routes(ds: &[Equipment], ls: &Links) -> Result<Vec<Route>, String> {
+pub(super) fn routes(ds: &[Equipment], ls: &Links) -> Result<Vec<Route>, String> {
     let mut result = vec![];
     for (a, d) in ds.iter().enumerate().filter(|(_, d)| reservoir(d)) {
         for start in 0..2 {
@@ -398,69 +80,29 @@ fn routes(ds: &[Equipment], ls: &Links) -> Result<Vec<Route>, String> {
             }
         }
     }
+    // A packet has one accepted inlet per slice. Serial exchangers would need a
+    // coupled dependency solve; equipment identity must never pick their order.
+    if result.iter().any(|route| {
+        route
+            .inline
+            .iter()
+            .filter(|(i, _, _)| ds[*i].kind == EquipmentKind::HeatExchanger)
+            .count()
+            > 1
+    }) {
+        return Err("multiple exchangers on one fluid route are unsupported".into());
+    }
     Ok(result)
 }
-#[derive(Clone)]
-struct Packet {
-    from: usize,
-    to: usize,
-    amounts: [f64; 2],
-    water: f64,
-    h: f64,
-    base_h: f64,
-    pressure: f64,
-    work: f64,
-    rate: f64,
-    inline: Vec<(usize, usize, i8)>,
-}
-/// A zero-holdup line has no density profile to resolve a density inversion.
-/// Accept only a unique consistent donor, otherwise hold the group. Swapping
-/// endpoint identities must change only the sign of the result.
-fn hydrostatic_drive(base: f64, rho_a: f64, rho_b: f64, elevation: f64) -> Result<f64, String> {
-    let a = base + rho_a * G * elevation;
-    let b = base + rho_b * G * elevation;
-    let tolerance = 1e-10
-        * base
-            .abs()
-            .max((rho_a * G * elevation).abs())
-            .max((rho_b * G * elevation).abs())
-            .max(1.0);
-    if !a.is_finite() || !b.is_finite() {
-        return Err("non-finite hydraulic head".into());
-    }
-    if a.abs() <= tolerance || b.abs() <= tolerance {
-        return Ok(0.0);
-    }
-    if a.signum() != b.signum() {
-        return Err("unequal-density elevation needs a resolved line pressure profile".into());
-    }
-    Ok(if a > 0.0 { a } else { b })
-}
-impl Packet {
-    fn temperature_at(&self, h: f64) -> Result<f64, String> {
-        if self.water > 0.0 {
-            Ok(273.15 + h / (self.water * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K))
-        } else {
-            Ok(thermo::ph(self.pressure, h, self.amounts)?.temperature_k)
-        }
-    }
-    fn enthalpy_at(&self, t: f64) -> Result<f64, String> {
-        if self.water > 0.0 {
-            if !(273.15..=373.15).contains(&t) {
-                return Err("water heat limit".into());
-            }
-            Ok(self.water * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K * (t - 273.15))
-        } else {
-            Ok(thermo::tp(t, self.pressure, self.amounts)?.enthalpy_j)
-        }
-    }
-}
-fn plan(
+
+type RoutedPacket<'a> = Packet<&'a [(usize, usize, i8)]>;
+
+fn plan<'a>(
     ds: &[Equipment],
     states: &[Option<State>],
-    route: Route,
+    route: &'a Route,
     dt: f64,
-) -> Result<Option<Packet>, String> {
+) -> Result<Option<RoutedPacket<'a>>, String> {
     let mut head = 0.0;
     let mut resistance = 1e6;
     let mut pump = 0;
@@ -596,28 +238,16 @@ fn plan(
         pressure: s.pressure,
         work: dv * head.abs(),
         rate: dv / dt * q.signum(),
-        inline: route.inline,
+        inline: &route.inline,
     }))
 }
-fn solve_coupled(
+pub(super) fn solve_coupled(
     input: &[Equipment],
     dt: f64,
     paths: &Result<Vec<Route>, String>,
 ) -> Result<FlowStep, String> {
     let states: Vec<_> = input.iter().map(state).collect::<Result<_, _>>()?;
     let rs = paths.as_ref().map_err(Clone::clone)?;
-    // A packet has one accepted inlet per slice. Serial exchangers would need a
-    // coupled dependency solve; equipment identity must never pick their order.
-    if rs.iter().any(|route| {
-        route
-            .inline
-            .iter()
-            .filter(|(i, _, _)| input[*i].kind == EquipmentKind::HeatExchanger)
-            .count()
-            > 1
-    }) {
-        return Err("multiple exchangers on one fluid route are unsupported".into());
-    }
     // Fixed bounded backtracking. Failed proposals never mutate accepted facts.
     let mut last = String::from("coupled step failed");
     for retry in 0..8 {
@@ -637,7 +267,7 @@ fn attempt(
 ) -> Result<FlowStep, String> {
     let mut packets = vec![];
     for route in routes {
-        if let Some(p) = plan(input, states, route.clone(), dt * scale)? {
+        if let Some(p) = plan(input, states, route, dt * scale)? {
             packets.push(p);
         }
     }
@@ -650,7 +280,7 @@ fn attempt(
         let settings = d.thermal.as_ref().ok_or("missing heat settings")?;
         let mut pair = [None; 2];
         for (pi, p) in packets.iter().enumerate() {
-            for &(j, side, _) in &p.inline {
+            for &(j, side, _) in p.inline {
                 if i == j && pair[side].replace(pi).is_some() {
                     return Err("ambiguous heat passage".into());
                 }
@@ -698,7 +328,7 @@ fn attempt(
                 } else {
                     0.0
                 };
-                let direction = |p: &Packet| {
+                let direction = |p: &RoutedPacket<'_>| {
                     p.inline
                         .iter()
                         .find(|(j, _, _)| *j == i)
@@ -794,7 +424,7 @@ fn attempt(
         let signed = p.rate * scale;
         rates[p.from] -= signed.abs();
         rates[p.to] += signed.abs();
-        for &(i, _, direction) in &p.inline {
+        for &(i, _, direction) in p.inline {
             rates[i] += signed * f64::from(direction);
         }
     }
@@ -851,6 +481,7 @@ fn attempt(
 
 #[cfg(test)]
 mod tests {
+    use super::topology::links;
     use super::*;
     fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
         Equipment {
@@ -897,6 +528,60 @@ mod tests {
         ds[3].thermal.as_mut().unwrap().mode = HeatControlMode::Manual;
         ds
     }
+    #[test]
+    fn interleaved_ids_keep_exchanger_ports_local_and_results_ordered() {
+        let mut heat = water_exchanger();
+        for device in &mut heat {
+            device.id *= 2;
+        }
+        let mut water = [
+            device(1, EquipmentKind::Tank, [4, 10, -5]),
+            device(7, EquipmentKind::Tank, [1, 10, -5]),
+            device(19, EquipmentKind::Pump, [3, 10, -5]),
+        ];
+        fill_water(&mut water[1], 3000.0, 300.0).unwrap();
+        let mut all = heat.clone();
+        all.extend_from_slice(&water);
+        all.sort_unstable_by_key(|d| d.id);
+        let groups = topology(&all).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].ids(), [1, 7, 19]);
+        assert_eq!(
+            groups[1].ids(),
+            heat.iter().map(|d| d.id).collect::<Vec<_>>()
+        );
+        let a = groups[0].solve(&water, 0.2).unwrap();
+        let b = groups[1].solve(&heat, 0.2).unwrap();
+        assert!(water_moles(&a.devices[0]) > 0.0);
+        assert_eq!(b.devices, solve(&heat, 0.2).unwrap().devices);
+        let mut expected = a.devices;
+        expected.extend(b.devices);
+        expected.sort_unstable_by_key(|d| d.id);
+        all.reverse();
+        assert!(topology(&all).is_err());
+        let combined = solve(&all, 0.2).unwrap();
+        assert_eq!(combined.devices, expected);
+        assert_eq!(combined.pump_work_j, a.pump_work_j + b.pump_work_j);
+
+        // Route initialization and control changes leave topology equality intact.
+        heat[3].thermal.as_mut().unwrap().mode = HeatControlMode::Off;
+        heat[3].revision += 1;
+        assert_eq!(groups[1], topology(&heat).unwrap()[0]);
+        let off = groups[1].solve(&heat, 0.2).unwrap();
+        assert_eq!(
+            off.devices[3]
+                .reading
+                .as_ref()
+                .unwrap()
+                .thermal
+                .as_ref()
+                .unwrap()
+                .heat_w,
+            0.0
+        );
+        assert_ne!(off.devices[0].internal_energy_j, heat[0].internal_energy_j);
+    }
+
     #[test]
     fn column_connected_group_preserves_facts_while_other_group_runs() {
         let mut ds = water_exchanger();
