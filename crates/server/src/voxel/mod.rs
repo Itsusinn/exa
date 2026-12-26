@@ -90,29 +90,6 @@ enum Activity {
     Online,
 }
 
-// The two ranges overlap. An enemy can approach and hit on the same tick.
-#[derive(Debug, PartialEq, Eq)]
-enum Pursuit {
-    Idle,
-    Approach,
-    CloseIn,
-    InReach,
-}
-
-impl Pursuit {
-    fn at(distance: f32, visible: impl FnOnce() -> bool) -> Self {
-        if distance >= 13.0 || !visible() {
-            Self::Idle
-        } else if distance >= 1.65 {
-            Self::Approach
-        } else if distance > 1.25 {
-            Self::CloseIn
-        } else {
-            Self::InReach
-        }
-    }
-}
-
 struct Npc {
     uuid: [u8; 16],
     actor: Actor3d,
@@ -694,6 +671,8 @@ mod tests {
     }
     #[test]
     fn pursuit_preserves_visibility_and_overlapping_attack_range() {
+        use super::npcs::Pursuit;
+
         assert_eq!(
             Pursuit::at(13.0, || panic!("outside vision")),
             Pursuit::Idle

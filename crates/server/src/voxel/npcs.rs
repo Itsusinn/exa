@@ -3,6 +3,7 @@
 use super::*;
 use hecs::Entity;
 
+mod decision;
 mod hearing;
 mod sight;
 mod steering;
@@ -246,6 +247,31 @@ impl Sighting {
     }
 }
 
+// The two ranges overlap. An enemy can approach and hit on the same tick.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Pursuit {
+    Idle,
+    Approach,
+    CloseIn,
+    InReach,
+}
+
+impl Pursuit {
+    const RANGE: f32 = 13.;
+
+    pub(super) fn at(distance: f32, visible: impl FnOnce() -> bool) -> Self {
+        if distance >= Self::RANGE || !visible() {
+            Self::Idle
+        } else if distance >= 1.65 {
+            Self::Approach
+        } else if distance > 1.25 {
+            Self::CloseIn
+        } else {
+            Self::InReach
+        }
+    }
+}
+
 enum Intent {
     Idle,
     Investigate {
@@ -264,57 +290,6 @@ fn chest([x, y, z]: [f32; 3]) -> [f32; 3] {
     [x, y + 1., z]
 }
 
-fn decide(
-    origin: [f32; 3],
-    memory: &mut Option<Sighting>,
-    hearing: &mut Hearing,
-    players: &HashMap<u32, Player>,
-    sight: &Sight<'_>,
-    tick: u64,
-) -> Intent {
-    let visible = players
-        .iter()
-        .filter(|(_, p)| p.life_phase() == LifePhase::Alive)
-        .filter_map(|(&id, p)| {
-            let point = p.character.body.position;
-            let d = distance(origin, point);
-            let pursuit = Pursuit::at(d, || sight.clear(origin, id, point));
-            (pursuit != Pursuit::Idle).then_some((d, id, p, pursuit))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    if let Some((_, player, p, pursuit)) = visible {
-        hearing.dismiss(tick);
-        let point = p.character.body.position;
-        *memory = Some(Sighting {
-            player,
-            token: p.actions.sight_token.clone(),
-            point,
-            tick,
-        });
-        return Intent::Visible {
-            player,
-            point,
-            pursuit,
-            token: p.actions.sight_token.clone(),
-        };
-    }
-
-    // Death can occur earlier in this same NPC pass, before the token
-    // changes at the end of the tick. Check life but never read position here.
-    if let Some(last) = memory
-        .as_ref()
-        .filter(|last| last.active(origin, players, tick, MEMORY_TICKS))
-    {
-        hearing.dismiss(tick);
-        return Intent::Investigate {
-            point: last.point,
-            token: last.token.clone(),
-        };
-    }
-    *memory = None;
-    hearing.investigate(origin, players, tick)
-}
-
 impl VoxelWorld {
     pub(super) fn step_npcs(&mut self, occupants: &[(u32, [f32; 3])]) {
         self.npcs
@@ -325,6 +300,7 @@ impl VoxelWorld {
             frontier: &self.frontier,
             mode: self.mode,
         };
+        let mut targets = decision::Targets::default();
         let mut moves = Vec::with_capacity(due.len());
         let mut requests = Vec::new();
         // Resolve sight and damage in ID order, including same-tick deaths.
@@ -337,7 +313,7 @@ impl VoxelWorld {
                     handle,
                 )
                 .expect("scheduled NPC");
-            let intent = decide(
+            let intent = targets.decide(
                 npc.body.position,
                 memory,
                 hearing,
