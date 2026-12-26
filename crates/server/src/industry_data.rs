@@ -11,6 +11,8 @@ use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 pub const DATA_VERSION: u32 = 8;
+// Keep dense pipe runs to 64 cells per bucket while indexing large tanks just once per bucket.
+const OCCUPANCY_EDGE: i32 = 4;
 const MAGIC: &[u8; 8] = b"DNGIND08";
 
 mod ledger;
@@ -271,7 +273,7 @@ impl IndustryArchive {
         );
         let mut records = BTreeMap::new();
         // Only earlier archive records are authoritative for occupancy, even during capture.
-        let mut sections = BTreeMap::<[i32; 3], Vec<(Footprint, u64)>>::new();
+        let mut buckets = BTreeMap::<[i32; 3], Vec<(Footprint, u64)>>::new();
         for saved in &self.equipment {
             let equipment = saved.restore()?;
             anyhow::ensure!(
@@ -283,8 +285,8 @@ impl IndustryArchive {
                 footprint.cells().all(|cell| grid.get(cell) == AIR),
                 OCCUPIED
             );
-            for section in footprint.sections() {
-                let occupants = sections.entry(section).or_default();
+            for key in footprint.buckets::<OCCUPANCY_EDGE>() {
+                let occupants = buckets.entry(key).or_default();
                 anyhow::ensure!(
                     occupants.iter().all(|(other, id)| {
                         !footprint.overlaps(*other) || rack_compatible(&records[id], &equipment)

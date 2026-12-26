@@ -44,6 +44,17 @@ impl Footprint {
         self.positions(1)
     }
 
+    /// Indices of intersecting cubes of EDGE cells per axis, including across zero.
+    pub fn buckets<const EDGE: i32>(self) -> impl Iterator<Item = [i32; 3]> {
+        const { assert!(EDGE > 0) }
+        let index = |p: [i32; 3]| p.map(|v| v.div_euclid(EDGE));
+        Self {
+            first: index(self.first),
+            last: index(self.last),
+        }
+        .cells()
+    }
+
     pub fn sections(self) -> impl Iterator<Item = [i32; 3]> {
         Self {
             first: Grid::origin(self.first),
@@ -95,6 +106,9 @@ mod tests {
         let sections: BTreeSet<_> = cells.iter().copied().map(Grid::origin).collect();
         assert_eq!(volume.sections().count(), sections.len());
         assert_eq!(volume.sections().collect::<BTreeSet<_>>(), sections);
+        let buckets: BTreeSet<_> = cells.iter().map(|p| p.map(|v| v.div_euclid(4))).collect();
+        assert_eq!(volume.buckets::<4>().count(), buckets.len());
+        assert_eq!(volume.buckets::<4>().collect::<BTreeSet<_>>(), buckets);
         let mut probes = vec![device.origin, [0; 3], [i32::MAX; 3], [i32::MIN; 3]];
         for &corner in cells.first().into_iter().chain(cells.last()) {
             probes.push(corner);

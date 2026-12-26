@@ -71,7 +71,27 @@ fn archive(devices: &[&Equipment]) -> IndustryArchive {
 }
 
 #[test]
-fn section_candidates_match_voxel_occupancy_at_all_eight_corners_and_just_outside() {
+fn dense_pipes_fit_in_one_section_and_a_last_record_overlap_is_rejected() {
+    let grid = terrain();
+    let mut saved = capture(&Grid::unknown()).unwrap();
+    saved.next_id = MAX_EQUIPMENT as u64 + 1;
+    let mut counts = BTreeMap::new();
+    for i in 0..MAX_EQUIPMENT as i32 {
+        let origin = [i % 16 - 16, 17 + i / 256, i / 16 % 16 - 16];
+        let pipe = routed_pipe(origin, [0, 1], i as u64 + 1, 1);
+        for key in Footprint::of(&pipe).buckets::<OCCUPANCY_EDGE>() {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+        saved.equipment.push(EquipmentData::capture(&pipe).unwrap());
+    }
+    assert!(counts.values().all(|&n| n <= 64));
+    assert_eq!(saved.restore(&grid).unwrap().len(), MAX_EQUIPMENT);
+    saved.equipment.last_mut().unwrap().origin = saved.equipment[0].origin;
+    assert_eq!(saved.restore(&grid).unwrap_err().to_string(), OVERLAP);
+}
+
+#[test]
+fn bucket_candidates_match_voxel_occupancy_at_all_eight_corners_and_just_outside() {
     let grid = terrain();
     for kind in [EquipmentKind::Tank, EquipmentKind::RefluxColumn] {
         let large = device(kind);
