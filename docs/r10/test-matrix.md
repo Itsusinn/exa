@@ -25,6 +25,8 @@
 
 [建造会话测试](../../crates/client/src/session/building/tests.rs)对照预览与实际入队的方向和规格。[模拟层](../../crates/simulation/src/equipment/placement.rs)覆盖初始状态、命中面和非法输入。[权威服](../../crates/server/src/voxel/industry.rs)与[铺管测试](../../crates/server/src/voxel/pipe_laying.rs)核对拒绝时的库存、编号和修订。[模型测试](../../crates/native-renderer/src/machinery/tests.rs)与[铺管预览测试](../../crates/native-renderer/src/facility/tests.rs)核对端口位置和接头形状。实际成像另按[工业设备回读](../../crates/native-renderer/README.md)验收。
 
+[清单](../../crates/server/src/voxel/manifest/tests.rs)和[归档发布](../../crates/server/src/voxel/regions/write/tests.rs)分别检查拒载顺序和失败回滚。存档测试共用[隔离目录文件快照](../../crates/server/src/archive_io.rs)比较每个文件的路径和字节。[区块](../../crates/server/src/chunk_data/capture_tests.rs)对照带负坐标、空列和乱序物品的归档字节，[设备](../../crates/server/src/industry_data/tests.rs)对照跨段角点、共格规则与工业 v8 往返。
+
 [工业夹具](../../crates/industry-fixtures/src/lib.rs)向求解器、权威服和 QUIC 测试提供相同的回流塔与工艺单元布局。设备编号、端口与偏移在夹具层验证，各调用方保留自己的求解、存档和网络断言。[原生夹具](../../crates/host-fixtures/src/lib.rs)负责为各测试创建独立目录，供双端测试共用回环服，并核对单次使用的供水存档。生产包通过开发依赖使用这两组夹具。
 
 [村镇容器争用](../../crates/client/tests/multiplayer.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
@@ -67,6 +69,14 @@ Linux x86-64 在独立 Xvfb 上运行普通 `desktop` 客户端，使用虚拟�
 ### 2026-12-26 建造与设备几何复核
 
 在 `caa27ae` 上用 Xvfb、虚拟输入和 Vulkan llvmpipe 运行普通桌面端，输出目录为 `target/linux-r10/architecture-nzwaIdaP/`。离线漫游回读 16 列、128 段。单人沙盒使用双端热控验收后的世界和南侧操作员身份副本，回读 49 列、392 段。1280×800 画面中可见换热器与两侧接头，设备实物绘制 11 批、36 个部件，截图帧设备实例写入为零。退出后身份文件逐字节一致，原热控验收目录的文件清单、大小、修改时间和 SHA256 均未变化。此帧远景只覆盖 81/82944 列，未验硬件显卡性能、Windows 或实窗铺管操作。
+
+### 2026-12-26 存档发布与重开复核
+
+从森林、远景编辑、单台换热器、十二台设备和生存五套隔离存档取副本。用 `8dbb986` 加载并另存，交给 `67963e9` 读取、另存并重开，再交回 `8dbb986` 做同样操作。每个方向均逐一比较 53 个文件的路径和内容，只归一化新提交的批次 UUID 及独立验算过的车辆居民归档校验值。两次比较均一致，原始文件 SHA256 未变。此项覆盖世界 v29 和工业 v8 的双向兼容。
+
+在 `67963e9` 的实现上运行[远景缓存重建与停服复读](native-horizon.md#远景缓存重建与停服复读)，编号 `1798282733860302551`。首次加载、拒绝上传后重建、退出重进均覆盖 82,944 列，799 个可见网格逐项一致。独立读档核对 98 列、784 段及落点，目录和文件的大小、修改时间及文件内容保持不变。
+
+在 `target/linux-r10/architecture-2WM5fCRn/` 用 Xvfb 和 Vulkan llvmpipe 复跑离线漫游与单人沙盒。两张图各为 1280×800，近区分别就绪 128 段和 392 段。单人使用热控世界与身份副本，重开后可见换热器和两侧接头，退出后 UUID 字节一致。截图帧只覆盖 81 列远景，此项未测硬件显卡、物理输入或 Windows。
 
 ## R7 行为验收矩阵
 
