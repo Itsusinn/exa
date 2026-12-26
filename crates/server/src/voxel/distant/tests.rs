@@ -8,39 +8,64 @@ struct Observer {
     live: mpsc::Receiver<ServerMessage>,
     far: mpsc::Receiver<ServerMessage>,
 }
-impl Observer {
-    fn try_recv(&mut self) -> std::result::Result<ServerMessage, mpsc::error::TryRecvError> {
-        self.far.try_recv()
-    }
-}
 
-fn observer(world: &mut VoxelWorld, id: u32, center: [i32; 2], capacity: usize) -> Observer {
+fn register_observer(world: &mut VoxelWorld, id: u32, capacity: usize) -> Observer {
     let (tx, live) = mpsc::channel(capacity);
     world.register_player(id, tx).unwrap();
-    let (far_tx, mut far) = mpsc::channel(FAR_QUEUE_CAPACITY);
+    let (far_tx, far) = mpsc::channel(FAR_QUEUE_CAPACITY);
     world.attach_distant_sender(id, far_tx).unwrap();
+    Observer { live, far }
+}
+
+fn observer(world: &mut VoxelWorld, id: u32, center: [i32; 2]) -> Observer {
+    let mut rx = register_observer(world, id, 64);
     world.players.get_mut(&id).unwrap().character.body.position = [
         center[0] as f32 * 16.0 + 0.5,
         110.0,
         center[1] as f32 * 16.0 + 0.5,
     ];
     world.stream_distant();
-    while far.try_recv().is_ok() {}
-    Observer { live, far }
+    while rx.far.try_recv().is_ok() {}
+    rx
 }
+
+fn column_keys(column: [i32; 2]) -> [Key; 6] {
+    [1, 2, 4, 8, 16, 32].map(|stride| key_for(column, stride))
+}
+
 fn single(world: &mut VoxelWorld, c: [i32; 2]) -> Vec<Input> {
     let key = key_for(c, 1);
     world.players.get_mut(&1).unwrap().view.distant.nodes = vec![key];
-    world.distant.wanted = [1, 2, 4, 8, 16, 32]
-        .into_iter()
-        .map(|s| key_for(c, s))
-        .collect();
+    world.distant.wanted = column_keys(c).into();
     world.distant_input()
 }
+
+fn initial_input(world: &VoxelWorld, column: [i32; 2], blocks: Option<Vec<u8>>) -> Input {
+    Input {
+        queued: None,
+        column,
+        minimum: 1,
+        revision: 0,
+        seed: 17,
+        towns: world.towns.clone(),
+        blocks,
+    }
+}
+
+fn cache_air(state: &mut State, column: [i32; 2], known: bool, minimum: u8) {
+    state.cache_source(Output {
+        sample: None,
+        column,
+        revision: 0,
+        known,
+        summary: Summary::from_column(vec![AIR; 32768], minimum),
+    });
+}
+
 #[test]
 fn terrain_credit_reserves_whole_near_columns_before_far_tiles() {
     let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [0, 0], 64);
+    let mut rx = observer(&mut world, 1, [0, 0]);
     let c = [-4, 0];
     let inputs = single(&mut world, c);
     world.apply_distant(build_batch(inputs, &AtomicBool::new(false)));
@@ -51,7 +76,7 @@ fn terrain_credit_reserves_whole_near_columns_before_far_tiles() {
     budget.grant(terrain_budget::COLUMN - 1);
     world.stream_chunks();
     world.stream_distant();
-    assert!(rx.try_recv().is_err());
+    assert!(rx.far.try_recv().is_err());
     assert!(world.players[&1].view.distant.sent.is_empty());
     assert_eq!(world.distant.tiles.least_recent(), Some(key_for(c, 1)));
     assert_eq!(world.players[&1].view.sent_columns.len(), 1);
@@ -63,14 +88,14 @@ fn terrain_credit_reserves_whole_near_columns_before_far_tiles() {
     assert_eq!(budget.available(), 0);
     budget.grant(terrain_budget::COLUMN);
     world.stream_distant();
-    let ServerMessage::DistantTile { key, blocks, .. } = rx.try_recv().unwrap() else {
+    let ServerMessage::DistantTile { key, blocks, .. } = rx.far.try_recv().unwrap() else {
         panic!("Missing deferred tile")
     };
     assert_eq!(key, key_for(c, 1));
     assert_eq!(world.distant.tiles.least_recent(), Some(key_for(c, 2)));
     assert_eq!(budget.available(), terrain_budget::COLUMN - blocks.len());
     world.stream_distant();
-    assert!(rx.try_recv().is_err());
+    assert!(rx.far.try_recv().is_err());
 }
 
 fn save_path() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -113,7 +138,7 @@ fn village_preview_renders_chest_without_committing_any_inventory() {
 fn preview_chest([x, y, z]: [i32; 3], expected: u8) {
     let mut w = VoxelWorld::new(12345).unwrap();
     let c = [x.div_euclid(16), z.div_euclid(16)];
-    let _rx = observer(&mut w, 1, [c[0] + 4, c[1]], 64);
+    let _rx = observer(&mut w, 1, [c[0] + 4, c[1]]);
     let before = w.containers.clone();
     let (_dir, path) = save_path();
     w.set_save_path(path.clone());
@@ -142,7 +167,7 @@ fn preview_chest([x, y, z]: [i32; 3], expected: u8) {
 #[test]
 fn unknown_exact_preview_does_not_explore_or_save_and_child_can_arrive_first() {
     let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [-20, 10], 64);
+    let mut rx = observer(&mut world, 1, [-20, 10]);
     let c = [-24, 10];
     let before = world.terrain.clone();
     let inputs = single(&mut world, c);
@@ -155,9 +180,10 @@ fn unknown_exact_preview_does_not_explore_or_save_and_child_can_arrive_first() {
     );
     world.apply_distant(outputs);
     world.stream_distant();
-    assert!(
-        matches!(rx.try_recv().unwrap(),ServerMessage::DistantTile{key,..} if key==key_for(c,1))
-    );
+    assert!(matches!(
+        rx.far.try_recv().unwrap(),
+        ServerMessage::DistantTile { key, .. } if key == key_for(c, 1)
+    ));
     assert!(assembly(&world.distant, key_for(c, 32)).blocks().is_none());
     assert_eq!(world.terrain, before);
     assert!(world.dirty_chunks.is_empty());
@@ -178,7 +204,7 @@ fn saved_facts_win_and_edits_invalidate_every_ancestor_without_rebuilding_others
     let (_dir, path) = save_path();
     world.save(&path).unwrap();
     let mut world = VoxelWorld::load(&path).unwrap();
-    let _rx = observer(&mut world, 1, [2, -1], 64);
+    let _rx = observer(&mut world, 1, [2, -1]);
     let inputs = single(&mut world, c);
     let outputs = build_batch(inputs, &AtomicBool::new(false));
     assert_eq!(outputs[0].summary.get(1).unwrap()[32767], PLANK);
@@ -187,15 +213,7 @@ fn saved_facts_win_and_edits_invalidate_every_ancestor_without_rebuilding_others
         assert!(assembly(&world.distant, key_for(c, stride)).has(c));
     }
     world.players.get_mut(&1).unwrap().view.distant.sent.clear();
-    let stale = Input {
-        queued: None,
-        column: c,
-        minimum: 1,
-        revision: 0,
-        seed: 17,
-        towns: world.towns.clone(),
-        blocks: Some(vec![AIR; 32768]),
-    };
+    let stale = initial_input(&world, c, Some(vec![AIR; 32768]));
     world.terrain.set(position, STONE);
     world.distant.invalidate(c);
     world.apply_distant(build_batch(vec![stale], &AtomicBool::new(false)));
@@ -213,28 +231,17 @@ fn saved_facts_win_and_edits_invalidate_every_ancestor_without_rebuilding_others
 #[test]
 fn teleport_generation_invalidates_sent_preview_and_ancestors_only_once() {
     let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [-20, 10], 64);
+    let mut rx = observer(&mut world, 1, [-20, 10]);
     let column = [-24, 10];
     let child = key_for(column, 1);
     let parent = key_for(column, 2);
     let columns = [[-24, 10], [-23, 10], [-24, 11], [-23, 11]];
     world.players.get_mut(&1).unwrap().view.distant.nodes = vec![child, parent];
-    world.distant.wanted = columns
-        .into_iter()
-        .flat_map(|c| [1, 2, 4, 8, 16, 32].into_iter().map(move |s| key_for(c, s)))
-        .collect();
+    world.distant.wanted = columns.into_iter().flat_map(column_keys).collect();
     let outputs = build_batch(
         columns
             .into_iter()
-            .map(|c| Input {
-                queued: None,
-                column: c,
-                minimum: 1,
-                revision: 0,
-                seed: 17,
-                towns: world.towns.clone(),
-                blocks: None,
-            })
+            .map(|c| initial_input(&world, c, None))
             .collect(),
         &AtomicBool::new(false),
     );
@@ -246,7 +253,7 @@ fn teleport_generation_invalidates_sent_preview_and_ancestors_only_once() {
     world.apply_distant(outputs);
     world.stream_distant();
     let mut sent = BTreeSet::new();
-    while let Ok(message) = rx.try_recv() {
+    while let Ok(message) = rx.far.try_recv() {
         if let ServerMessage::DistantTile { key, revision, .. } = message {
             assert_eq!(revision, 0);
             sent.insert(key);
@@ -276,31 +283,17 @@ fn teleport_generation_invalidates_sent_preview_and_ancestors_only_once() {
 fn source_cache_is_reused_across_levels_and_empty_is_a_complete_result() {
     let mut world = VoxelWorld::fixture(17);
     let c = [0, 0];
-    let _rx = observer(&mut world, 1, [0, 0], 64);
-    world.distant.wanted = [1, 2, 4, 8, 16, 32]
-        .into_iter()
-        .map(|s| key_for(c, s))
-        .collect();
-    world.distant.cache_source(Output {
-        sample: None,
-        column: c,
-        revision: 0,
-        known: true,
-        summary: Summary::from_column(vec![AIR; 32768], 1),
-    });
+    let _rx = observer(&mut world, 1, [0, 0]);
+    world.distant.wanted = column_keys(c).into();
+    cache_air(&mut world.distant, c, true, 1);
     assert!(assembly(&world.distant, key_for(c, 1))
         .blocks()
         .unwrap()
         .iter()
         .all(|&b| b == AIR));
     let other = [1, 0];
-    world.distant.cache_source(Output {
-        sample: None,
-        column: other,
-        revision: 0,
-        known: world.terrain.has_column(other),
-        summary: Summary::from_column(vec![AIR; 32768], 16),
-    });
+    let known = world.terrain.has_column(other);
+    cache_air(&mut world.distant, other, known, 16);
     // Evict one derived tile; the full source is not generated/read again.
     let key = key_for(c, 1);
     world.distant.tiles.remove(key);
@@ -362,7 +355,7 @@ fn invalidating_a_complete_root_releases_only_the_source_and_coarse_layer() {
 fn source_tokens_reject_exploration_change_but_allow_current_old_view_result() {
     let mut world = VoxelWorld::fixture(17);
     let c = [-24, 10];
-    let _rx = observer(&mut world, 1, [-20, 10], 64);
+    let _rx = observer(&mut world, 1, [-20, 10]);
     let inputs = single(&mut world, c);
     let outputs = build_batch(inputs, &AtomicBool::new(false));
     terrain::ensure_column(&mut world.terrain, 17, c).unwrap();
@@ -374,15 +367,7 @@ fn source_tokens_reject_exploration_change_but_allow_current_old_view_result() {
     world.stream_distant();
     world.apply_distant(outputs);
     assert!(world.distant.sources.peek(c).is_some());
-    let stale = Input {
-        queued: None,
-        column: c,
-        minimum: 1,
-        revision: 0,
-        seed: 17,
-        towns: world.towns.clone(),
-        blocks: Some(vec![AIR; 32768]),
-    };
+    let stale = initial_input(&world, c, Some(vec![AIR; 32768]));
     world.players.get_mut(&1).unwrap().character.body.position = [20000.0, 110.0, 20000.0];
     world.stream_distant();
     world.distant.sources.remove(c);
@@ -393,27 +378,24 @@ fn source_tokens_reject_exploration_change_but_allow_current_old_view_result() {
 #[test]
 fn near_stream_has_priority_and_worker_selection_is_fair_bounded_cancellable() {
     let mut world = VoxelWorld::fixture(17);
-    let (tx, mut rx) = mpsc::channel(delivery::PREVIEW_RESERVE);
-    world.register_player(1, tx).unwrap();
-    let (far_tx, mut far_rx) = mpsc::channel(FAR_QUEUE_CAPACITY);
-    world.attach_distant_sender(1, far_tx).unwrap();
+    let mut rx = register_observer(&mut world, 1, delivery::PREVIEW_RESERVE);
     world.stream_chunks();
     world.stream_distant();
     assert!(world.players[&1].view.distant.center.is_none());
     assert!(world.distant_input().is_empty());
     assert!(matches!(
-        far_rx.try_recv(),
+        rx.far.try_recv(),
         Err(mpsc::error::TryRecvError::Empty)
     ));
     let mut count = 0;
-    while let Ok(m) = rx.try_recv() {
+    while let Ok(m) = rx.live.try_recv() {
         assert!(matches!(m, ServerMessage::Chunk3d { .. }));
         count += 1;
     }
     assert_eq!(count, 8);
     let mut world = VoxelWorld::fixture(17);
     let _receivers: Vec<_> = (1..=3)
-        .map(|id| observer(&mut world, id, [id as i32 * 400, 20], 64))
+        .map(|id| observer(&mut world, id, [id as i32 * 400, 20]))
         .collect();
     for _ in 0..3 {
         let inputs = world.distant_input();
@@ -428,7 +410,7 @@ fn near_stream_has_priority_and_worker_selection_is_fair_bounded_cancellable() {
 #[test]
 fn closed_preview_queue_stops_work_without_advancing_view_or_stalling_live() {
     let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [0, 0], 64);
+    let mut rx = observer(&mut world, 1, [0, 0]);
     rx.far.close();
     assert!(world.distant_input().is_empty());
     world.players.get_mut(&1).unwrap().character.body.position[0] += 16.;
@@ -441,30 +423,24 @@ fn closed_preview_queue_stops_work_without_advancing_view_or_stalling_live() {
         .any(|message| matches!(message, ServerMessage::World3d(_))));
 }
 
+fn world_with_cached_row() -> (VoxelWorld, Observer) {
+    let mut world = VoxelWorld::fixture(17);
+    let rx = observer(&mut world, 1, [0, 0]);
+    for x in 0..4 {
+        let column = [x, 0];
+        let known = world.terrain.has_column(column);
+        cache_air(&mut world.distant, column, known, 1);
+    }
+    (world, rx)
+}
+
 #[test]
 fn far_backlog_cannot_consume_live_slots_and_stops_preview_work() {
-    let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [0, 0], 64);
-    for x in 0..4 {
-        world.distant.cache_source(Output {
-            sample: None,
-            column: [x, 0],
-            revision: 0,
-            known: world.terrain.has_column([x, 0]),
-            summary: Summary::from_column(vec![AIR; 32768], 1),
-        });
-    }
+    let (mut world, mut rx) = world_with_cached_row();
     world.stream_distant();
-    assert_eq!(world.players[&1].connection.tx.capacity(), 64);
-    assert_eq!(
-        world.players[&1]
-            .connection
-            .distant_tx
-            .as_ref()
-            .unwrap()
-            .capacity(),
-        0
-    );
+    let connection = &world.players[&1].connection;
+    assert_eq!(connection.tx.capacity(), 64);
+    assert_eq!(connection.distant_tx.as_ref().unwrap().capacity(), 0);
     assert!(world.distant_input().is_empty());
     assert!(matches!(
         rx.live.try_recv(),
@@ -491,7 +467,7 @@ fn far_backlog_cannot_consume_live_slots_and_stops_preview_work() {
     }
     assert!(snapshots > 0 && chunks > 0);
     let mut bytes = 0;
-    while let Ok(message) = rx.try_recv() {
+    while let Ok(message) = rx.far.try_recv() {
         let ServerMessage::DistantTile { blocks, .. } = message else {
             panic!("unexpected view change")
         };
@@ -500,27 +476,17 @@ fn far_backlog_cannot_consume_live_slots_and_stops_preview_work() {
     assert!(bytes <= SEND_BYTES);
     world.unregister_player(1);
     assert!(matches!(
-        rx.try_recv(),
+        rx.far.try_recv(),
         Err(mpsc::error::TryRecvError::Disconnected)
     ));
 }
 
 #[test]
 fn sending_and_cache_payloads_have_hard_budgets() {
-    let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [0, 0], 64);
-    for x in 0..4 {
-        world.distant.cache_source(Output {
-            sample: None,
-            column: [x, 0],
-            revision: 0,
-            known: world.terrain.has_column([x, 0]),
-            summary: Summary::from_column(vec![AIR; 32768], 1),
-        });
-    }
+    let (mut world, mut rx) = world_with_cached_row();
     world.stream_distant();
     let (mut bytes, mut count) = (0, 0);
-    while let Ok(m) = rx.try_recv() {
+    while let Ok(m) = rx.far.try_recv() {
         if let ServerMessage::DistantTile { blocks, .. } = m {
             bytes += blocks.len();
             count += 1;
@@ -569,19 +535,13 @@ fn sending_and_cache_payloads_have_hard_budgets() {
 #[test]
 fn partial_enqueue_commits_only_the_queued_center_and_tile() {
     let mut world = VoxelWorld::fixture(17);
-    let mut rx = observer(&mut world, 1, [0, 0], 64);
+    let mut rx = observer(&mut world, 1, [0, 0]);
     let budget = world.pace_terrain(1);
     budget.grant(terrain_budget::COLUMN);
     let first = key_for([1, 0], 1);
     let second = key_for([2, 0], 1);
     for column in [[1, 0], [2, 0]] {
-        world.distant.cache_source(Output {
-            sample: None,
-            column,
-            revision: 0,
-            known: true,
-            summary: Summary::from_column(vec![AIR; 32768], 1),
-        });
+        cache_air(&mut world.distant, column, true, 1);
     }
 
     // The new view occupies one of the two slots, leaving room for just one tile.
@@ -602,7 +562,7 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
         assert_eq!(budget.available(), terrain_budget::COLUMN);
     }
     assert!(matches!(
-        rx.try_recv(),
+        rx.far.try_recv(),
         Ok(ServerMessage::DistantView {
             epoch: 2,
             center: [1, 0]
@@ -615,10 +575,10 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
     assert_eq!(world.players[&1].view.distant.sent, sent);
     assert_eq!(budget.available(), terrain_budget::COLUMN);
     assert!(
-        matches!(rx.try_recv(), Ok(ServerMessage::DistantTile { epoch: 2, key, .. }) if key == first)
+        matches!(rx.far.try_recv(), Ok(ServerMessage::DistantTile { epoch: 2, key, .. }) if key == first)
     );
     assert!(matches!(
-        rx.try_recv(),
+        rx.far.try_recv(),
         Ok(ServerMessage::DistantView {
             epoch: 3,
             center: [2, 0]
@@ -626,9 +586,9 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
     ));
     world.stream_distant();
     assert!(
-        matches!(rx.try_recv(), Ok(ServerMessage::DistantTile { epoch: 3, key, .. }) if key == second)
+        matches!(rx.far.try_recv(), Ok(ServerMessage::DistantTile { epoch: 3, key, .. }) if key == second)
     );
-    assert!(rx.try_recv().is_err());
+    assert!(rx.far.try_recv().is_err());
     assert_eq!(budget.available(), 0);
     assert_eq!(
         world.players[&1].view.distant.sent,
@@ -642,8 +602,8 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
 #[test]
 fn shared_columns_are_sampled_once_in_rotating_player_order() {
     let mut world = VoxelWorld::fixture(17);
-    let _second = observer(&mut world, 2, [0, 0], 64);
-    let _first = observer(&mut world, 1, [0, 0], 64);
+    let _second = observer(&mut world, 2, [0, 0]);
+    let _first = observer(&mut world, 1, [0, 0]);
     let reserved = [-1, 0];
     let shared = [0, 0];
     for (id, columns) in [
@@ -676,18 +636,12 @@ fn shared_columns_are_sampled_once_in_rotating_player_order() {
 #[test]
 fn cached_patches_share_one_allowance_across_players_and_refills() {
     let mut world = VoxelWorld::fixture(17);
-    let _first = observer(&mut world, 1, [0, 0], 64);
-    let _second = observer(&mut world, 2, [0, 0], 64);
+    let _first = observer(&mut world, 1, [0, 0]);
+    let _second = observer(&mut world, 2, [0, 0]);
     for (id, column) in [(1, [0, 0]), (2, [1, 0])] {
         let key = key_for(column, 1);
         world.players.get_mut(&id).unwrap().view.distant.nodes = vec![key];
-        world.distant.cache_source(Output {
-            sample: None,
-            column,
-            revision: 0,
-            known: true,
-            summary: Summary::from_column(vec![AIR; 32768], 1),
-        });
+        cache_air(&mut world.distant, column, true, 1);
         world.distant.tiles.remove(key);
     }
     let first = key_for([0, 0], 1);
