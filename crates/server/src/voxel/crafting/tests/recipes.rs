@@ -307,3 +307,63 @@ fn failed_last_tick_tool_settlement_registers_nothing_and_rolls_back() {
     assert_eq!(facts(&w), changed);
     assert!(w.restored_instances.contains(&[19; 16]));
 }
+
+#[test]
+fn last_tick_tool_output_uses_live_space_and_practice_and_reports_only_once() {
+    for full in [false, true] {
+        let (mut w, mut rx) = world();
+        // Neither the material deductions nor the hammer wear free a slot.
+        stock(
+            &mut w,
+            [stack(SCRAP, 4), stack(PLANK_ID, 3), tool(HAMMER, 19, 4)],
+        );
+        let active = last_tick(&mut w, &mut rx, "exa:craft_crowbar", None);
+        let denied = submit(
+            &mut w,
+            CraftAction::Cancel {
+                action_id: active.action_id + 1,
+            },
+        );
+        assert_eq!(denied.status, CraftStatus::Rejected);
+        w.inventory_command(1, InventoryCommand::Select { slot: 5 });
+        let character = &mut w.players.get_mut(&1).unwrap().character;
+        assert!(character.progression.practice(Skill::Mechanics, 7));
+        if full {
+            // Keep the revision unchanged to exercise settlement, not interruption.
+            character.inventory.slots[3..].fill(Some(stack(WOOD_ID, 1)));
+        }
+        let before = facts(&w);
+        advance(&mut w, &mut rx, 1);
+        let view = w.craft_view(1).unwrap();
+        assert!(view.active.is_none());
+        assert_eq!(view.request_id, denied.request_id);
+        let event = view.result.unwrap();
+        assert_eq!(event.request_id, active.action_id);
+        if full {
+            assert_eq!(event.status, CraftStatus::Interrupted);
+            assert_eq!(event.message, "背包空间不足。");
+            assert_eq!(facts(&w), before);
+        } else {
+            assert_eq!(event.status, CraftStatus::Success);
+            assert!(w.take_survival_dirty());
+            let (bag, progression, count, _) = facts(&w);
+            assert_eq!(bag.selected, 5);
+            assert_eq!(bag.revision, before.0.revision + 1);
+            assert_eq!(bag.slots[0], Some(stack(SCRAP, 1)));
+            assert_eq!(bag.slots[1], Some(stack(PLANK_ID, 1)));
+            assert_eq!(bag.slots[2], Some(tool(HAMMER, 19, 1)));
+            assert_eq!(progression.experience(Skill::Mechanics), 9);
+            assert_eq!(count, before.2 + 1);
+            assert!(w.restored_instances.contains(&instance(&w, CROWBAR).uuid));
+        }
+
+        // Clear the snapshot's retained reply to detect any repeat publication.
+        w.players.get_mut(&1).unwrap().actions.craft_reply = None;
+        let after = facts(&w);
+        advance(&mut w, &mut rx, 2);
+        let idle = w.craft_view(1).unwrap();
+        assert!(idle.result.is_none() && idle.active.is_none());
+        assert_eq!(idle.request_id, denied.request_id);
+        assert_eq!(facts(&w), after);
+    }
+}
