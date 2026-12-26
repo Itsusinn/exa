@@ -37,7 +37,6 @@ mod population;
 mod recovery;
 mod regions;
 mod resident_tick;
-mod subsystems;
 #[cfg(test)]
 mod test_fixture;
 mod tick;
@@ -155,7 +154,7 @@ pub struct VoxelWorld {
     pub terrain: Grid,
     players: HashMap<u32, Player>,
     npcs: npcs::Npcs,
-    ground: subsystems::GroundStore,
+    ground: ground::GroundStore,
     log: Vec<LogEntry>,
     next_id: u32,
     tick: u64,
@@ -172,7 +171,7 @@ pub struct VoxelWorld {
     save_path: Option<std::path::PathBuf>,
     checkpoints: regions::Checkpoints,
     spawn_sites: Vec<[f32; 3]>,
-    industry: subsystems::IndustryState,
+    industry: industry::IndustryState,
     gameplay: std::sync::Arc<gameplay::GameplayRules>,
 }
 impl VoxelWorld {
@@ -340,7 +339,7 @@ impl VoxelWorld {
             terrain,
             players: HashMap::new(),
             npcs,
-            ground: subsystems::GroundStore::with_items(vec![GroundItem3d {
+            ground: ground::GroundStore::with_items(vec![GroundItem3d {
                 instance: None,
                 id: 1,
                 position: [30.5, 7.0, 30.5],

@@ -68,6 +68,18 @@ fn incomplete_duplicate_and_foreign_results_keep_diagnostic_priority() {
 }
 
 #[test]
+fn authority_record_id_must_match_its_slot_before_accepting_a_proposal() {
+    let old = device(8, EquipmentKind::Tank, [0, 7, 0]);
+    let mut incoming = old.clone();
+    incoming.id = 7;
+    let records = BTreeMap::from([(7, old)]);
+    assert_eq!(
+        audit::validate_members(&records, &[7], &proposal([incoming])),
+        Err("求解结果改变设备身份或设置。")
+    );
+}
+
+#[test]
 fn valid_geometry_cannot_authorize_new_specs_controls_or_fuel() {
     let mut world = VoxelWorld::fixture(17);
     let mut tank = device(1, EquipmentKind::Tank, [0, 7, 0]);

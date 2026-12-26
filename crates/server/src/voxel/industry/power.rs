@@ -53,7 +53,7 @@ fn diagnostic(error: PowerError) -> &'static str {
 /// False or Err leaves both facts and allowance unchanged.
 pub(in crate::voxel) fn publish(
     records: &mut std::collections::BTreeMap<u64, Equipment>,
-    industry: &mut super::super::subsystems::IndustryState,
+    industry: &mut IndustryState,
     budget: &mut PowerBudget,
     demands: &[Demand],
     mut devices: Vec<Equipment>,

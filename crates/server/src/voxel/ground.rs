@@ -1,4 +1,6 @@
-//! One recipient's ground projection.
+//! Ground inventory and per-recipient projection.
+mod store;
+pub(super) use store::GroundStore;
 
 use super::VoxelWorld;
 use exa_protocol::{

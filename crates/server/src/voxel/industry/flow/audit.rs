@@ -1,5 +1,6 @@
 //! Check a worker proposal without mutating authority records or re-solving the group.
 use crate::process::{stored_energy_j, FlowStep};
+use crate::voxel::industry::state::same_installation;
 use exa_model::Equipment;
 use std::collections::BTreeMap;
 
@@ -29,13 +30,8 @@ pub(super) fn validate_members(
 // Only contents, internal energy and readings may change. Geometry alone omits
 // controls, utility stocks and parts of the original construction specification.
 fn same_settings(device: &Equipment, old: &Equipment) -> bool {
-    device.revision == old.revision
-        && device.kind == old.kind
-        && device.origin == old.origin
-        && device.axis == old.axis
-        && device.pipe_ends == old.pipe_ends
-        && device.tank_size == old.tank_size
-        && device.column_design == old.column_design
+    same_installation(old, device)
+        && device.revision == old.revision
         && device.utility == old.utility
         && device.enabled == old.enabled
         && device.unit_enabled == old.unit_enabled

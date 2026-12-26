@@ -1,7 +1,6 @@
 //! Validate and publish process results against the authority-owned equipment set.
 use super::*;
 use crate::industry_data::UtilityLedger;
-use crate::voxel::subsystems::IndustryState;
 use exa_process::power::Demand;
 
 mod audit;

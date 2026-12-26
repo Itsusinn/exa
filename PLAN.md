@@ -149,7 +149,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 ### 权威世界与补给规则
 
-**P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore 与 IndustryState](crates/server/src/voxel/subsystems.rs)分别管理地面物品和工业状态。拾取成功才记录移除，工业设备变更与对应的修订、编号或账目校验后共同提交。事务拒绝与成功路径可运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 voxel::subsystems::tests::` 复核。
+**P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore](crates/server/src/voxel/ground/store.rs)只在拾取成功后记录移除。[IndustryState](crates/server/src/voxel/industry/state.rs)管理设备编号、修订和账目。放置成功时分配下一个编号，拆除只推进修订。控制请求和后台结果共用设备身份与安装规格校验。运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::ground::store:: voxel::industry::state::` 复核两类事务。
 
 **P2-2 补给规则**　[gameplay.toml](crates/server/assets/gameplay.toml) 在编译时嵌入，修改后须重新构建并重启服务端，单人模式须重建桌面程序。新建和读档共用[一次性解析与校验](crates/server/src/voxel/gameplay.rs)，物品引用沿用[物品表](crates/catalog/items/README.md)的稳定 ID。初代和继任物资分别指定背包槽位与数量，槽位 0 留给唯一工具。出生区落地物、领取半径与补给、采集产出与个人和区域冷却、沙盒工业套件均由权威服执行。旧角色保留原背包，世界 v29 保存历史领取和采集时刻，剩余时间按当前规则计算，协议 37 不变。
 
