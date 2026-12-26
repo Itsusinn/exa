@@ -9,9 +9,19 @@ pub(super) struct Requests {
     pending: Option<Pending>,
 }
 
-struct Pending {
-    id: u64,
-    start: bool,
+#[derive(Clone, Copy)]
+enum Pending {
+    Profession(u64),
+    Start(u64),
+    Cancel(u64),
+}
+
+impl Pending {
+    fn id(self) -> u64 {
+        match self {
+            Self::Profession(id) | Self::Start(id) | Self::Cancel(id) => id,
+        }
+    }
 }
 
 /// Keep this handle with the displayed controls, including profession and cancel buttons.
@@ -29,8 +39,7 @@ pub struct CraftContext {
 pub struct CraftPlan {
     context: CraftContext,
     recipe_id: String,
-    target_slot: Option<u8>,
-    target: Option<InventoryEntry>,
+    target: Option<(u8, InventoryEntry)>,
     pub preview: PracticePreview,
 }
 
@@ -88,7 +97,17 @@ impl Session {
     }
 
     pub fn craft_pending(&self) -> Option<u64> {
-        self.craft.pending.as_ref().map(|p| p.id)
+        self.craft.pending.map(Pending::id)
+    }
+
+    /// Only a queued start can be cancelled before its receipt. Once a
+    /// cancellation is queued the old action may still be visible for a frame.
+    pub fn cancellable_craft(&self) -> Option<u64> {
+        match self.craft.pending {
+            Some(Pending::Start(id)) => Some(id),
+            Some(Pending::Profession(_) | Pending::Cancel(_)) => None,
+            None => self.craft_view()?.active.as_ref().map(|a| a.action_id),
+        }
     }
 
     pub(super) fn observe_crafting(&mut self, previous_generation: u32) {
@@ -105,13 +124,7 @@ impl Session {
         };
         // The event may refer to a start older than an already rejected cancellation.
         ids.craft.observe(view.request_id);
-        if self.model.dead()
-            || self
-                .craft
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.id <= view.request_id)
-        {
+        if self.model.dead() || self.craft_pending().is_some_and(|id| id <= view.request_id) {
             self.craft.pending = None;
         }
     }
@@ -185,35 +198,38 @@ impl Session {
         if !self.model.body.grounded {
             return Err(CraftFailure::Unavailable("请落地后再制作。"));
         }
-        let preview = RecipeRequest {
+        let request = RecipeRequest {
             recipe_id,
             target_slot,
             expected_revision: context.revision,
-        }
-        .preflight_practice(
-            context.generation,
-            self.model
-                .item_registry
-                .as_ref()
-                .ok_or(CraftFailure::Stale)?,
-            self.recipe_table()
-                .map_err(|error| CraftFailure::Catalog(error.into()))?,
-            &self.model.inventory,
-            &view.progression,
-        )
-        .map_err(CraftFailure::Practice)?;
+        };
+        let preview = request
+            .preflight_practice(
+                context.generation,
+                self.model
+                    .item_registry
+                    .as_ref()
+                    .ok_or(CraftFailure::Stale)?,
+                self.recipe_table()
+                    .map_err(|error| CraftFailure::Catalog(error.into()))?,
+                &self.model.inventory,
+                &view.progression,
+            )
+            .map_err(CraftFailure::Practice)?;
+        let target = request
+            .bind_target(&self.model.inventory)
+            .map_err(|_| CraftFailure::Stale)?;
         Ok(CraftPlan {
             context: context.clone(),
             recipe_id: recipe_id.into(),
-            target_slot,
-            target: target_slot
-                .and_then(|slot| self.model.inventory.slots[usize::from(slot)].clone()),
+            target,
             preview,
         })
     }
 
     pub fn start_craft(&mut self, plan: &CraftPlan) -> Result<u64, CraftFailure> {
-        let live = self.preflight_craft(&plan.context, &plan.recipe_id, plan.target_slot)?;
+        let target_slot = plan.target.as_ref().map(|(slot, _)| *slot);
+        let live = self.preflight_craft(&plan.context, &plan.recipe_id, target_slot)?;
         if live.target != plan.target || live.preview != plan.preview {
             return Err(CraftFailure::Stale);
         }
@@ -221,7 +237,7 @@ impl Session {
             &plan.context,
             CraftAction::Start {
                 recipe_id: live.recipe_id,
-                target_slot: live.target_slot,
+                target_slot,
             },
         )
     }
@@ -233,13 +249,7 @@ impl Session {
     ) -> Result<u64, CraftFailure> {
         let view = self.check_craft(context)?;
         let active = view.active.as_ref().map(|action| action.action_id);
-        let queued = self
-            .craft
-            .pending
-            .as_ref()
-            .filter(|p| p.start)
-            .map(|p| p.id);
-        if active.or(queued) != Some(action_id) {
+        if active.or_else(|| self.cancellable_craft()) != Some(action_id) {
             return Err(CraftFailure::Stale);
         }
         self.send_craft(context, CraftAction::Cancel { action_id })
@@ -247,14 +257,7 @@ impl Session {
 
     pub(super) fn interrupt_craft_for_edit(&mut self) -> Result<(), CraftFailure> {
         // The start may be in the ordered send queue without a snapshot yet.
-        let id = match &self.craft.pending {
-            Some(p) => p.start.then_some(p.id),
-            None => self
-                .craft_view()
-                .and_then(|v| v.active.as_ref())
-                .map(|a| a.action_id),
-        };
-        if let Some(id) = id {
+        if let Some(id) = self.cancellable_craft() {
             self.cancel_craft(&self.craft_context()?, id)?;
         }
         Ok(())
@@ -265,12 +268,10 @@ impl Session {
         context: &CraftContext,
         action: CraftAction,
     ) -> Result<u64, CraftFailure> {
-        if let Some(pending) = &self.craft.pending {
-            let cancels_start = pending.start
-                && matches!(action, CraftAction::Cancel { action_id } if pending.id == action_id);
-            if !cancels_start {
-                return Err(CraftFailure::Pending);
-            }
+        match (self.craft.pending, &action) {
+            (None, _) => {}
+            (Some(Pending::Start(id)), CraftAction::Cancel { action_id }) if id == *action_id => {}
+            _ => return Err(CraftFailure::Pending),
         }
         let (wire, ids) = self
             .connection
@@ -280,7 +281,11 @@ impl Session {
             .craft
             .prepare_after(wire, context.watermark)
             .ok_or(CraftFailure::Unavailable("制作请求编号已用尽，请重连。"))?;
-        let start = matches!(action, CraftAction::Start { .. });
+        let pending = match action {
+            CraftAction::SelectProfession { .. } => Pending::Profession(prepared.id()),
+            CraftAction::Start { .. } => Pending::Start(prepared.id()),
+            CraftAction::Cancel { .. } => Pending::Cancel(prepared.id()),
+        };
         let request = CraftRequest {
             player_id: context.player_id,
             generation: context.generation,
@@ -294,10 +299,7 @@ impl Session {
         let request_id = prepared
             .send(ClientMessage::Craft(request))
             .map_err(CraftFailure::Transport)?;
-        self.craft.pending = Some(Pending {
-            id: request_id,
-            start,
-        });
+        self.craft.pending = Some(pending);
         Ok(request_id)
     }
 }

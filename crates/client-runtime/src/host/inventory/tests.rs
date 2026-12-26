@@ -28,11 +28,7 @@ fn host() -> Host {
 
 fn storage() -> Host {
     let mut h = host();
-    h.inventory.access = Some(Access {
-        chest: Chest::Open(POS),
-        since: Instant::now(),
-        tick: None,
-    });
+    h.inventory.access = Access::Open(POS);
     h.session.model.container = Some(ContainerSnapshot {
         position: POS,
         revision: 23,
@@ -169,20 +165,30 @@ fn storage_preserves_both_versions_and_never_retargets() {
 #[test]
 fn open_waits_for_new_matching_snapshot_and_expires_by_wall_clock() {
     let since = Instant::now();
-    let mut a = Access {
-        chest: Chest::Waiting(POS),
+    let mut a = Access::Waiting {
+        position: POS,
         since,
         tick: Some(8),
     };
     assert!(a.update(Some(POS), Some(8), since));
     assert!(a.update(Some([1; 3]), Some(9), since));
-    assert_eq!(a.chest, Chest::Waiting(POS));
+    assert_eq!(a.chest(), Some(Chest::Waiting(POS)));
     let deadline = since + Duration::from_secs(3);
     assert!(!a.update(None, Some(10), deadline + Duration::from_millis(1)));
     assert!(a.update(Some(POS), Some(10), deadline));
-    assert_eq!(a.chest, Chest::Open(POS));
+    assert_eq!(a.chest(), Some(Chest::Open(POS)));
     assert!(a.update(Some(POS), Some(11), deadline + Duration::from_secs(30)));
     assert!(!a.update(None, Some(12), deadline));
+}
+
+#[test]
+fn releasing_the_preview_cannot_cancel_interactive_access() {
+    let mut h = storage();
+    h.cancel_preview();
+    assert_eq!(view(&h).chest(), Some(Chest::Open(POS)));
+    assert!(view(&h).container().is_some());
+    h.close_container();
+    assert!(view(&h).chest().is_none() && h.session.model.container.is_none());
 }
 
 #[test]

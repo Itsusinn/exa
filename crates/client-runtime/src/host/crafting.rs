@@ -208,7 +208,6 @@ impl Controls {
 pub(super) struct State {
     controls: OnceLock<Controls>,
     selection: Option<(Scope, usize)>,
-    queued_start: Option<u64>,
     profession: Option<u64>,
 }
 
@@ -220,18 +219,8 @@ impl State {
     }
 
     pub(super) fn refresh(&mut self, session: &Session) {
-        if self.queued_start != session.craft_pending() {
-            self.queued_start = None;
-        }
         if self.controls.get().is_some_and(|c| !c.matches(session)) {
             self.clear();
-        }
-    }
-
-    fn cancellable(&self, inputs: &Inputs) -> Option<u64> {
-        match inputs.pending {
-            Some(id) => self.queued_start.filter(|&start| start == id),
-            None => inputs.active,
         }
     }
 }
@@ -263,8 +252,9 @@ impl Host {
             skills: c.skills.as_slice().as_flattened(),
             selection,
             pending_id: c.inputs.pending,
-            cancel: state
-                .cancellable(&c.inputs)
+            cancel: self
+                .session
+                .cancellable_craft()
                 .filter(|_| c.context.is_ok())
                 .map(|id| c.action(Operation::Cancel(id))),
             event: owner.and_then(|v| event(v, state.profession)),
@@ -304,7 +294,7 @@ impl Host {
                     return Ok(());
                 }
                 let plan = c.plan(index).ok_or(Stale)?;
-                state.queued_start = Some(self.session.start_craft(&plan.original).map_err(Craft)?);
+                self.session.start_craft(&plan.original).map_err(Craft)?;
             }
             Operation::Profession(job) => {
                 state.profession = Some(

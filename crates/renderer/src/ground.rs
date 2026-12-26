@@ -66,16 +66,27 @@ pub struct Work {
     pub removed: usize,
 }
 
+enum Layout {
+    Singles(Vec<(String, Instance)>),
+    Batched {
+        groups: Groups,
+        delta: Option<(u64, Vec<Patch>)>,
+    },
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self::Singles(Vec::new())
+    }
+}
+
 #[derive(Default)]
 pub struct Ground {
     source: Option<Source>,
     epoch: u64,
     changed: Option<u64>,
-    singles: Vec<(String, Instance)>,
-    groups: Groups,
+    layout: Layout,
     remains: Vec<RemainsView>,
-    previous: Option<u64>,
-    patches: Vec<Patch>,
     drops: u64,
     bags: u64,
 }
@@ -111,36 +122,51 @@ impl Ground {
         self.changed = changed;
         let rows = ground.items;
         let mut work = Work::default();
-        // Roaming has no ground stamp. Compare each item in small sets even when counts match.
-        if !reset && changed.is_none() && rows.len() == self.singles.len() && self.groups.is_empty()
-        {
-            let same = rows.iter().zip(&self.singles).all(|(row, (key, old))| {
-                work.compared += 1;
-                row.id == old.id
-                    && row.position.map(f32::to_bits) == old.position.map(f32::to_bits)
-                    && ground.kind(&row.item_id) == key
-            });
-            if same {
-                return work;
+        match &mut self.layout {
+            Layout::Batched { groups, delta }
+                if !reset && changed.is_some() && groups.can_patch(rows.len()) =>
+            {
+                let mut patches = delta.take().map(|(_, p)| p).unwrap_or_default();
+                patches.clear();
+                work.compared = groups.remove_missing(rows, &mut patches);
+                work.removed = patches.len();
+                *delta = Some((self.drops, patches));
             }
-        }
-        self.previous = None;
-        self.patches.clear();
-        if !reset && changed.is_some() && self.groups.can_patch(rows.len()) {
-            work.compared = self.groups.remove_missing(rows, &mut self.patches);
-            work.removed = self.patches.len();
-            self.previous = Some(self.drops);
-        } else {
-            work.built = rows.len();
-            self.singles.clear();
-            self.groups = Groups::default();
-            if rows.len() > INLINE_LIMIT {
-                self.groups = Groups::build(ground);
-            } else {
-                self.singles.extend(
+            _ if rows.len() > INLINE_LIMIT => {
+                // Release the old index before allocating another full publication.
+                self.layout = Layout::default();
+                work.built = rows.len();
+                self.layout = Layout::Batched {
+                    groups: Groups::build(ground),
+                    delta: None,
+                };
+            }
+            // Roaming has no ground stamp. Compare each item even when counts match.
+            Layout::Singles(old)
+                if !reset
+                    && changed.is_none()
+                    && rows.len() == old.len()
+                    && rows.iter().zip(old.iter()).all(|(row, (key, item))| {
+                        work.compared += 1;
+                        row.id == item.id
+                            && row.position.map(f32::to_bits) == item.position.map(f32::to_bits)
+                            && ground.kind(&row.item_id) == key
+                    }) =>
+            {
+                return work
+            }
+            _ => {
+                let mut singles = match std::mem::take(&mut self.layout) {
+                    Layout::Singles(items) => items,
+                    Layout::Batched { .. } => Vec::new(),
+                };
+                work.built = rows.len();
+                singles.clear();
+                singles.extend(
                     rows.iter()
                         .map(|row| (ground.kind(&row.item_id).to_owned(), Instance::from(row))),
                 );
+                self.layout = Layout::Singles(singles);
             }
         }
         self.drops = serial();
@@ -168,9 +194,15 @@ impl Ground {
     /// Pass None on first use, device loss or partial write failure. Rebuild after skipped removals.
     pub fn changes_since(&self, uploaded: Option<Revision>) -> Changes<'_> {
         Changes {
-            drops: match uploaded {
-                Some(r) if r.drops == self.drops => Drops::Keep,
-                Some(r) if Some(r.drops) == self.previous => Drops::Patch(&self.patches),
+            drops: match (uploaded, &self.layout) {
+                (Some(r), _) if r.drops == self.drops => Drops::Keep,
+                (
+                    Some(r),
+                    Layout::Batched {
+                        delta: Some((prev, patches)),
+                        ..
+                    },
+                ) if r.drops == *prev => Drops::Patch(patches),
                 _ => Drops::Replace,
             },
             replace_remains: uploaded.is_none_or(|r| r.bags != self.bags),
@@ -178,7 +210,10 @@ impl Ground {
     }
 
     pub fn len(&self) -> usize {
-        self.singles.len() + self.groups.len()
+        match &self.layout {
+            Layout::Singles(items) => items.len(),
+            Layout::Batched { groups, .. } => groups.len(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -187,11 +222,21 @@ impl Ground {
 
     /// Individual and batch modes are exclusive. Use ordered for authoritative order.
     pub fn singles(&self) -> &[(String, Instance)] {
-        &self.singles
+        match &self.layout {
+            Layout::Singles(items) => items,
+            Layout::Batched { .. } => &[],
+        }
+    }
+
+    fn groups(&self) -> Option<&Groups> {
+        match &self.layout {
+            Layout::Singles(_) => None,
+            Layout::Batched { groups, .. } => Some(groups),
+        }
     }
 
     pub fn batches(&self) -> impl Iterator<Item = &Batch> {
-        self.groups.batches()
+        self.groups().into_iter().flat_map(Groups::batches)
     }
 
     pub fn remains(&self) -> &[RemainsView] {
@@ -199,13 +244,17 @@ impl Ground {
     }
 
     pub fn get(&self, id: u32) -> Option<(&str, Instance)> {
-        self.groups
-            .get(id)
-            .or_else(|| self.singles.iter().find(|(_, v)| v.id == id).map(single))
+        match &self.layout {
+            Layout::Singles(items) => items.iter().find(|(_, v)| v.id == id).map(single),
+            Layout::Batched { groups, .. } => groups.get(id),
+        }
     }
 
     pub fn ordered(&self) -> impl Iterator<Item = (&str, Instance)> {
-        self.singles.iter().map(single).chain(self.groups.ordered())
+        self.singles()
+            .iter()
+            .map(single)
+            .chain(self.groups().into_iter().flat_map(Groups::ordered))
     }
 }
 

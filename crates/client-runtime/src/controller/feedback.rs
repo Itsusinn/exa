@@ -298,13 +298,20 @@ struct Observation {
     revision: u64,
 }
 
+enum Evidence {
+    Tracking(Observation),
+    // Overlapping commands or no unique candidate. Only a timeout is meaningful.
+    Ambiguous,
+    // Another notice owns the HUD. Keep the deadline to guard against late changes.
+    Superseded,
+}
+
 struct Window {
     until: Instant,
     status: String,
     previous_error: String,
-    unresolved: Option<&'static str>,
-    // None extends the ambiguity window after overlapping commands.
-    observation: Option<Observation>,
+    unresolved: &'static str,
+    evidence: Evidence,
 }
 
 #[derive(Default)]
@@ -319,8 +326,7 @@ impl Observer {
     pub fn report(&mut self, notice: ActionNotice, now: Instant) {
         self.notice = Some((now, notice));
         if let Some(window) = &mut self.window {
-            window.observation = None;
-            window.unresolved = None;
+            window.evidence = Evidence::Superseded;
         }
     }
 
@@ -354,8 +360,8 @@ impl Observer {
             until: now + TIMEOUT,
             status: f.status.into(),
             previous_error: m.container_error.clone(),
-            unresolved: Some(unresolved),
-            observation,
+            unresolved,
+            evidence: observation.map_or(Evidence::Ambiguous, Evidence::Tracking),
         });
     }
 
@@ -384,12 +390,13 @@ impl Observer {
             self.notice = None;
             return;
         }
-        let Some(unresolved) = w.unresolved else {
+        if matches!(w.evidence, Evidence::Superseded) {
             if now < w.until {
                 self.window = Some(w);
             }
             return;
-        };
+        }
+        let unresolved = w.unresolved;
         if now >= w.until {
             self.notice = Some((now, ActionNotice::Problem(unresolved)));
             return;
@@ -397,7 +404,7 @@ impl Observer {
         if m.container_error.is_empty() {
             w.previous_error.clear();
         }
-        let Some(obs) = &w.observation else {
+        let Evidence::Tracking(obs) = &w.evidence else {
             self.window = Some(w);
             return;
         };

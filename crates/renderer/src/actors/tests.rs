@@ -270,6 +270,14 @@ fn resident_greets_once_and_never_walks_in_place() {
         m.advance(4, s, Vec3::ZERO, 0.1);
     }
     assert_eq!(m.wave, 0.);
+    m.advance(4, s, Vec3::X * 32., 0.1);
+    m.advance(4, s, Vec3::ZERO, 0.1);
+    assert_eq!(m.wave, 0.);
+    s.greeting = false;
+    m.advance(4, s, Vec3::ZERO, 0.1);
+    s.greeting = true;
+    m.advance(4, s, Vec3::ZERO, 0.1);
+    assert!(m.wave > 0.);
     s.greeting = false;
     s.feet = vec3(0.2, 0., 0.);
     m.advance(4, s, Vec3::ZERO, 0.1);

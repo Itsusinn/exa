@@ -203,9 +203,10 @@ fn binding_capture_handles_conflicts_cancel_focus_and_restore() {
     d.open("按键绑定");
     d.open("前进");
     assert_eq!(d.key(Key::S), None);
-    assert!(d.menu.binding_notice.contains("后退"));
+    assert!(d.menu.listening.as_ref().unwrap().notice.contains("后退"));
     assert_eq!(d.key(Key::Escape), None);
     assert_eq!(d.menu.panel(), Panel::Bindings);
+    assert!(d.menu.listening.is_none());
     d.open("前进");
     let Some(Action::Settings(updated)) = d.key(Key::Q) else {
         panic!("missing settings change")

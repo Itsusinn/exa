@@ -31,8 +31,26 @@ pub(super) struct Feed {
     transport: Box<dyn Transport>,
     // In-band Welcome rotates the world, not the transport's request IDs.
     requests: requests::RequestIds,
-    source: Option<u64>,
-    welcomed: bool,
+    source: Source,
+}
+
+enum Source {
+    AwaitWelcome(Option<u64>),
+    Active(u64),
+}
+
+impl Source {
+    fn receive(&mut self, message: &ServerMessage) -> Result<u64, String> {
+        let next = match (&*self, message) {
+            (Self::AwaitWelcome(reserved), ServerMessage::Welcome3d { .. }) => *reserved,
+            (Self::Active(_), ServerMessage::Welcome3d { .. }) => next_source(),
+            (Self::Active(id), _) => return Ok(*id),
+            (Self::AwaitWelcome(_), _) => return Err("收到 Welcome3d 之前的世界消息".into()),
+        };
+        let id = next.ok_or("连接编号已用尽")?;
+        *self = Self::Active(id);
+        Ok(id)
+    }
 }
 
 impl Feed {
@@ -40,8 +58,7 @@ impl Feed {
         Self {
             transport: Box::new(transport),
             requests: Default::default(),
-            source: next_source(),
-            welcomed: false,
+            source: Source::AwaitWelcome(next_source()),
         }
     }
 
@@ -56,17 +73,7 @@ impl Feed {
             NetworkEvent::Message(ServerMessage::Error { text, .. }) => return Err(text),
             NetworkEvent::Message(message) => message,
         };
-        if matches!(message, ServerMessage::Welcome3d { .. }) {
-            if self.welcomed {
-                self.source = next_source();
-            }
-            self.welcomed = true;
-        } else if !self.welcomed {
-            return Err("收到 Welcome3d 之前的世界消息".into());
-        }
-        self.source
-            .map(|id| (id, message))
-            .ok_or_else(|| "连接编号已用尽".into())
+        Ok((self.source.receive(&message)?, message))
     }
 }
 
@@ -112,7 +119,10 @@ impl Connection {
     }
 
     pub(super) fn source(&self) -> Option<u64> {
-        self.feed().filter(|feed| feed.welcomed)?.source
+        match self.feed()?.source {
+            Source::AwaitWelcome(_) => None,
+            Source::Active(id) => Some(id),
+        }
     }
 
     pub(super) fn transport(&self) -> Option<&dyn Transport> {

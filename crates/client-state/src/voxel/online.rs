@@ -64,14 +64,51 @@ struct Published {
     scene: PreparedScene,
     notices: Notices,
     prediction: Option<driving::Prediction>,
-    pause: Option<driving::Pause>,
+}
+
+// Only the first clock is published immediately. Later syncs raise the
+// minimum for the next complete frame without changing the visible calendar.
+enum Reception {
+    AwaitClock,
+    AwaitItems(GameMode, WorldClock),
+    Streaming(GameMode, WorldClock),
+    Failed,
+}
+
+impl Reception {
+    fn sync(&mut self, mode: GameMode, clock: WorldClock) -> Result<(), Error> {
+        match self {
+            Self::AwaitClock => *self = Self::AwaitItems(mode, clock),
+            Self::AwaitItems(current, floor) | Self::Streaming(current, floor) => {
+                if mode != *current || clock < *floor {
+                    return Err(Error::Clock);
+                }
+                *floor = clock;
+            }
+            Self::Failed => return Err(Error::Failed),
+        }
+        Ok(())
+    }
+
+    fn accept_items(&mut self) -> Result<(), Error> {
+        let Self::AwaitItems(mode, clock) = *self else {
+            return Err(Error::Login);
+        };
+        *self = Self::Streaming(mode, clock);
+        Ok(())
+    }
+
+    fn frame_floor(&self) -> Result<(GameMode, WorldClock), Error> {
+        match *self {
+            Self::Streaming(mode, clock) => Ok((mode, clock)),
+            _ => Err(Error::Login),
+        }
+    }
 }
 
 pub struct Online {
     source: Recipient,
-    failed: bool,
-    login_clock: Option<(GameMode, WorldClock)>,
-    catalog_received: bool,
+    reception: Reception,
     ground: GroundCache,
     published: Option<Published>,
     streams: Option<Streams>,
@@ -82,7 +119,7 @@ impl Online {
         self.source
     }
     pub fn failed(&self) -> bool {
-        self.failed
+        matches!(self.reception, Reception::Failed)
     }
     pub fn ground_state(&self) -> Option<GroundState> {
         self.ground.state()
@@ -112,10 +149,10 @@ impl Online {
         self.published.as_ref()?.prediction.as_ref()
     }
     pub fn pause(&self) -> Option<driving::Pause> {
-        self.published.as_ref()?.pause
+        self.prediction()?.pause()
     }
     pub fn allows_input(&self) -> bool {
-        !self.failed
+        !self.failed()
             && self.published.is_some()
             && self.transfer().is_none_or(transfer::Transfer::allows_input)
     }
@@ -177,9 +214,7 @@ impl Client3d {
             spawn_rotation: rotation,
             online: Some(Box::new(Online {
                 source,
-                failed: false,
-                login_clock: None,
-                catalog_received: false,
+                reception: Reception::AwaitClock,
                 ground,
                 published: None,
                 streams: None,
@@ -198,12 +233,12 @@ impl Client3d {
         if state.source.connection != connection {
             return Err(Error::WrongSource);
         }
-        if state.failed {
+        if state.failed() {
             return Err(Error::Failed);
         }
         op(self).inspect_err(|_| {
             if let Some(state) = self.online.as_mut() {
-                state.failed = true;
+                state.reception = Reception::Failed;
             }
         })
     }
@@ -240,24 +275,17 @@ impl Client3d {
                 | ServerMessage::World3d(_)
                 | ServerMessage::GroundPage(_) => return Err(Error::Login),
                 ServerMessage::ClockSync { mode, clock } => {
-                    if state
-                        .login_clock
-                        .is_some_and(|(old, floor)| old != *mode || *clock < floor)
-                    {
-                        return Err(Error::Clock);
-                    }
-                    if state.login_clock.replace((*mode, *clock)).is_some() {
+                    let first = matches!(state.reception, Reception::AwaitClock);
+                    state.reception.sync(*mode, *clock)?;
+                    if !first {
                         return Ok(());
                     }
                 }
                 ServerMessage::ItemCatalog(_) => {
-                    if state.login_clock.is_none()
-                        || state.catalog_received
-                        || client.item_registry.is_some()
-                    {
+                    if client.item_registry.is_some() {
                         return Err(Error::Login);
                     }
-                    state.catalog_received = true;
+                    state.reception.accept_items()?;
                 }
                 ServerMessage::RecipeCatalog(_)
                     if state.published.is_some()
@@ -279,9 +307,7 @@ impl Client3d {
     pub fn receive_ground_page(&mut self, connection: u64, page: GroundPage) -> Result<(), Error> {
         self.receive(connection, |client| {
             let state = client.online.as_deref_mut().ok_or(Error::NoWelcome)?;
-            if !state.catalog_received {
-                return Err(Error::Login);
-            }
+            state.reception.frame_floor()?;
             let items = client.item_registry.as_ref().ok_or(Error::Login)?;
             state
                 .ground

@@ -1,5 +1,5 @@
 //! Reuse one atlas per device and a single instance buffer per submitted view.
-use super::{Draws, EquipmentDraws, ItemDraws, Objects, Renderer, DEPTH};
+use super::{Antialiasing, Draws, EquipmentDraws, ItemDraws, Objects, Renderer, DEPTH};
 use crate::{
     actors::{
         debris::LIMIT,
@@ -534,22 +534,19 @@ impl Renderer {
         );
         let mut p = Projection::new(view.camera, view.size)?;
         let mut temporal = None;
-        let target = match &self.fxaa {
-            Some(aa) => {
+        let target = match &self.aa {
+            Antialiasing::Fxaa(aa) => {
                 ensure!(
                     aa.size == view.size,
                     "FXAA source does not match the viewport"
                 );
                 &aa.source
             }
-            None => {
-                if let Some(aa) = &self.taa {
-                    temporal = Some(aa.plan(self.publication, &view, &mut p, depth)?);
-                    &aa.source
-                } else {
-                    color
-                }
+            Antialiasing::Taa(aa) => {
+                temporal = Some(aa.plan(self.publication, &view, &mut p, depth)?);
+                &aa.source
             }
+            Antialiasing::Off | Antialiasing::Msaa(_) => color,
         };
         // Both gust and flutter repeat at this period.
         self.lighting.wind_seconds = (view.seconds % (100. * std::f64::consts::TAU)) as f32;
@@ -577,11 +574,11 @@ impl Renderer {
                 actors: true,
             }),
         )?;
-        if let Some(aa) = &self.fxaa {
+        if let Some(aa) = self.aa.fxaa() {
             aa.resolve(encoder, color);
             draws.0.fxaa_resolved = true;
             self.faults.check()?;
-        } else if let (Some(aa), Some(step)) = (&mut self.taa, temporal) {
+        } else if let (Some(aa), Some(step)) = (self.aa.taa_mut(), temporal) {
             draws.0.temporal_history = aa.resolve(&self.queue, encoder, color, step);
             draws.0.taa_resolved = true;
             self.faults.check()?;

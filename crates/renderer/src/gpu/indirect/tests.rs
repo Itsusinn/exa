@@ -35,8 +35,7 @@ fn history_requires_the_same_destination_and_source() {
 // floats sort by their raw bits, so this does not need a half codec.
 fn cell(r: &mut Renderer, reader: &probe::Reader, material: u8, ceiling: bool) -> Result<[u16; 4]> {
     let v = r.indirect.as_mut().unwrap();
-    v.stats = Default::default();
-    v.center = None;
+    v.history.as_mut().unwrap().sample = None;
     let mut tags = [[0i32; 4]; 512];
     let slot = cache::slot([-16, 0, 0]);
     tags[slot] = [-16, 0, 0, 1];
@@ -96,6 +95,25 @@ fn cell(r: &mut Renderer, reader: &probe::Reader, material: u8, ceiling: bool) -
 }
 
 #[test]
+#[ignore = "Requires hardware Vulkan and a fresh EXA_M10W_DIR"]
+fn disconnect_retires_the_last_sample_without_disabling_lighting() -> Result<()> {
+    let (mut r, out) = probe::open_images("EXA_M10W_DIR", "indirect-disconnect")?;
+    let reader = probe::Reader::new(&r);
+    r.set_shadows(Some(Shadow::High))?;
+    r.set_indirect(true)?;
+    let mut game = probe::roaming(&mut r, &out)?;
+    let _ = r.update(&mut game)?;
+    ensure!(r.indirect_ready(&game) && !r.diffuse(true).0.active);
+    cell(&mut r, &reader, 1, false)?;
+    ensure!(r.diffuse(true).0.frame == 16);
+    let _ = game.disconnect();
+    let _ = r.update(&mut game)?;
+    ensure!(r.indirect.is_some() && !r.indirect_ready(&game));
+    ensure!(!r.diffuse(true).0.active);
+    r.faults.check()
+}
+
+#[test]
 #[ignore = "Requires guarded Vulkan and a fresh EXA_M10W_DIR"]
 fn roaming_bounce() -> Result<()> {
     let (mut r, out) = probe::open("EXA_M10W_DIR", "indirect")?;
@@ -147,9 +165,9 @@ fn roaming_bounce() -> Result<()> {
         })
     };
     let direct = shot(&mut r, "direct", 1)?;
-    ensure!(r.indirect.as_ref().unwrap().stats.uploads == 128);
+    ensure!(r.diffuse(true).0.uploads == 128);
     let _ = r.update(&mut game)?;
-    ensure!(r.indirect.as_ref().unwrap().stats.uploads == 0);
+    ensure!(r.diffuse(true).0.uploads == 0);
     for frame in 2..=61 {
         if matches!(frame, 2 | 4 | 13 | 25 | 37 | 61) {
             let image = shot(&mut r, &format!("step-{frame}"), frame)?;

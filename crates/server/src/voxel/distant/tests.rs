@@ -4,6 +4,22 @@ fn assembly(state: &State, key: Key) -> &Assembly {
     &state.tiles.peek(key).unwrap().assembly
 }
 
+fn queued(world: &VoxelWorld) -> &View {
+    world.players[&1].view.distant.queued.as_ref().unwrap()
+}
+
+fn queued_mut(world: &mut VoxelWorld, id: u32) -> &mut View {
+    world
+        .players
+        .get_mut(&id)
+        .unwrap()
+        .view
+        .distant
+        .queued
+        .as_mut()
+        .unwrap()
+}
+
 struct Observer {
     live: mpsc::Receiver<ServerMessage>,
     far: mpsc::Receiver<ServerMessage>,
@@ -35,7 +51,7 @@ fn column_keys(column: [i32; 2]) -> [Key; 6] {
 
 fn single(world: &mut VoxelWorld, c: [i32; 2]) -> Vec<Input> {
     let key = key_for(c, 1);
-    world.players.get_mut(&1).unwrap().view.distant.nodes = vec![key];
+    queued_mut(world, 1).nodes = vec![key];
     world.distant.wanted = column_keys(c).into();
     world.distant_input()
 }
@@ -77,7 +93,7 @@ fn terrain_credit_reserves_whole_near_columns_before_far_tiles() {
     world.stream_chunks();
     world.stream_distant();
     assert!(rx.far.try_recv().is_err());
-    assert!(world.players[&1].view.distant.sent.is_empty());
+    assert!(queued(&world).sent.is_empty());
     assert_eq!(world.distant.tiles.least_recent(), Some(key_for(c, 1)));
     assert_eq!(world.players[&1].view.sent_columns.len(), 1);
     assert_eq!(budget.available(), terrain_budget::COLUMN - 1);
@@ -212,7 +228,7 @@ fn saved_facts_win_and_edits_invalidate_every_ancestor_without_rebuilding_others
     for stride in [1, 2, 4, 8, 16, 32] {
         assert!(assembly(&world.distant, key_for(c, stride)).has(c));
     }
-    world.players.get_mut(&1).unwrap().view.distant.sent.clear();
+    queued_mut(&mut world, 1).sent.clear();
     let stale = initial_input(&world, c, Some(vec![AIR; 32768]));
     world.terrain.set(position, STONE);
     world.distant.invalidate(c);
@@ -236,7 +252,7 @@ fn teleport_generation_invalidates_sent_preview_and_ancestors_only_once() {
     let child = key_for(column, 1);
     let parent = key_for(column, 2);
     let columns = [[-24, 10], [-23, 10], [-24, 11], [-23, 11]];
-    world.players.get_mut(&1).unwrap().view.distant.nodes = vec![child, parent];
+    queued_mut(&mut world, 1).nodes = vec![child, parent];
     world.distant.wanted = columns.into_iter().flat_map(column_keys).collect();
     let outputs = build_batch(
         columns
@@ -297,7 +313,7 @@ fn source_cache_is_reused_across_levels_and_empty_is_a_complete_result() {
     // Evict one derived tile; the full source is not generated/read again.
     let key = key_for(c, 1);
     world.distant.tiles.remove(key);
-    world.players.get_mut(&1).unwrap().view.distant.nodes = vec![key];
+    queued_mut(&mut world, 1).nodes = vec![key];
     let mut patches = 0;
     assert!(world
         .distant_batch(BTreeSet::new(), &mut patches)
@@ -381,7 +397,7 @@ fn near_stream_has_priority_and_worker_selection_is_fair_bounded_cancellable() {
     let mut rx = register_observer(&mut world, 1, delivery::PREVIEW_RESERVE);
     world.stream_chunks();
     world.stream_distant();
-    assert!(world.players[&1].view.distant.center.is_none());
+    assert!(world.players[&1].view.distant.queued.is_none());
     assert!(world.distant_input().is_empty());
     assert!(matches!(
         rx.far.try_recv(),
@@ -415,8 +431,8 @@ fn closed_preview_queue_stops_work_without_advancing_view_or_stalling_live() {
     assert!(world.distant_input().is_empty());
     world.players.get_mut(&1).unwrap().character.body.position[0] += 16.;
     world.stream_distant();
-    let view = &world.players[&1].view.distant;
-    assert_eq!((view.center, view.epoch), (Some([0, 0]), 1));
+    let view = queued(&world);
+    assert_eq!((view.center, view.epoch), ([0, 0], 1));
     assert!(view.sent.is_empty());
     world.tick();
     assert!(std::iter::from_fn(|| rx.live.try_recv().ok())
@@ -550,13 +566,13 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
     let sent = BTreeMap::from([(first, 0)]);
     let wanted = world.distant.wanted.clone();
     assert_eq!(rx.far.len(), FAR_QUEUE_CAPACITY);
-    assert_eq!(world.players[&1].view.distant.sent, sent);
+    assert_eq!(queued(&world).sent, sent);
     assert_eq!(budget.available(), terrain_budget::COLUMN);
     for x in [400, -400] {
         world.players.get_mut(&1).unwrap().character.body.position[0] = x as f32 * 16.0;
         world.stream_distant();
-        let view = &world.players[&1].view.distant;
-        assert_eq!((view.epoch, view.center), (2, Some([1, 0])));
+        let view = queued(&world);
+        assert_eq!((view.epoch, view.center), (2, [1, 0]));
         assert_eq!(view.sent, sent);
         assert_eq!(world.distant.wanted, wanted);
         assert_eq!(budget.available(), terrain_budget::COLUMN);
@@ -572,7 +588,7 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
     assert!(world.distant_input().is_empty());
     world.players.get_mut(&1).unwrap().character.body.position[0] = 32.5;
     world.stream_distant();
-    assert_eq!(world.players[&1].view.distant.sent, sent);
+    assert_eq!(queued(&world).sent, sent);
     assert_eq!(budget.available(), terrain_budget::COLUMN);
     assert!(
         matches!(rx.far.try_recv(), Ok(ServerMessage::DistantTile { epoch: 2, key, .. }) if key == first)
@@ -591,7 +607,7 @@ fn partial_enqueue_commits_only_the_queued_center_and_tile() {
     assert!(rx.far.try_recv().is_err());
     assert_eq!(budget.available(), 0);
     assert_eq!(
-        world.players[&1].view.distant.sent,
+        queued(&world).sent,
         BTreeMap::from([(first, 0), (second, 0)])
     );
     world.unregister_player(1);
@@ -610,8 +626,7 @@ fn shared_columns_are_sampled_once_in_rotating_player_order() {
         (1, [reserved, shared, [1, 0], [2, 0]]),
         (2, [reserved, shared, [-2, 0], [-3, 0]]),
     ] {
-        world.players.get_mut(&id).unwrap().view.distant.nodes =
-            columns.map(|c| key_for(c, 1)).to_vec();
+        queued_mut(&mut world, id).nodes = columns.map(|c| key_for(c, 1)).to_vec();
     }
     world.take_costs();
     let mut patches = CACHE_PATCHES;
@@ -640,7 +655,7 @@ fn cached_patches_share_one_allowance_across_players_and_refills() {
     let _second = observer(&mut world, 2, [0, 0]);
     for (id, column) in [(1, [0, 0]), (2, [1, 0])] {
         let key = key_for(column, 1);
-        world.players.get_mut(&id).unwrap().view.distant.nodes = vec![key];
+        queued_mut(&mut world, id).nodes = vec![key];
         cache_air(&mut world.distant, column, true, 1);
         world.distant.tiles.remove(key);
     }

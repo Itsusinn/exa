@@ -1,17 +1,24 @@
 use super::{details::title, theme, Book, Button, Crafting, Panel, Tab};
+use crate::activation::{Activation, Policy};
 use egui::{
     vec2, Event, PointerButton, RawInput, Rect, RichText, ScrollArea, Stroke, Ui, UiBuilder,
 };
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Search {
+    #[default]
+    Inactive,
+    Requested,
+    Editing,
+}
+
 #[derive(Default)]
 pub(super) struct Controls {
     pub focus: Option<Button>,
-    pub editing: bool,
-    pub search_requested: bool,
+    pub search: Search,
     pub list: bool,
     pub hits: Vec<(Button, Rect)>,
-    pressed: Option<Button>,
-    queued: Option<Button>,
+    activation: Activation<Button>,
     reveal: bool,
     pub offsets: [f32; 2],
     change: [Option<f32>; 2],
@@ -22,7 +29,7 @@ pub(super) struct Controls {
 
 impl Controls {
     pub fn pressing(&self) -> bool {
-        self.pressed.is_some()
+        matches!(self.activation, Activation::Held(_))
     }
 
     pub fn navigation(&self) -> Self {
@@ -47,19 +54,21 @@ impl Controls {
 
     pub fn activate(&mut self) {
         // Paging and scrolling can hide focus. Show the control before allowing confirmation.
-        let visible = self
-            .hits
-            .iter()
-            .any(|(key, rect)| Some(*key) == self.focus && rect.is_positive());
-        if !visible {
+        if let Some(key) = self.focus.filter(|key| {
+            self.hits
+                .iter()
+                .any(|(b, rect)| b == key && rect.is_positive())
+        }) {
+            if !matches!(self.activation, Activation::Queued(_)) {
+                self.activation = Activation::Queued(key);
+            }
+        } else {
             self.reveal = true;
-        } else if self.queued.is_none() {
-            self.queued = self.focus;
         }
     }
 
     pub fn leave(&mut self, panel: Panel) {
-        self.queued = Some(Button::Leave(panel));
+        self.activation = Activation::Queued(Button::Leave(panel));
     }
 
     pub fn page(&mut self, backwards: bool) {
@@ -94,30 +103,22 @@ impl Controls {
                 key: egui::Key::Enter | egui::Key::Escape | egui::Key::Tab,
                 ..
             } if ime => false,
-            Event::Key { .. } | Event::Text(_) | Event::Ime(_) => self.editing,
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed: true,
-                ..
-            } => {
-                self.pressed = self.hits.iter().find(|h| h.1.contains(*pos)).map(|h| h.0);
+            Event::Key { .. } | Event::Text(_) | Event::Ime(_) => self.search == Search::Editing,
+            _ => {
+                self.activation
+                    .pointer(event, &self.hits, Policy::KeyboardFirst);
                 true
             }
-            Event::PointerGone => {
-                self.pressed = None;
-                true
-            }
-            _ => true,
         });
     }
 
     pub fn finish(&mut self, draw: Drawing) -> Option<Button> {
-        self.editing = draw.editing;
-        self.search_requested = false;
-        if self.editing {
+        self.search = if draw.editing {
             self.focus = Some(Button::Search);
-        }
+            Search::Editing
+        } else {
+            Search::Inactive
+        };
         self.hits = draw.hits;
         self.offsets = draw.offsets;
         self.narrow = draw.narrow;
@@ -129,11 +130,8 @@ impl Controls {
             }
         }
         self.reveal = false;
-        let mouse = draw.click.filter(|&b| self.pressed == Some(b));
-        if draw.released || self.queued.is_some() {
-            self.pressed = None;
-        }
-        let next = self.queued.take().or(mouse);
+        // A held control pauses automatic continuation until the player releases it.
+        let next = self.activation.finish(draw.click, |_| true);
         let enabled = |key| self.hits.iter().any(|h| h.0 == key);
         self.focus = next.or(self.focus).filter(|&b| enabled(b));
         next.filter(|&b| matches!(b, Button::Leave(_)) || enabled(b))
@@ -149,7 +147,6 @@ pub(super) struct Drawing {
     pub(super) hits: Vec<(Button, Rect)>,
     pub(super) focus: Option<Button>,
     pub(super) reveal: bool,
-    pub released: bool,
     narrow: bool,
     height: f32,
     offsets: [f32; 2],
@@ -260,7 +257,6 @@ impl Drawing {
     }
 
     pub fn layout(&mut self, parent: &mut Ui, rect: Rect, page: &Crafting, book: &Book<'_>) {
-        self.released = parent.input(|i| i.pointer.primary_released());
         let rect = Rect::from_center_size(rect.center(), rect.size().min(vec2(1056., 760.)));
         let mut ui = parent.new_child(
             UiBuilder::new()

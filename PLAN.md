@@ -18,6 +18,8 @@
 
 查找状态的归属、事件、失效条件和回归入口，见[运行时状态机索引](STATE_MACHINES.md)。
 
+运行时按生命周期拆分状态。[宿主](crates/client-runtime/src/host.rs)持有场景和停服后的去向，[会话](crates/client-session/src/session.rs)持有连接与请求，[客户端状态](crates/client-state/src/voxel/online.rs)按来源校验并发布整帧。输入界面保留交互所需的票据，制作取消、驾驶暂停和铺管请求直接读取所属层的状态。[桌面](crates/desktop/src/lifecycle.rs)在等待保存时继续处理事件，渲染资源按设备、场景和帧分别失效。协议与存档版本保持不变。
+
 [Rust 形式化验证](verification/README.md)使用 `--no-cheating`，去重后共通过 245 项（不含依赖）：
 
 - `just verus` 通过 167 项，覆盖时钟与日历、背包与物品归属、生存死亡与继任、16³ 区块段磁盘与内存调色板、输入确认与重放、铺管扣料与设备表提交、工业组发布、存档调度与蒸馏任务。
@@ -67,3 +69,5 @@
 ## 回归检查
 
 代码改动串行运行 `just check`、`just test`、`just scripts-test` 和[对应专项](AGENTS.md#常用验证入口与形式化验证)。网络改动加跑 `just test-multiplayer`，单人生命周期见[回环测试](crates/local-server/tests/singleplayer.rs)。窗口与输入使用虚拟输入，画面通过实际图形会话或原生 Vulkan 回读验证。发布前在 Windows 运行 `just export-debug`、`just export-release` 并实测产物。使用 `target/` 下的隔离存档、证书和独立端口，不执行 WASM 检查。
+
+[状态转换回归](STATE_MACHINES.md#验证入口)已在 Linux 通过工作区、脚本与多人 QUIC 测试。独立 Xvfb 和 Lavapipe 验证了单人保存重开、虚拟输入和双客户端加入退出。RX 7900 XTX 的 Vulkan 回读覆盖抗锯齿切换、断线时的间接光、角色和手部动作、水面深度、按键冲突、箱子预览、跨页存取和开局引导。Windows 实机键鼠、声卡与长时负载仍待验证。

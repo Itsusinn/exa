@@ -212,7 +212,8 @@ fn switch(w: &mut VoxelWorld, req: VehicleRequest) {
             grounded: !boarding
         }
     );
-    assert!(!p.actions.flying && p.actions.garage.selected.is_none());
+    assert!(!p.actions.flying);
+    assert_eq!(p.actions.garage.selection, Selection::Closed);
     assert!(std::sync::Arc::ptr_eq(&token, &p.actions.sight_token));
     assert!(p.connection.inputs.inbox.is_empty());
     assert!(w.take_survival_dirty());
@@ -238,7 +239,7 @@ fn reject(w: &mut VoxelWorld, req: VehicleRequest) {
                 p.rest_view(),
             ),
             p.connection.inputs.inbox.clone(),
-            p.actions.garage.selected,
+            p.actions.garage.selection,
         )
     };
     let before = facts(w);

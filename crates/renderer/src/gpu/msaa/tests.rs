@@ -8,7 +8,7 @@ use exa_client_runtime::{controller::Camera, input::View};
 use std::path::Path;
 
 fn coverage(r: &Renderer, out: &Path, reader: &probe::Reader) -> Result<()> {
-    let m = r.msaa.as_ref().unwrap();
+    let m = r.aa.msaa().unwrap();
     let shader = r.device.create_shader_module(w::ShaderModuleDescriptor {
         label: Some("partial sample mask"),
         source: w::ShaderSource::Wgsl(
@@ -134,7 +134,7 @@ fn coverage_and_world() -> Result<()> {
     let reader = probe::Reader::new(&r);
     let mut game = probe::roaming(&mut r, &out)?;
     r.prepare_msaa()?;
-    ensure!(r.msaa.is_none() && r.programs.iter().all(Option::is_some));
+    ensure!(r.aa.msaa().is_none() && r.programs.iter().all(Option::is_some));
     let reference = [r.program(2)?, r.program(4)?];
     r.prepare_msaa()?;
     let actors = Actors::default();
@@ -165,7 +165,7 @@ fn coverage_and_world() -> Result<()> {
                     seconds: 0.,
                 },
             )?;
-            ensure!(draw.samples == r.msaa.as_ref().map_or(1, |m| m.count));
+            ensure!(draw.samples == r.aa.msaa().map_or(1, |m| m.count));
             ensure!(
                 draw.solid > 0 && draw.solid == draw.photo && items.drops == 1 && draw.water == 0
             );
@@ -183,9 +183,9 @@ fn coverage_and_world() -> Result<()> {
     for count in [2, 4] {
         r.set_msaa(count, [256, 17])?;
         coverage(&r, &out, &reader)?;
-        let scene = r.msaa.as_ref().unwrap().scene.photo.clone();
+        let scene = r.aa.msaa().unwrap().scene.photo.clone();
         r.set_msaa(count, SIZE)?;
-        ensure!(r.msaa.as_ref().unwrap().scene.photo == scene);
+        ensure!(r.aa.msaa().unwrap().scene.photo == scene);
         let a = shot(&mut r, &format!("split-{count}"))?;
         let differences = |x: &[u8], y: &[u8]| {
             x.as_chunks::<4>()
@@ -202,17 +202,20 @@ fn coverage_and_world() -> Result<()> {
         prev = a;
     }
     r.set_fxaa(Some(SIZE))?;
-    ensure!(r.msaa.is_none());
+    r.set_taa(None)?;
+    ensure!(matches!(r.aa, Antialiasing::Fxaa(_)));
     r.set_msaa(4, SIZE)?;
-    ensure!(r.fxaa.is_none());
+    r.set_fxaa(None)?;
+    r.set_taa(None)?;
+    ensure!(matches!(r.aa, Antialiasing::Msaa(_)));
     ensure!(shot(&mut r, "repeat")? == prev);
     for (count, (scene, resolve)) in [2, 4].into_iter().zip(reference) {
         r.set_msaa(count, SIZE)?;
-        let current = r.msaa.as_ref().unwrap();
+        let current = r.aa.msaa().unwrap();
         ensure!(std::sync::Arc::ptr_eq(&scene, &current.scene) && resolve == current.resolve);
     }
     r.set_msaa(1, SIZE)?;
-    ensure!(r.msaa.is_none() && shot(&mut r, "restored")? == base);
+    ensure!(r.aa.msaa().is_none() && shot(&mut r, "restored")? == base);
     let _ = game.disconnect();
     r.reset(&mut game);
     r.faults.check()

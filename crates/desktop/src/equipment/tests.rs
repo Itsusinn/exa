@@ -41,7 +41,7 @@ fn demo() -> Result<(Controls, Startup)> {
 
 fn finish(scene: &mut Equipment, game: &Controller) -> Result<()> {
     let start = Instant::now();
-    while scene.pending.is_some() {
+    while matches!(scene.parts, Parts::Decoding(_)) {
         ensure!(start.elapsed() < Duration::from_secs(10), "Decode timeout");
         scene.tick(game)?;
         thread::yield_now();
@@ -54,7 +54,10 @@ fn embedded_parts_survive_skipped_frames_reconnect_and_device_change() -> Result
     let (mut controls, startup) = demo()?;
     let mut scene = Equipment::new()?;
     finish(&mut scene, &controls.game)?;
-    let library = scene.library.clone().unwrap();
+    let Parts::Ready(library) = &scene.parts else {
+        anyhow::bail!("Decoded library missing");
+    };
+    let library = Arc::clone(library);
     assert!(library.get("pipe_joint").is_some() && library.get("pump").is_some());
     // Simulate renderer version acceptance without a GPU or queue writes.
     let mut ticket = None;
@@ -119,7 +122,8 @@ fn pending_and_failed_loads_never_install() -> Result<()> {
     let error = finish(&mut scene, &game).unwrap_err();
     assert!(format!("{error:#}").contains("Corrupt GLB"));
     scene.tick(&game)?;
-    assert!(scene.pending.is_none() && !scene.installed);
+    assert!(matches!(scene.parts, Parts::Failed));
+    scene.new_device();
     assert!(scene.upload(|_, _| unreachable!())?.is_none());
     Ok(())
 }
@@ -133,7 +137,7 @@ fn failed_handoff_does_not_confirm_installation() -> Result<()> {
         assert!(parts.is_some() && facility.published());
         anyhow::bail!("Installation failed")
     });
-    assert!(result.is_err() && !scene.installed);
+    assert!(result.is_err() && matches!(scene.parts, Parts::Ready(_)));
     let result = scene.upload(|parts, facility| {
         assert!(parts.is_some());
         Ok(EquipmentUploads {
@@ -141,6 +145,14 @@ fn failed_handoff_does_not_confirm_installation() -> Result<()> {
             ..Default::default()
         })
     });
-    assert!(result.is_err() && !scene.installed);
+    assert!(result.is_err() && matches!(scene.parts, Parts::Ready(_)));
+    scene.upload(|parts, facility| {
+        assert!(parts.is_some());
+        Ok(EquipmentUploads {
+            devices: facility.devices().len(),
+            ..Default::default()
+        })
+    })?;
+    assert!(matches!(scene.parts, Parts::Installed(_)));
     Ok(())
 }

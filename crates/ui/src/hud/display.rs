@@ -348,7 +348,7 @@ impl Pass<'_, '_> {
                 {
                     hp.push_str(&self.view.settings.bindings.hint("    K 领食水与绷带"));
                 } else if !self.hud.goals.daylight.seek_shelter(n)
-                    && (self.hud.goals.folded || !self.hud.goals.complete)
+                    && (self.hud.goals.folded || !self.hud.goals.complete())
                 {
                     hp.push_str(&self.view.settings.bindings.hint("    Z 短休"));
                 }
@@ -459,7 +459,7 @@ impl Pass<'_, '_> {
         let mut lines = vec![(heading, PAPER)];
         let goals = &self.hud.goals;
         let narrow = width < 235.;
-        if goals.complete && super::utility::eligible(self.frame) {
+        if goals.complete() && super::utility::eligible(self.frame) {
             let Some(n) = self.needs() else { return lines };
             let busy = self.view.craft_pending || vitals::care_blocker(self.frame).is_some();
             let toggle = if goals.folded {

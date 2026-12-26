@@ -21,8 +21,14 @@ mod tests;
 pub(super) struct Panels {
     items: inventory::State,
     craft: Crafting,
-    queued: bool,
-    early_leave: Option<(Scope, Panel)>,
+    queued: Option<Navigation>,
+}
+
+enum Navigation {
+    // The panel already holds the event-time ticket.
+    Delegated,
+    // A craft panel can be closed before its first layout creates controls.
+    LeaveCraft(Scope, Panel),
 }
 
 #[must_use]
@@ -67,7 +73,7 @@ impl World {
     }
 
     pub(super) fn panel_active(&self) -> bool {
-        owns(self.ui.panel) || self.panels.queued
+        owns(self.ui.panel) || self.panels.queued.is_some()
     }
 
     // set_ui changes scope on navigation. Other changes indicate focus loss, generation change or a session boundary.
@@ -94,8 +100,7 @@ impl Panels {
     pub(super) fn reset(&mut self) {
         self.items.reset();
         self.craft.reset();
-        self.queued = false;
-        self.early_leave = None;
+        self.queued = None;
     }
 }
 
@@ -115,7 +120,7 @@ impl Controls {
             && !ui.blocked
             && !ui.menu.visible()
             && !ui.world.hud.consumes(None)
-            && !ui.world.panels.queued
+            && ui.world.panels.queued.is_none()
             && !ui.world.searching_recipes()
             && !(matches!(
                 ui.world.ui.panel,
@@ -167,11 +172,11 @@ impl Status {
                 Command::StartCommand => Panel::Journal,
                 _ => return None,
             };
-            // Before the first begin after set_ui there are no craft controls. Keep only navigation intent.
-            if !handled {
-                panels.early_leave = Some((scope, next));
-            }
-            panels.queued = true;
+            panels.queued = Some(if handled {
+                Navigation::Delegated
+            } else {
+                Navigation::LeaveCraft(scope, next)
+            });
             return None;
         }
         if let Some(other) = panels.items.intent(panel, intent) {
@@ -184,7 +189,7 @@ impl Status {
         }
         // Tab creates intent after releasing capture. Guard this batch with the new scope to prevent click-through.
         self.world.scope = Some(scope);
-        panels.queued = true;
+        panels.queued = Some(Navigation::Delegated);
         None
     }
 
@@ -227,10 +232,10 @@ impl Status {
         let panel = self.world.ui.panel;
         let sound = self.file.values.ui_sound;
         let panels = &mut self.world.panels;
-        let queued = std::mem::take(&mut panels.queued);
+        let queued = panels.queued.take();
         let available = !self.world.hud.consumes(None);
-        let early = panels.early_leave.take();
-        let mut items = (available && (inventory::owns(panel) || queued && panel == Panel::None))
+        let mut items = (available
+            && (inventory::owns(panel) || queued.is_some() && panel == Panel::None))
             .then(|| panels.items.begin(game, panel, &mut raw, sound));
         let mut craft = (available && panel == Panel::Craft).then(|| {
             panels.craft.begin_with_tutorial(
@@ -348,14 +353,18 @@ impl Status {
                 );
             }
         } else if let Some(mut result) = craft.filter(|r| accept && r.scope == frame.scope) {
+            let early = match queued {
+                Some(Navigation::LeaveCraft(scope, next)) if scope == result.scope => Some(next),
+                _ => None,
+            };
             if result.error.is_some() {
                 self.warn(
                     "Craft action is stale",
                     "制作操作已失效，请重新核对。".into(),
                 );
-            } else if let Some((scope, next)) = early.filter(|(s, _)| *s == result.scope) {
+            } else if let Some(next) = early {
                 if next == Panel::Journal {
-                    result.slash = Some(scope);
+                    result.slash = Some(result.scope);
                 } else {
                     result.ui = Some(Ui {
                         panel: next,

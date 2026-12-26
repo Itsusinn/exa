@@ -1,6 +1,8 @@
-//! Registered only once Session tracks explicit inspection. The earlier
-//! Board/Leave reproductions must also compile against the original entry.
 use super::*;
+
+fn selection(w: &VoxelWorld) -> Selection {
+    w.players[&1].actions.garage.selection
+}
 
 fn count(w: &VoxelWorld, part: VehiclePart) -> u32 {
     w.players[&1]
@@ -19,8 +21,7 @@ fn recovering_inspected_frame_revokes_selection_and_returns_it_once() {
     let pose = VehiclePose::new(PARK, 0.).unwrap();
     let id = w.frontier.fleet.create(pose, &w.terrain, &[DOOR]).unwrap();
     inspect(&mut w, 1);
-    assert_eq!(w.players[&1].actions.garage.selected, Some(id));
-    assert!(w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Inspected(id));
     let before = w.players[&1].character.inventory.revision;
     assert_eq!(count(&w, VehiclePart::Frame), 0);
     let req = operation(&w, target(&w), VehicleOperation::RecoverFrame);
@@ -40,7 +41,7 @@ fn recovering_inspected_frame_revokes_selection_and_returns_it_once() {
     assert_eq!(count(&w, VehiclePart::Frame), 1);
     let returned = p.character.inventory.clone();
     // Read the post-commit state directly, before any cargo refresh or replay.
-    let selection = (p.actions.garage.selected, p.actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Closed);
     let deadline = p.actions.edit_after;
     w.tick = deadline;
     w.vehicle_command(1, req);
@@ -49,7 +50,7 @@ fn recovering_inspected_frame_revokes_selection_and_returns_it_once() {
     assert_eq!(count(&w, VehiclePart::Frame), 1);
     assert_eq!(w.players[&1].actions.edit_after, deadline);
     assert!(!w.take_survival_dirty());
-    assert_eq!(selection, (None, false));
+    assert_eq!(selection(&w), Selection::Closed);
 }
 
 #[test]
@@ -58,7 +59,7 @@ fn same_car_keeps_inspection_through_rejection_and_committed_service() {
     inspect(&mut w, 1);
     let denied = operation(&w, target(&w), VehicleOperation::RecoverFrame);
     reject(&mut w, denied);
-    assert!(w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Inspected(car(&w).id));
     let old = target(&w);
     let req = operation(
         &w,
@@ -73,26 +74,24 @@ fn same_car_keeps_inspection_through_rejection_and_committed_service() {
     assert_eq!(reply.revision, Some(old.revision + 1));
     assert_eq!(car(&w).assembly.durability(VehicleSlot::CargoBox), None);
     assert_eq!(count(&w, VehiclePart::CargoBox), 1);
-    assert_eq!(w.players[&1].actions.garage.selected, Some(car(&w).id));
-    assert!(w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Inspected(car(&w).id));
     w.tick += 6;
     let enter = board(&w);
     switch(&mut w, enter);
-    assert!(!w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Closed);
 }
 
 #[test]
 fn placing_and_finishing_a_second_vehicle_requires_fresh_inspection() {
     let (mut w, _rx) = world();
     inspect(&mut w, 1);
-    assert!(w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Inspected(car(&w).id));
     let first = target(&w);
     w.players.get_mut(&1).unwrap().character.body.position = [41.5, 7., 33.5];
     let reply = place_frame(&mut w, [41, 6, 30]);
     let second = VehicleId::new(2).unwrap();
     assert_eq!((reply.id, reply.revision), (Some(second.get()), Some(1)));
-    assert_eq!(w.players[&1].actions.garage.selected, Some(second));
-    assert!(!w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Maintenance(second));
     for (mount, source) in MOUNTS {
         w.tick += 6;
         let current = w.vehicle_cargo(1).unwrap().target;
@@ -102,7 +101,7 @@ fn placing_and_finishing_a_second_vehicle_requires_fresh_inspection() {
         let reply = w.vehicle_result(1).unwrap();
         assert!(reply.success && reply.valid(), "{reply:?}");
         assert_eq!(reply.revision, Some(current.revision + 1));
-        assert!(!w.players[&1].actions.garage.inspected);
+        assert_eq!(selection(&w), Selection::Maintenance(second));
     }
     w.tick += 6;
     w.players.get_mut(&1).unwrap().character.body.position = [41.5, 7., 32.2];
@@ -110,11 +109,10 @@ fn placing_and_finishing_a_second_vehicle_requires_fresh_inspection() {
     let action = VehicleAction::Board { target: current };
     let denied = request(&w, 1, action);
     reject(&mut w, denied);
-    assert_eq!(w.players[&1].actions.garage.selected, Some(second));
-    assert!(!w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Maintenance(second));
     let look = request(&w, 1, VehicleAction::Inspect { id: second.get() });
     w.vehicle_command(1, look);
-    assert!(w.players[&1].actions.garage.inspected);
+    assert_eq!(selection(&w), Selection::Inspected(second));
     let enter = request(&w, 1, action);
     w.vehicle_command(1, enter);
     let reply = w.vehicle_result(1).unwrap();

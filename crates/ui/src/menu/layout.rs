@@ -177,7 +177,6 @@ impl Menu {
                         nav,
                         &mut self.settings.bindings,
                         &mut self.listening,
-                        &mut self.binding_notice,
                     );
                 } else {
                     nav.preferences(ui, &mut self.settings);

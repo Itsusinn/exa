@@ -1,5 +1,6 @@
 use super::{Action, CommandError, Panel, Subject, Tab, Ticket};
-use egui::{Event, PointerButton, RawInput, Rect};
+use crate::activation::{Activation, Policy};
+use egui::{Event, RawInput, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Control {
@@ -18,10 +19,7 @@ pub(super) struct Controls {
     pub offsets: [f32; 2],
     subject: Option<(Subject, Tab)>,
     page: Option<u64>,
-    held: Option<Control>,
-    queued: Option<Control>,
-    released: bool,
-    conflict: bool,
+    activation: Activation<Control>,
 }
 
 #[derive(Default)]
@@ -37,13 +35,14 @@ impl Controls {
         if let Some(next) = crate::focus::next(stops, self.focus.as_ref(), backwards) {
             self.focus = Some(*next);
             self.reveal = true;
-            self.conflict |= self.queued.is_some();
+            if matches!(self.activation, Activation::Queued(_)) {
+                self.activation = Activation::Conflict;
+            }
         }
     }
 
     pub fn activate(&mut self) {
         // Enter cannot activate previous focus while the pointer holds a different control.
-        self.conflict |= self.held.is_some();
         // Show new focus before confirmation. Scroll hidden controls back into view first.
         if self.reveal
             || !self
@@ -52,9 +51,11 @@ impl Controls {
                 .any(|h| Some(h.0) == self.focus && h.1.height() >= 18.)
         {
             self.reveal = true;
-        } else if !matches!(self.focus, Some(Control::Row(_))) {
-            self.queued = self.focus;
         }
+        let key = self
+            .focus
+            .filter(|key| !self.reveal && !matches!(key, Control::Row(_)));
+        self.activation.confirm(key);
     }
 
     pub fn prepare(&mut self, raw: &mut RawInput, panel: &Panel) {
@@ -79,26 +80,16 @@ impl Controls {
         }
         raw.events.retain(|event| match event {
             Event::Key { .. } | Event::Text(_) | Event::Ime(_) => false,
-            Event::PointerButton {
-                button: PointerButton::Primary,
-                pos,
-                pressed,
-                ..
-            } => {
-                self.conflict |= self.queued.is_some() || self.reveal;
-                if *pressed {
-                    self.conflict |= self.released;
-                    self.held = self.hits.iter().find(|h| h.1.contains(*pos)).map(|h| h.0);
-                } else {
-                    self.released = true;
-                }
+            _ => {
+                self.activation.pointer(
+                    event,
+                    &self.hits,
+                    Policy::Exclusive {
+                        revealing: self.reveal,
+                    },
+                );
                 true
             }
-            Event::PointerGone => {
-                self.held = None;
-                true
-            }
-            _ => true,
         });
     }
 
@@ -107,20 +98,9 @@ impl Controls {
         self.hits = draw.hits;
         self.top = [false; 2];
         self.reveal = false;
-        let queued = self.queued.take();
-        let held = self.held;
-        if std::mem::take(&mut self.released) || queued.is_some() {
-            self.held = None;
-        }
-        let exists = |key| self.hits.iter().any(|h| h.0 == key);
-        self.focus = self.focus.filter(|&key| exists(key));
-        self.held = self.held.filter(|&key| exists(key));
-        if std::mem::take(&mut self.conflict) {
-            self.held = None;
-            return Ok(None);
-        }
-        let click = draw.click.filter(|&key| held == Some(key));
-        let Some(key) = queued.or(click) else {
+        let exists = |key: &Control| self.hits.iter().any(|h| &h.0 == key);
+        self.focus = self.focus.filter(exists);
+        let Some(key) = self.activation.finish(draw.click, exists) else {
             return Ok(None);
         };
         if !self.hits.iter().any(|h| h.0 == key && h.1.is_positive()) {

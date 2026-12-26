@@ -40,6 +40,31 @@ impl Destination {
     }
 }
 
+// A ready destination owns its uploads. The first encode seeds the history.
+struct History {
+    destination: Destination,
+    uploads: usize,
+    sample: Option<Sample>,
+}
+
+struct Sample {
+    center: IVec3,
+    frame: u32,
+}
+
+impl History {
+    fn draws(&self) -> Option<IndirectDraws> {
+        let frame = self.sample.as_ref()?.frame;
+        let age = (frame - 1).min(TRANSITION) as f32 / TRANSITION as f32;
+        Some(IndirectDraws {
+            active: true,
+            frame,
+            uploads: self.uploads,
+            blend: 1. - (1. - age).powi(2),
+        })
+    }
+}
+
 pub(super) struct Volume {
     pipeline: w::ComputePipeline,
     params: w::Buffer,
@@ -48,11 +73,8 @@ pub(super) struct Volume {
     integrate: [w::BindGroup; 2],
     receivers: [w::BindGroup; 2],
     cache: cache::Cache,
-    destination: Option<Destination>,
-    ready: bool,
-    center: Option<IVec3>,
+    history: Option<History>,
     read: usize,
-    stats: IndirectDraws,
 }
 
 pub(super) fn texture(device: &w::Device, edge: u32) -> w::TextureView {
@@ -133,11 +155,8 @@ impl Volume {
             integrate,
             receivers,
             cache: cache::Cache::new(),
-            destination: None,
-            ready: false,
-            center: None,
+            history: None,
             read: 0,
-            stats: Default::default(),
         })
     }
 
@@ -149,28 +168,25 @@ impl Volume {
     }
 
     pub fn update(&mut self, queue: &w::Queue, next: Option<Destination>, frame: &Frame) {
-        let reset = self
-            .destination
-            .zip(next)
-            .is_none_or(|(a, b)| !b.follows(a));
-        self.destination = next;
-        if reset {
-            self.ready = false;
-            self.center = None;
-            self.stats = IndirectDraws::default();
-        }
-        if next.is_none() {
+        let Some(destination) = next else {
+            self.history = None;
+            return;
+        };
+        let previous = self
+            .history
+            .take()
+            .filter(|h| destination.follows(h.destination));
+        let cold = previous.is_none();
+        if cold && !frame.destination_ready() {
             return;
         }
-        let cold = !self.ready;
-        if cold {
-            if !frame.destination_ready() {
-                return;
-            }
-            self.ready = true;
-        }
-        self.stats.uploads = self.cache.sync(frame, cold, |offset, bytes| {
+        let uploads = self.cache.sync(frame, cold, |offset, bytes| {
             queue.write_buffer(&self.blocks, offset, bytes)
+        });
+        self.history = Some(History {
+            destination,
+            uploads,
+            sample: previous.and_then(|h| h.sample),
         });
     }
 
@@ -181,12 +197,14 @@ impl Volume {
         eye: Vec3,
         light: &[f32; 12],
     ) {
-        if !self.ready {
+        let Some(history) = &mut self.history else {
             return;
-        }
+        };
         let center = eye.floor().as_ivec3();
-        let shift = center - self.center.unwrap_or(center);
-        let frame = self.stats.frame;
+        let (shift, frame) = match &history.sample {
+            None => (IVec3::ZERO, 0),
+            Some(sample) => (center - sample.center, sample.frame),
+        };
         let mut params = [0.; 20];
         params[..3].copy_from_slice(&center.as_vec3().to_array());
         params[3] = (frame % 16) as f32;
@@ -202,11 +220,11 @@ impl Volume {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.integrate[output], &[]);
         pass.dispatch_workgroups(EDGE / 4, EDGE / 4, EDGE / 4);
-        self.center = Some(center);
+        history.sample = Some(Sample {
+            center,
+            frame: frame.saturating_add(1),
+        });
         self.read = output;
-        self.stats.active = true;
-        self.stats.blend = 1. - (1. - frame.min(TRANSITION) as f32 / TRANSITION as f32).powi(2);
-        self.stats.frame = frame.saturating_add(1);
     }
 }
 
@@ -223,22 +241,24 @@ impl Renderer {
     }
 
     pub fn indirect_ready(&self, game: &Controller) -> bool {
-        self.indirect.as_ref().is_some_and(|v| {
-            v.ready
-                && v.destination
-                    .zip(Destination::read(&game.render()))
-                    .is_some_and(|(last, next)| next.follows(last))
-        })
+        self.indirect
+            .as_ref()
+            .and_then(|v| v.history.as_ref())
+            .is_some_and(|h| {
+                Destination::read(&game.render()).is_some_and(|next| next.follows(h.destination))
+            })
     }
 
     pub(super) fn diffuse(&self, world: bool) -> (IndirectDraws, &w::BindGroup) {
-        match self
+        if let Some(v) = self
             .indirect
             .as_ref()
-            .filter(|v| world && v.stats.active && self.shadows.enabled())
+            .filter(|_| world && self.shadows.enabled())
         {
-            Some(v) => (v.stats, &v.receivers[v.read]),
-            None => (IndirectDraws::default(), &self.shadows.group),
+            if let Some(stats) = v.history.as_ref().and_then(History::draws) {
+                return (stats, &v.receivers[v.read]);
+            }
         }
+        (IndirectDraws::default(), &self.shadows.group)
     }
 }

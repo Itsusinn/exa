@@ -4,24 +4,34 @@ use super::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct FileTicket(Scope);
+pub(super) enum FileOperation {
+    Save,
+    Import,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FileTicket {
+    id: Scope,
+    operation: FileOperation,
+}
 
 pub(super) struct Pending {
     ticket: FileTicket,
-    stamp: Stamp,
-    save: bool,
-    // Include local edits that produced no controller action. Reverting text cannot revive a click.
-    pub edited: bool,
+    stamp: Option<Stamp>,
 }
 
 impl Pending {
+    // Even local changes that never reach the controller invalidate the reply.
+    // Keep the ticket until delivery so editing back cannot revive an import.
+    pub fn invalidate(&mut self) {
+        self.stamp = None;
+    }
+
     pub fn progress(&self) -> &'static str {
-        if self.save {
-            "正在保存点击时的设计…"
-        } else if self.edited {
-            "输入已变化，本次读取不会覆盖草稿。"
-        } else {
-            "正在导入设计…"
+        match self.ticket.operation {
+            FileOperation::Save => "正在保存点击时的设计…",
+            FileOperation::Import if self.stamp.is_none() => "输入已变化，本次读取不会覆盖草稿。",
+            FileOperation::Import => "正在导入设计…",
         }
     }
 }
@@ -30,7 +40,6 @@ impl Pending {
 pub struct FileTask {
     file: design::DesignFile,
     ticket: FileTicket,
-    save: bool,
 }
 
 #[must_use]
@@ -52,26 +61,25 @@ impl Designer {
         &mut self,
         view: &Design<'_>,
         paths: &Paths,
-        op: Operation,
+        operation: FileOperation,
     ) -> Result<FileTask, Error> {
         let stamp = self.stamp.ok_or(Error::Command(CommandError::Stale))?;
         if self.pending.is_some() || !self.complete(view) {
             return Err(Error::Command(CommandError::Unavailable));
         }
-        let ticket = FileTicket(Scope::default());
-        let save = op == Operation::Save;
+        let ticket = FileTicket {
+            id: Scope::default(),
+            operation,
+        };
         self.pending = Some(Pending {
             ticket,
-            stamp,
-            save,
-            edited: false,
+            stamp: Some(stamp),
         });
         self.notice.clear();
         self.controls.disarm();
         Ok(FileTask {
             file: view.file(paths),
             ticket,
-            save,
         })
     }
 }
@@ -86,10 +94,9 @@ impl FileTask {
     pub fn run(self) -> FileReply {
         FileReply {
             ticket: self.ticket,
-            result: if self.save {
-                self.file.save().map(|()| None)
-            } else {
-                self.file.import().map(Some)
+            result: match self.ticket.operation {
+                FileOperation::Save => self.file.save().map(|()| None),
+                FileOperation::Import => self.file.import().map(Some),
             },
         }
     }
@@ -122,11 +129,11 @@ impl FileReply {
             .pending
             .take_if(|p| p.ticket == self.ticket)
             .ok_or_else(stale)?;
+        let stamp = pending.stamp.ok_or_else(stale)?;
         let view = game.design().ok_or_else(stale)?;
-        if pending.edited
-            || page.stamp != Some(pending.stamp)
-            || game.frame().scope != pending.stamp.scope
-            || view.revision() != pending.stamp.revision
+        if page.stamp != Some(stamp)
+            || game.frame().scope != stamp.scope
+            || view.revision() != stamp.revision
             || page.target != paths.column_design
             || !page.complete(&view)
         {
@@ -139,10 +146,9 @@ impl FileReply {
                 Ok(())
             }
             Err(error) => {
-                let what = if pending.save {
-                    "保存失败，原文件保留"
-                } else {
-                    "导入失败，原草稿保留"
+                let what = match self.ticket.operation {
+                    FileOperation::Save => "保存失败，原文件保留",
+                    FileOperation::Import => "导入失败，原草稿保留",
                 };
                 page.notice = format!("{what}。{error}");
                 Err(Error::File(error))

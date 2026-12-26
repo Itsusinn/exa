@@ -24,6 +24,7 @@ mod tests;
 
 use controls::{Button, Controls, Drawing};
 use fields::Fields;
+use file::FileOperation;
 pub use file::{FileReply, FileTask, FileTicket};
 
 struct Available {
@@ -84,13 +85,27 @@ pub struct Request {
     frame: u64,
     draft: ColumnDesign,
     path: PathBuf,
-    operation: Operation,
-    action: Option<design::Action>,
+    submission: Submission,
+}
+
+enum Submission {
+    Edit(design::Action),
+    Calculate(design::Action),
+    Cancel(design::Action),
+    Apply(design::Action),
+    File(FileOperation),
 }
 
 impl Request {
     pub fn operation(&self) -> Operation {
-        self.operation
+        match self.submission {
+            Submission::Edit(_) => Operation::Edit,
+            Submission::Calculate(_) => Operation::Calculate,
+            Submission::Cancel(_) => Operation::Cancel,
+            Submission::Apply(_) => Operation::Apply,
+            Submission::File(FileOperation::Save) => Operation::Save,
+            Submission::File(FileOperation::Import) => Operation::Import,
+        }
     }
 
     /// Call after presentation. Send Some to the background. None indicates completed foreground work.
@@ -112,10 +127,17 @@ impl Request {
         {
             return Err(stale());
         }
-        if matches!(self.operation, Operation::Save | Operation::Import) {
-            return page.start_file(&view, paths, self.operation).map(Some);
-        }
-        page.apply(game, self.operation, self.action.ok_or_else(stale)?)?;
+        let op = self.operation();
+        let action = match self.submission {
+            Submission::File(operation) => {
+                return page.start_file(&view, paths, operation).map(Some)
+            }
+            Submission::Edit(a)
+            | Submission::Calculate(a)
+            | Submission::Cancel(a)
+            | Submission::Apply(a) => a,
+        };
+        page.apply(game, op, action)?;
         Ok(None)
     }
 }
@@ -305,7 +327,7 @@ impl Pass<'_> {
         let button = page.controls.finish(draw);
         if edited || matches!(button, Some(Button::Step(..))) {
             if let Some(pending) = &mut page.pending {
-                pending.edited = true;
+                pending.invalidate();
             }
         }
         if button.is_some() {
@@ -334,32 +356,35 @@ impl Pass<'_> {
             _ => {}
         }
         let value = fields.read(draft);
-        let (operation, action) = match button {
-            Some(Button::Cancel) => (Operation::Cancel, view.cancel()),
-            Some(Button::Import) if value.is_some() => (Operation::Import, None),
+        let submission = match button {
+            Some(Button::Cancel) => view.cancel().map(Submission::Cancel),
+            Some(Button::Import) if value.is_some() => {
+                Some(Submission::File(FileOperation::Import))
+            }
             _ if (edited || matches!(button, Some(Button::Step(..))))
                 && value.as_ref().is_some_and(|v| v != draft) =>
             {
                 ctx.request_repaint();
-                (Operation::Edit, value.and_then(|d| view.edit(d)))
+                value.and_then(|d| view.edit(d)).map(Submission::Edit)
             }
-            Some(Button::Calculate) if value.is_some() => (Operation::Calculate, view.calculate()),
-            Some(Button::Save) if value.is_some() => (Operation::Save, None),
-            Some(Button::Apply) if value.is_some() => (Operation::Apply, self.apply),
+            Some(Button::Calculate) if value.is_some() => {
+                view.calculate().map(Submission::Calculate)
+            }
+            Some(Button::Save) if value.is_some() => Some(Submission::File(FileOperation::Save)),
+            Some(Button::Apply) if value.is_some() => self.apply.map(Submission::Apply),
             _ => return out,
         };
-        if action.is_none() && !matches!(operation, Operation::Import | Operation::Save) {
+        let Some(submission) = submission else {
             out.error = Some(CommandError::Unavailable);
             out.cue = None;
             return out;
-        }
+        };
         out.request = page.stamp.map(|stamp| Request {
             stamp,
             frame: page.frame,
             draft: draft.clone(),
             path: page.target.clone(),
-            operation,
-            action,
+            submission,
         });
         out
     }

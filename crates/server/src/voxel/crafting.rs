@@ -11,18 +11,22 @@ pub(super) struct Action {
     generation: u32,
     revision: u64,
     recipe_id: String,
-    target_slot: Option<u8>,
-    target: Option<InventoryEntry>,
+    // Repair and dismantling bind the slot and exact item together.
+    target: Option<(u8, InventoryEntry)>,
     remaining_ticks: u16,
     preview: PracticePreview,
 }
 
 impl Action {
+    fn target_slot(&self) -> Option<u8> {
+        self.target.as_ref().map(|(slot, _)| *slot)
+    }
+
     fn view(&self) -> CraftActionView {
         CraftActionView {
             action_id: self.id,
             recipe_id: self.recipe_id.clone(),
-            target_slot: self.target_slot,
+            target_slot: self.target_slot(),
             total_ticks: self.preview.duration_ticks,
             remaining_ticks: self.remaining_ticks,
         }
@@ -31,8 +35,13 @@ impl Action {
     fn matches(&self, character: &player::Character) -> bool {
         character.life.generation == self.generation
             && character.inventory.revision == self.revision
-            && self.target_slot.is_none_or(|slot| {
-                character.inventory.slots.get(usize::from(slot)) == Some(&self.target)
+            && self.target.as_ref().is_none_or(|(slot, item)| {
+                character
+                    .inventory
+                    .slots
+                    .get(usize::from(*slot))
+                    .and_then(Option::as_ref)
+                    == Some(item)
             })
     }
 }

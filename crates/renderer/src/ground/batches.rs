@@ -57,10 +57,6 @@ impl Groups {
         self.order.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
-    }
-
     pub fn batches(&self) -> impl Iterator<Item = &Batch> {
         self.batches.iter().filter(|b| !b.instances.is_empty())
     }

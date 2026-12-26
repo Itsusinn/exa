@@ -10,7 +10,7 @@ use std::path::Path;
 fn edges(r: &mut Renderer, out: &Path, reader: &probe::Reader) -> Result<()> {
     const SIZE: [u32; 2] = [256, 128];
     r.set_fxaa(Some(SIZE))?;
-    let aa = r.fxaa.as_ref().unwrap();
+    let aa = r.aa.fxaa().unwrap();
     let shader = r.device.create_shader_module(w::ShaderModuleDescriptor {
         label: Some("edge pattern"),
         source: w::ShaderSource::Wgsl(
@@ -147,10 +147,10 @@ fn edges_and_roaming() -> Result<()> {
     const PLANE: usize = 1024 * 640 * 4;
     let off = shot(&mut r, "off", SIZE)?;
     edges(&mut r, &out, &reader)?;
-    let before = r.fxaa.as_ref().unwrap().pipeline.clone();
+    let before = r.aa.fxaa().unwrap().pipeline.clone();
     ensure!(r.set_fxaa(Some([0, 1])).is_err());
     r.set_fxaa(Some(SIZE))?;
-    ensure!(r.fxaa.as_ref().unwrap().pipeline == before);
+    ensure!(r.aa.fxaa().unwrap().pipeline == before);
     let on = shot(&mut r, "on", SIZE)?;
     ensure!(off[PLANE..] == on[PLANE..]);
     let delta = off[..PLANE]
@@ -162,18 +162,18 @@ fn edges_and_roaming() -> Result<()> {
         .count();
     eprintln!("Changed pixels above five levels: {delta}");
     ensure!((1000..PLANE / 8).contains(&delta));
-    let original = r.fxaa.as_ref().unwrap().source.clone();
+    let original = r.aa.fxaa().unwrap().source.clone();
     r.set_fxaa(Some(SIZE))?;
-    ensure!(r.fxaa.as_ref().unwrap().source == original);
+    ensure!(r.aa.fxaa().unwrap().source == original);
     ensure!(shot(&mut r, "repeat", SIZE)? == on);
     r.set_fxaa(Some([640, 399]))?;
-    ensure!(r.fxaa.as_ref().unwrap().source != original);
+    ensure!(r.aa.fxaa().unwrap().source != original);
     shot(&mut r, "small", [640, 399])?;
     r.set_fxaa(None)?;
-    ensure!(r.fxaa.is_none() && shot(&mut r, "restored", SIZE)? == off);
+    ensure!(r.aa.fxaa().is_none() && shot(&mut r, "restored", SIZE)? == off);
     r.set_fxaa(Some(SIZE))?;
     let _ = game.disconnect();
     r.reset(&mut game);
-    ensure!(r.fxaa.is_none());
+    ensure!(r.aa.fxaa().is_none());
     r.faults.check()
 }

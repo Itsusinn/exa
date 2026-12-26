@@ -1,5 +1,5 @@
 //! Borrow for this frame. Retain drawn Action and Drag values without selecting slots again on submission.
-use super::{CommandError, Flow, Host, Scope};
+use super::{CommandError, Host, Scope};
 use crate::input::{self, Panel, View};
 use exa_client_session::session::Session;
 use exa_protocol::{
@@ -25,34 +25,54 @@ pub enum Chest {
     Open(Position),
 }
 
-struct Access {
-    chest: Chest,
-    since: Instant,
-    tick: Option<u64>,
+/// A preview and an interactive chest share one ordered server subscription.
+#[derive(Default)]
+enum Access {
+    #[default]
+    Closed,
+    Preview(preview::Watch),
+    Waiting {
+        position: Position,
+        since: Instant,
+        tick: Option<u64>,
+    },
+    Open(Position),
 }
 
 impl Access {
+    fn chest(&self) -> Option<Chest> {
+        match *self {
+            Self::Waiting { position, .. } => Some(Chest::Waiting(position)),
+            Self::Open(position) => Some(Chest::Open(position)),
+            Self::Closed | Self::Preview(_) => None,
+        }
+    }
+
     // Wait for a new authoritative publication even when reopening at the same position. Measure timeouts independently of simulation and window deltas.
     fn update(&mut self, position: Option<Position>, tick: Option<u64>, now: Instant) -> bool {
-        match self.chest {
-            Chest::Waiting(p) => {
-                if now.duration_since(self.since) > Duration::from_secs(3) {
+        match *self {
+            Self::Waiting {
+                position: p,
+                since,
+                tick: opened_at,
+            } => {
+                if now.duration_since(since) > Duration::from_secs(3) {
                     return false;
                 }
-                if position == Some(p) && tick > self.tick {
-                    self.chest = Chest::Open(p);
+                if position == Some(p) && tick > opened_at {
+                    *self = Self::Open(p);
                 }
                 true
             }
-            Chest::Open(p) => position == Some(p),
+            Self::Open(p) => position == Some(p),
+            Self::Closed | Self::Preview(_) => true,
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct State {
-    access: Option<Access>,
-    watch: Option<preview::Watch>,
+    access: Access,
     held: Option<Drag>,
     cursor: Option<Slot>,
     part: usize,
@@ -124,7 +144,7 @@ impl<'a> Inventory<'a> {
     }
 
     pub fn chest(&self) -> Option<Chest> {
-        self.state.access.as_ref().map(|a| a.chest)
+        self.state.access.chest()
     }
 
     pub fn container(&self) -> Option<&'a ContainerSnapshot> {
@@ -221,11 +241,7 @@ impl<'a> Inventory<'a> {
 impl Host {
     /// Use the camera orientation at event time even before the next simulation step.
     pub fn inventory(&self, view: View) -> Option<Inventory<'_>> {
-        (self.flow == Flow::World
-            && self.session.connected()
-            && !self.session.model.dead()
-            && !self.seat_pending())
-        .then(|| self.items(view))
+        (self.accepts_commands() && !self.session.model.dead()).then(|| self.items(view))
     }
 
     fn items(&self, view: View) -> Inventory<'_> {
@@ -238,7 +254,8 @@ impl Host {
     }
 
     pub(crate) fn close_container(&mut self) {
-        if self.inventory.access.take().is_some() {
+        if self.inventory.access.chest().is_some() {
+            self.inventory.access = Access::Closed;
             self.inventory.clear();
             self.session.container(ContainerCommand::Close);
         }
@@ -246,14 +263,14 @@ impl Host {
 
     pub(super) fn refresh_inventory(&mut self) {
         let model = &self.session.model;
-        if self.inventory.access.as_mut().is_some_and(|a| {
-            self.session.container_denied()
-                || !a.update(
+        if self.inventory.access.chest().is_some()
+            && (self.session.container_denied()
+                || !self.inventory.access.update(
                     model.container.as_ref().map(|c| c.position),
                     model.online().and_then(|s| s.tick()),
                     Instant::now(),
-                )
-        }) {
+                ))
+        {
             self.close_container();
         }
         if self
@@ -295,7 +312,7 @@ impl Host {
                 self.session.send_needs(request)?;
             }
             Operation::Open(view, position) => {
-                if self.inventory.access.is_some()
+                if !matches!(self.inventory.access, Access::Closed)
                     || self.items(view).target() != Some(Target::Container(position))
                 {
                     return Err(Stale);
@@ -303,11 +320,11 @@ impl Host {
                 self.session
                     .send_container(ContainerCommand::Open { position })
                     .map_err(NotSent)?;
-                self.inventory.access = Some(Access {
-                    chest: Chest::Waiting(position),
+                self.inventory.access = Access::Waiting {
+                    position,
                     since: Instant::now(),
                     tick: self.session.model.online().and_then(|s| s.tick()),
-                });
+                };
                 self.inventory.clear();
             }
             Operation::Close => self.close_container(),

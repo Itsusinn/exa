@@ -2,7 +2,8 @@
 //! their exact destinations and can be discarded without publishing a frame.
 use super::{
     dialogue, driving, ground, inputs, transfer, Client3d, Effects, Error, FrontierSnapshot,
-    GameMode, GroundUpdate, Online, PreparedScene, PrivateSnapshot, Published, Snapshot3d, Streams,
+    GameMode, GroundUpdate, Online, PreparedScene, PrivateSnapshot, Published, Reception,
+    Snapshot3d, Streams,
 };
 use exa_protocol::{ItemRegistry, HOTBAR_SLOTS, INVENTORY_SLOTS};
 
@@ -17,7 +18,7 @@ impl Client3d {
         let items = self.item_registry.as_ref().ok_or(Error::Login)?;
         let mode = self.validate_snapshot(state, &mut world, &frontier)?;
         let tick = frontier.tick;
-        let calendar = (mode, frontier.clock);
+        let clock = frontier.clock;
         let life_changed =
             self.survival.as_ref().map(|s| s.life) != world.survival.as_ref().map(|s| s.life);
         let state = self.online.as_deref_mut().ok_or(Error::NoWelcome)?;
@@ -33,8 +34,8 @@ impl Client3d {
         }
         let dialogue = frame.adopt();
         let ground_changed = state.ground.changed_at() == Some(tick);
-        state.login_clock = Some(calendar);
-        self.calendar = Some(calendar);
+        state.reception = Reception::Streaming(mode, clock);
+        self.calendar = Some((mode, clock));
         if life_changed && self.ready {
             self.spawn_rotation = [0.0, -0.1];
         }
@@ -54,9 +55,8 @@ impl Client3d {
         world: &mut Snapshot3d,
         frontier: &FrontierSnapshot,
     ) -> Result<GameMode, Error> {
-        let (mode, floor) = state.login_clock.ok_or(Error::Login)?;
+        let (mode, floor) = state.reception.frame_floor()?;
         if self.player_id != state.source.player_id
-            || !state.catalog_received
             || self.calendar.is_none_or(|(current, _)| current != mode)
         {
             return Err(Error::Login);
@@ -152,7 +152,6 @@ impl Online {
                 scene,
                 notices: frontier.notices,
                 prediction,
-                pause: None,
             },
             streams,
             ground,

@@ -78,6 +78,40 @@ fn welcome_requires_own_catalog_mode_and_source_even_when_player_id_repeats() {
 }
 
 #[test]
+fn only_one_item_catalog_can_follow_the_first_clock_and_sync_keeps_its_floor() {
+    let items = || ServerMessage::ItemCatalog(exa_item_catalog::registry().unwrap().clone());
+    let mut c = Client3d::default();
+    c.begin_online(SOURCE, ME, VIEW).unwrap();
+    assert_eq!(c.receive_aux(SOURCE, items()), Err(Error::Login));
+    assert!(c.item_registry.is_none());
+    login(&mut c, SOURCE + 1, Sandbox);
+    assert_eq!(c.receive_aux(SOURCE + 1, items()), Err(Error::Login));
+    assert!(c.online().unwrap().failed());
+
+    let mut c = Client3d::default();
+    c.begin_online(SOURCE, ME, VIEW).unwrap();
+    let mut clock = WorldClock::default();
+    for _ in 0..2 {
+        c.receive_aux(
+            SOURCE,
+            ServerMessage::ClockSync {
+                mode: Sandbox,
+                clock,
+            },
+        )
+        .unwrap();
+        clock.advance_tick();
+    }
+    c.receive_aux(SOURCE, items()).unwrap();
+    assert_eq!(c.calendar, Some((Sandbox, WorldClock::default())));
+    assert_eq!(
+        Packet::new(2, 0).sandbox().deliver(&mut c),
+        Err(Error::Clock)
+    );
+    assert_eq!(c.online().unwrap().tick(), None);
+}
+
+#[test]
 fn retired_source_cannot_confirm_identical_board_or_input_after_reconnect() {
     let mut c = client(Survival);
     let first = Packet::new(40, 0).selected();

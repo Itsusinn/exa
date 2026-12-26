@@ -66,7 +66,7 @@ impl Actors {
         self.hand.model.map(|m| m.key)
     }
     pub fn gesture(&self) -> Option<Gesture> {
-        self.hand.motion.action
+        self.hand.motion.action()
     }
 }
 

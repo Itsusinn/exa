@@ -15,9 +15,15 @@ mod tests;
 
 pub struct Equipment {
     facility: Facility,
-    pending: Option<Receiver<Result<Library>>>,
-    library: Option<Arc<Library>>,
-    installed: bool,
+    parts: Parts,
+}
+
+// Decoding is per application. Installation is per device.
+enum Parts {
+    Decoding(Receiver<Result<Library>>),
+    Ready(Arc<Library>),
+    Installed(Arc<Library>),
+    Failed,
 }
 
 impl Equipment {
@@ -36,30 +42,30 @@ impl Equipment {
             .context("Could not start industrial component decoder thread")?;
         Ok(Self {
             facility: Facility::default(),
-            pending: Some(receive),
-            library: None,
-            installed: false,
+            parts: Parts::Decoding(receive),
         })
     }
 
     pub fn new_device(&mut self) {
-        self.installed = false;
+        if let Parts::Installed(library) = &self.parts {
+            self.parts = Parts::Ready(Arc::clone(library));
+        }
     }
 
     pub fn tick(&mut self, game: &Controller) -> Result<()> {
         self.facility
             .update(game)
             .context("Industrial scene synchronization failed")?;
-        if let Some(job) = &self.pending {
+        if let Parts::Decoding(job) = &self.parts {
             let result = match job.try_recv() {
                 Err(TryRecvError::Empty) => return Ok(()),
                 result => result,
             };
-            self.pending = None;
+            self.parts = Parts::Failed;
             let library = result
                 .context("Industrial component decoder thread exited early")?
                 .context("Failed to decode embedded industrial components")?;
-            self.library = Some(Arc::new(library));
+            self.parts = Parts::Ready(Arc::new(library));
         }
         Ok(())
     }
@@ -69,22 +75,22 @@ impl Equipment {
         &mut self,
         update: impl FnOnce(Option<Arc<Library>>, &Facility) -> Result<EquipmentUploads>,
     ) -> Result<Option<EquipmentUploads>> {
-        let Some(library) = &self.library else {
-            return Ok(None);
+        let install = match &self.parts {
+            Parts::Decoding(_) | Parts::Failed => return Ok(None),
+            Parts::Ready(library) => Some(Arc::clone(library)),
+            Parts::Installed(_) => None,
         };
-        let install = !self.installed;
-        let work = update(install.then(|| library.clone()), &self.facility)
-            .context("Industrial scene handoff failed")?;
+        let work = update(install, &self.facility).context("Industrial scene handoff failed")?;
         ensure!(
             work.devices == self.facility.devices().len(),
             "Industrial device count differs from current publication"
         );
-        if install {
+        if let Parts::Ready(library) = &self.parts {
             eprintln!(
                 "Installed {} industrial components",
                 library.components.len()
             );
-            self.installed = true;
+            self.parts = Parts::Installed(Arc::clone(library));
         }
         Ok(Some(work))
     }

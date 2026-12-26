@@ -549,15 +549,24 @@ fn slash_ime_and_enter_emit_one_scoped_request_even_on_relayout() {
     let mut d = Driver::new();
     d.open(Open::Slash);
     assert_eq!(d.hud.journal.draft, "/");
+    let preedit = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    assert!(d.send(vec![preedit("qu")]).request.is_none());
+    assert!(!d.hud.journal.valid());
+    let mut dismissed = vec![preedit("")];
+    dismissed.extend(key(Key::Enter));
+    assert!(d.send(dismissed).request.is_none());
+    assert!(d.hud.journal.valid());
     let mut events = key(Key::W);
     events.extend(key(Key::Num3));
     events.push(Event::Text("wasd3".into()));
-    events.push(Event::Ime(ImeEvent::Preedit {
-        text: "pin".into(),
-        active_range_chars: None,
-    }));
+    events.push(preedit("pin"));
     assert!(d.send(events).request.is_none());
-    assert!(d.hud.journal.composing);
+    assert!(!d.hud.journal.valid(), "Preedit allowed submission");
     let mut commit = vec![Event::Ime(ImeEvent::Commit("林间".into()))];
     commit.extend(key(Key::Enter));
     assert!(d.send(commit).request.is_none());
@@ -578,7 +587,10 @@ fn slash_ime_and_enter_emit_one_scoped_request_even_on_relayout() {
     );
     assert!(d.hud.journal.draft.is_empty());
     assert!(d.world.log.is_empty());
-    assert!(!d.hud.notice.contains("成功"), "Premature success notice");
+    assert!(
+        !d.hud.notice.text(d.time).unwrap().contains("成功"),
+        "Premature success notice"
+    );
     assert_eq!(d.send(key(Key::Enter)).cue, None);
     let _ = d.game.focus(false);
     assert_eq!(
@@ -702,7 +714,7 @@ fn utf8_limit_blur_and_reconnect_discard_private_input() {
     let _ = d.send(vec![Event::Text("私密".into())]);
     d.generation += 1;
     assert!(d.send(key(Key::Enter)).request.is_none());
-    assert!(!d.hud.journal.open && d.hud.journal.draft.is_empty());
+    assert!(!d.hud.journal.is_open() && d.hud.journal.draft.is_empty());
     d.open(Open::Journal);
     let _ = d.send(vec![Event::Text("新连接".into())]);
     d.world.player_id += 1;
@@ -738,14 +750,25 @@ fn successor_needs_a_fresh_click_and_an_authoritative_life_change() {
     let req = out.request.unwrap();
     assert!(matches!(req.action, Action::Successor));
     assert!(
-        d.world.dead() && d.hud.notice.contains("等待"),
+        d.world.dead() && d.hud.notice.awaiting(d.time),
         "Dead player missing wait notice"
     );
     assert!(d.click(0).request.is_none());
     d.time += 4.;
+    d.idle();
+    assert!(d
+        .labels
+        .contains("尚未收到确认，可再次点击创建下一代角色。"));
+    assert!(matches!(
+        d.click(0).request.unwrap().action,
+        Action::Successor
+    ));
+    assert!(d.hud.notice.awaiting(d.time));
+    d.time += 4.;
     d.world.container_error = "出生点暂时被占用，请稍后重试。".into();
     d.idle();
     assert!(d.labels.contains(&d.world.container_error));
+    assert!(!d.labels.contains("尚未收到确认"));
     assert!(d.button(0, true).request.is_none());
     d.world.survival.as_mut().unwrap().life.generation += 1;
     assert!(d.button(0, false).request.is_none());
@@ -758,7 +781,7 @@ fn successor_needs_a_fresh_click_and_an_authoritative_life_change() {
     d.world.hp = 100;
     d.idle();
     assert!(!d.hud.consumes(None));
-    assert!(d.hud.notice.is_empty());
+    assert!(d.hud.notice.text(d.time).is_none());
 }
 
 #[test]

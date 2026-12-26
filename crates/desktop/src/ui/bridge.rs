@@ -117,7 +117,7 @@ impl Controls {
         self.ui.poll_design(&mut self.game, true);
         #[cfg(feature = "mcp")]
         if let Some(layout) = &mut self.ui.automation {
-            layout.presented = true;
+            layout.presented();
         }
         closing
     }

@@ -142,8 +142,13 @@ async fn read_commands(recv: &mut RecvStream, commands: &Commands, id: u32) -> R
 struct Writer {
     live: mpsc::Receiver<ServerMessage>,
     distant: mpsc::Receiver<ServerMessage>,
-    in_snapshot: bool,
+    order: WriteOrder,
     terrain_budget: TerrainBudget,
+}
+
+enum WriteOrder {
+    LiveFirst,
+    UntilWorld,
 }
 
 impl Writer {
@@ -155,7 +160,7 @@ impl Writer {
         Self {
             live,
             distant,
-            in_snapshot: false,
+            order: WriteOrder::LiveFirst,
             terrain_budget,
         }
     }
@@ -163,16 +168,19 @@ impl Writer {
     async fn next(&mut self) -> Option<ServerMessage> {
         // A batch reserves all its live slots at once but fills them one by one.
         // Even a ready distant queue must wait through the matching World3d.
-        let message = tokio::select! {
-            biased;
-            msg = self.live.recv() => msg,
-            msg = self.distant.recv(), if !self.in_snapshot => msg,
+        let message = match self.order {
+            WriteOrder::LiveFirst => tokio::select! {
+                biased;
+                msg = self.live.recv() => msg,
+                msg = self.distant.recv() => msg,
+            },
+            WriteOrder::UntilWorld => self.live.recv().await,
         }?;
         match message {
             ServerMessage::ClockSync { .. } | ServerMessage::GroundPage(_) => {
-                self.in_snapshot = true
+                self.order = WriteOrder::UntilWorld
             }
-            ServerMessage::World3d(_) => self.in_snapshot = false,
+            ServerMessage::World3d(_) => self.order = WriteOrder::LiveFirst,
             _ => {}
         }
         Some(message)

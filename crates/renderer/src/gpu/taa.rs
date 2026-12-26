@@ -1,5 +1,5 @@
 //! Temporal resolve ahead of UI painting. The caller submits each encoded world exactly once.
-use super::{Renderer, WorldView, DEPTH};
+use super::{Antialiasing, Renderer, WorldView, DEPTH};
 use crate::Projection;
 use anyhow::{ensure, Result};
 use exa_client_runtime::{terrain::Network, Scope};
@@ -100,10 +100,12 @@ impl Renderer {
     pub fn set_taa(&mut self, depth: Option<&w::TextureView>) -> Result<()> {
         self.faults.check()?;
         let Some(depth) = depth else {
-            self.taa = None;
+            if matches!(self.aa, Antialiasing::Taa(_)) {
+                self.aa = Antialiasing::Off;
+            }
             return Ok(());
         };
-        if self.taa.as_ref().is_some_and(|a| &a.depth == depth) {
+        if matches!(&self.aa, Antialiasing::Taa(a) if &a.depth == depth) {
             return Ok(());
         }
         let tex = depth.texture();
@@ -122,13 +124,11 @@ impl Renderer {
             ),
             "TAA requires an sRGB color target"
         );
-        self.msaa = None;
-        self.fxaa = None;
         let device = &self.device;
         let size = tex.size();
         if let Some(t) = self
-            .taa
-            .as_mut()
+            .aa
+            .taa_mut()
             .filter(|a| a.depth.texture().size() == size)
         {
             t.inputs = t
@@ -138,9 +138,9 @@ impl Renderer {
             t.depth = depth.clone();
             return self.faults.check();
         }
-        let (pipeline, transform) = match self.taa.take() {
-            Some(old) => (old.pipeline, old.transform),
-            None => (
+        let (pipeline, transform) = match std::mem::take(&mut self.aa) {
+            Antialiasing::Taa(old) => (old.pipeline, old.transform),
+            _ => (
                 pipeline(device, self.format),
                 device.create_buffer(&w::BufferDescriptor {
                     label: Some("camera reprojection"),
@@ -175,7 +175,7 @@ impl Renderer {
             .each_ref()
             .map(|prev| binding(device, &pipeline, &transform, &source, depth, prev));
         self.faults.check()?;
-        self.taa = Some(Temporal {
+        self.aa = Antialiasing::Taa(Box::new(Temporal {
             pipeline,
             transform,
             images,
@@ -184,7 +184,7 @@ impl Renderer {
             previous: None,
             read: 0,
             depth: depth.clone(),
-        });
+        }));
         Ok(())
     }
 }

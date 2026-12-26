@@ -34,7 +34,7 @@ impl VoxelWorld {
         let id = request.player_id;
         let p = self.seat_user(id)?;
         let key = access::key(target.id)?;
-        if !p.actions.garage.inspected || p.actions.garage.selected != Some(key) {
+        if p.actions.garage.selection != Selection::Inspected(key) {
             return Err("请先检查这辆车。");
         }
         self.available_for_vehicle(id, p)?;

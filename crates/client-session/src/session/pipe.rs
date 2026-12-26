@@ -5,6 +5,19 @@ mod tests;
 
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipeOperation {
+    Begin,
+    Lay,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PipeRequest {
+    pub id: u64,
+    pub operation: PipeOperation,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PipePlanKey {
     start: PipeAnchor,
@@ -33,11 +46,14 @@ pub(super) enum Route {
 }
 
 impl Route {
-    fn pending(self) -> Option<u64> {
-        match self {
-            Self::Starting(id) | Self::Laying { id, .. } | Self::Cancelling(id) => Some(id),
-            _ => None,
-        }
+    fn pending(self) -> Option<PipeRequest> {
+        let (id, operation) = match self {
+            Self::Starting(id) => (id, PipeOperation::Begin),
+            Self::Laying { id, .. } => (id, PipeOperation::Lay),
+            Self::Cancelling(id) => (id, PipeOperation::Cancel),
+            Self::Off | Self::Selecting | Self::Routing { .. } => return None,
+        };
+        Some(PipeRequest { id, operation })
     }
 
     // The authority can revoke an acknowledged anchor even between clicks.
@@ -52,7 +68,7 @@ impl Route {
         {
             return Some(Self::Off);
         }
-        if self.pending() != Some(id) {
+        if self.pending()?.id != id {
             return None;
         }
         match (self, reply.stage) {
@@ -81,6 +97,10 @@ impl Session {
     }
 
     pub fn pipe_pending(&self) -> Option<u64> {
+        self.pipe_request().map(|request| request.id)
+    }
+
+    pub fn pipe_request(&self) -> Option<PipeRequest> {
         self.route.pending()
     }
 

@@ -32,7 +32,7 @@ impl Designer {
         if content.height() < 530. {
             ui.spacing_mut().item_spacing.y = 4.;
         }
-        let mut draw = Drawing::new(&ui, &self.controls);
+        let mut draw = Drawing::new(&self.controls);
         let mut scroll = ScrollArea::vertical()
             .min_scrolled_height(0.)
             .auto_shrink(false)

@@ -1,6 +1,6 @@
 //! Read-only projection for building and aiming. Session::edit_block decides equipment and block priority.
 //! Project after opening B and retain each button's Action. Preview and specification consume nothing.
-use super::{CommandError, Flow, Host, Scope};
+use super::{CommandError, Host, Scope};
 use crate::input::{Command as Key, Panel, View};
 use exa_client_session::{presentation, session::Session};
 use exa_protocol::{ColumnDesign, Equipment, EquipmentKind as Kind, TankSize};
@@ -148,13 +148,7 @@ impl Host {
     }
 
     fn building_allowed(&self) -> bool {
-        self.flow == Flow::World
-            && self.session.connected()
-            && self.session.model.ready
-            && !self.session.model.dead()
-            && self.session.model.hp > 0
-            && !self.seat_pending()
-            && self.industry.selection_ready(&self.session)
+        self.can_use_tools() && self.industry.selection_ready(&self.session)
     }
 
     pub fn industry(&self, view: View) -> Option<Build<'_>> {

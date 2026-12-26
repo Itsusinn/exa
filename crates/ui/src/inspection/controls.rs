@@ -1,4 +1,5 @@
 use super::{theme, Action};
+use crate::activation::{Activation, Policy};
 use egui::{vec2, Event, Key, PointerButton, RawInput, Rect, Response, Stroke, Ui};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -19,10 +20,7 @@ pub(super) struct Controls<T> {
     height: f32,
     restore_offset: bool,
     pending_cycle: Option<bool>,
-    held: Option<Button<T>>,
-    queued: Option<Button<T>>,
-    released: bool,
-    conflict: bool,
+    activation: Activation<Button<T>>,
 }
 
 impl<T> Default for Controls<T> {
@@ -36,10 +34,7 @@ impl<T> Default for Controls<T> {
             height: 0.,
             restore_offset: false,
             pending_cycle: None,
-            held: None,
-            queued: None,
-            released: false,
-            conflict: false,
+            activation: Activation::Idle,
         }
     }
 }
@@ -60,8 +55,7 @@ impl<T: Clone + PartialEq> Controls<T> {
     }
 
     pub fn rebind(&mut self) {
-        self.held = None;
-        self.queued = None;
+        self.activation = Activation::Idle;
         self.pending_cycle = None;
         self.hits.clear();
     }
@@ -82,7 +76,9 @@ impl<T: Clone + PartialEq> Controls<T> {
             }
             return;
         };
-        self.conflict |= self.queued.is_some() || self.held.is_some();
+        if !matches!(self.activation, Activation::Idle) {
+            self.activation = Activation::Conflict;
+        }
         self.focus = Some(next.clone());
         self.reveal = true;
     }
@@ -92,23 +88,22 @@ impl<T: Clone + PartialEq> Controls<T> {
         let delta = if backwards { -step } else { step };
         self.jump = Some((self.jump.unwrap_or(self.offset) + delta).max(0.));
         self.reveal = false;
-        self.conflict |= self.queued.is_some() || self.held.is_some();
+        if !matches!(self.activation, Activation::Idle) {
+            self.activation = Activation::Conflict;
+        }
     }
 
     pub fn activate(&mut self) {
-        self.conflict |= self.held.is_some();
-        if self.focus.is_none() || self.jump.is_some() || self.reveal {
-            return;
-        }
-        if let Some((key, _)) = self
-            .hits
-            .iter()
-            .find(|(key, rect)| rect.height() >= 18. && Some(key) == self.focus.as_ref())
-        {
-            self.queued = Some(key.clone());
-        } else {
-            self.reveal = true;
-        }
+        let ready = self.focus.is_some() && self.jump.is_none() && !self.reveal;
+        let key = self.focus.as_ref().filter(|key| {
+            ready
+                && self
+                    .hits
+                    .iter()
+                    .any(|(b, rect)| b == *key && rect.height() >= 18.)
+        });
+        self.reveal |= ready && key.is_none();
+        self.activation.confirm(key.cloned());
     }
 
     pub fn prepare(&mut self, raw: &mut RawInput, editing: bool) {
@@ -124,30 +119,16 @@ impl<T: Clone + PartialEq> Controls<T> {
                     )
             }
             Event::Text(_) | Event::Paste(_) | Event::Ime(_) => editing && !self.reveal,
-            Event::PointerGone => {
-                self.held = None;
+            _ => {
+                self.activation.pointer(
+                    e,
+                    &self.hits,
+                    Policy::Exclusive {
+                        revealing: self.reveal,
+                    },
+                );
                 true
             }
-            Event::PointerButton {
-                button: PointerButton::Primary,
-                pressed,
-                pos,
-                ..
-            } => {
-                self.conflict |= self.queued.is_some() || self.reveal;
-                if *pressed {
-                    self.conflict |= self.released;
-                    self.held = self
-                        .hits
-                        .iter()
-                        .find(|h| h.1.contains(*pos))
-                        .map(|h| h.0.clone());
-                } else {
-                    self.released = true;
-                }
-                true
-            }
-            _ => true,
         });
     }
 
@@ -169,19 +150,12 @@ impl<T: Clone + PartialEq> Controls<T> {
                 exists(&old).then_some(old)
             }
         });
-        let mut choice = self.queued.take();
-        if std::mem::take(&mut self.released) {
-            let held = self.held.take();
-            choice = draw.click.filter(|b| Some(b) == held.as_ref());
-        }
-        self.held = self.held.take().filter(exists);
         if let Some(backwards) = self.pending_cycle.take() {
             self.cycle(backwards);
         }
-        if std::mem::take(&mut self.conflict) {
-            self.held = None;
-            return None;
-        }
+        let choice = self
+            .activation
+            .finish(draw.click, |key| self.hits.iter().any(|h| &h.0 == key));
         let key = choice.filter(|b| self.hits.iter().any(|h| &h.0 == b && h.1.is_positive()))?;
         self.focus = Some(key.clone());
         Some(key)

@@ -39,17 +39,18 @@ fn options(settings: &Settings) -> Options<'_> {
 
 #[cfg(feature = "window-check")]
 pub(crate) fn footstep(sound: &Sound, id: u32) -> Option<exa_client_runtime::audio::Footstep> {
-    let playback = sound
-        .playback
-        .as_ref()
-        .expect("Missing virtual audio output");
+    let Output::Virtual(playback) = &sound.output else {
+        panic!("Missing virtual audio output");
+    };
     assert!(playback.memory.is_some());
     playback.mixer.footstep(id)
 }
 
 #[cfg(feature = "window-check")]
 pub(crate) fn peak(sound: &Sound) -> f32 {
-    let p = sound.playback.as_ref().expect("No virtual output");
+    let Output::Virtual(p) = &sound.output else {
+        panic!("No virtual output");
+    };
     assert!(p.memory.is_some());
     assert_eq!(p.writer.len(), ahead(p.rate));
     p.writer.peak()
@@ -58,8 +59,8 @@ pub(crate) fn peak(sound: &Sound) -> f32 {
 pub(crate) fn audible(sound: &mut Sound) -> bool {
     let mut pcm = [1.; 1024];
     sound
-        .playback
-        .as_mut()
+        .output
+        .playback()
         .unwrap()
         .memory
         .as_mut()
@@ -194,7 +195,7 @@ fn controller_world_pause_focus_settings() {
     let revision = p.sample_revision;
     assert!(audible(&mut sound));
     assert_eq!(
-        sound.playback.as_ref().unwrap().mixer.spatial_counts(),
+        sound.output.playback().unwrap().mixer.spatial_counts(),
         (1, 0)
     );
     opts.menu_visible = true;
@@ -258,7 +259,8 @@ fn generation_disconnect_home_click_reentry_and_exit() {
     assert!(audible(&mut sound));
     let _ = game.request_exit();
     sound.present(&game, opts, 0.1, 200);
-    assert!(sound.playback.is_none());
+    sound.recover();
+    assert!(matches!(sound.output, Output::Stopped));
 }
 
 #[test]
@@ -291,11 +293,11 @@ fn unavailable_output_keeps_weather_and_does_not_queue_missed_cues() {
     settings.world_muted = true;
     let opts = options(&settings);
     let mut sound = Sound::new(Mode::Virtual);
-    sound.retry = Instant::now() + Duration::from_secs(30);
+    sound.output = Output::Waiting(Instant::now() + Duration::from_secs(30));
     let revision = sound.present(&game, opts, 0.04, 0).unwrap().sample_revision;
     sound.event(&game.frame(), opts, Some(Cue::Click), 10);
-    assert!(sound.playback.is_none());
-    sound.retry = Instant::now();
+    assert!(matches!(sound.output, Output::Waiting(_)));
+    sound.output = Output::Waiting(Instant::now());
     let p = sound.present(&game, opts, 0.04, 40).unwrap();
     assert_eq!(p.sample_revision, revision);
     assert!(!audible(&mut sound));

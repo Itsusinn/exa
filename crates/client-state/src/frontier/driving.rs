@@ -202,6 +202,10 @@ impl Prediction {
         self.applied
     }
 
+    pub(crate) fn pause(&self) -> Option<Pause> {
+        self.pause
+    }
+
     /// Advance once after successful enqueue. A known stop (including
     /// impact or a broken axle) is a complete tick. Never skip a paused tick.
     pub fn step(&mut self, map: &Grid, input: PlayerInput) -> Result<Option<Stop>, Pause> {

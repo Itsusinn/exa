@@ -11,6 +11,14 @@ struct Supplies {
     stone: bool,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Tutorial {
+    #[default]
+    Learning,
+    CraftingKnife(u64),
+    Learned,
+}
+
 #[derive(Default)]
 pub(super) struct Goals {
     pub daylight: super::survival::Daylight,
@@ -20,8 +28,7 @@ pub(super) struct Goals {
     gathered: bool,
     boards: bool,
     supplies: Supplies,
-    knife_action: Option<u64>,
-    pub complete: bool,
+    tutorial: Tutorial,
     pub folded: bool,
 }
 
@@ -60,11 +67,15 @@ pub(crate) fn opening_recipe(frame: &Frame<'_>) -> Option<&'static str> {
 }
 
 impl Goals {
+    pub fn complete(&self) -> bool {
+        self.tutorial == Tutorial::Learned
+    }
+
     pub fn observe(&mut self, frame: &Frame<'_>, panel: Panel, learned: bool) {
         if let Some((_, clock)) = frame.world.calendar {
             self.daylight.observe(clock);
         }
-        if self.complete {
+        if self.complete() {
             return;
         }
         let world = frame.world;
@@ -74,17 +85,21 @@ impl Goals {
         let active = craft.and_then(|v| v.active.as_ref());
         let finished = active.is_none()
             && craft.and_then(|v| v.result.as_ref()).is_some_and(|r| {
-                r.status == CraftStatus::Success && self.knife_action == Some(r.request_id)
+                r.status == CraftStatus::Success
+                    && self.tutorial == Tutorial::CraftingKnife(r.request_id)
             });
-        self.knife_action = active
-            .filter(|a| a.recipe_id == "exa:craft_stone_knife")
-            .map(|a| a.action_id);
         let (supplies, knife) = supplies(frame);
         if learned || knife || finished {
-            self.complete = true;
+            self.tutorial = Tutorial::Learned;
             self.folded = true;
             return;
         }
+        self.tutorial = match active {
+            Some(job) if job.recipe_id == "exa:craft_stone_knife" => {
+                Tutorial::CraftingKnife(job.action_id)
+            }
+            _ => Tutorial::Learning,
+        };
         self.supplies = supplies;
         self.boards |= self.supplies.plank;
         self.gathered |= self.supplies.wood.is_some() || self.boards;
@@ -108,7 +123,7 @@ impl Goals {
     }
 
     pub fn steps(&self) -> [bool; 5] {
-        if self.complete {
+        if self.complete() {
             [true; 5]
         } else {
             [self.moved, self.gathered, self.bag, self.boards, false]
@@ -160,7 +175,7 @@ impl Pass<'_, '_> {
             );
         });
         ui.add_space(6.);
-        if goals.complete {
+        if goals.complete() {
             ui.colored_label(GOOD, "已学会制作石刀");
         } else if let Some(tip) = self.next_goal(Panel::Inventory) {
             ui.colored_label(ACCENT, format!("下一步　{tip}"));
@@ -220,12 +235,12 @@ impl Pass<'_, '_> {
         let g = &self.hud.goals;
         let panel = self.view.panel;
         if !utility::eligible(self.frame)
-            || self.hud.journal.open
+            || self.hud.journal.is_open()
             || !matches!(panel, Panel::None | Panel::Inventory | Panel::Craft)
         {
             return None;
         }
-        if g.complete {
+        if g.complete() {
             return None;
         }
         if g.folded {

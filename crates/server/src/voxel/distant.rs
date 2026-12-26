@@ -27,8 +27,13 @@ const SEND_BYTES: usize = 64 * 1024;
 type Key = DistantTileKey;
 
 #[derive(Default)]
-pub(super) struct View {
-    center: Option<[i32; 2]>,
+pub(super) struct Subscription {
+    queued: Option<View>,
+}
+
+// A baseline exists only once the connection has accepted its DistantView.
+struct View {
+    center: [i32; 2],
     epoch: u64,
     nodes: Vec<Key>,
     sent: BTreeMap<Key, u64>,

@@ -16,32 +16,57 @@ mod tests;
 
 #[derive(Default)]
 pub(super) struct Session {
-    selected: Option<VehicleId>,
-    // Placement also selects a car for maintenance. Boarding requires Inspect.
-    inspected: bool,
+    selection: Selection,
     reply: Option<VehicleResult>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Selection {
+    #[default]
+    Closed,
+    Maintenance(VehicleId),
+    Inspected(VehicleId),
+}
+
+impl Selection {
+    fn vehicle(self) -> Option<VehicleId> {
+        match self {
+            Self::Closed => None,
+            Self::Maintenance(id) | Self::Inspected(id) => Some(id),
+        }
+    }
+
+    // Only inspection grants boarding. A successful edit can preserve it
+    // for this vehicle, but placing a new frame never transfers it.
+    fn after_success(self, action: VehicleAction, selected: Option<VehicleId>) -> Self {
+        let Some(id) = selected else {
+            return Self::Closed;
+        };
+        match action {
+            VehicleAction::Inspect { id: target } if target == id.get() => Self::Inspected(id),
+            VehicleAction::Operate { target, .. }
+                if target.id == id.get() && self == Self::Inspected(id) =>
+            {
+                self
+            }
+            _ => Self::Maintenance(id),
+        }
+    }
+}
+
 impl Session {
-    // A rejection advances only the receipt. Successful maintenance can
-    // retain boarding access, but cannot grant it without inspection.
+    // A rejection advances only the receipt.
     fn record(&mut self, request: &VehicleRequest, result: Outcome<Success>) {
         let requested = request.action.requested_id();
         let success = result.is_ok();
         let (id, revision, message) = match result {
             Ok(done) => {
-                let selected = done.selected.map(VehicleId::get);
-                self.inspected = selected.is_some()
-                    && selected == requested
-                    && match request.action {
-                        VehicleAction::Inspect { .. } => true,
-                        VehicleAction::Operate { .. } => {
-                            self.inspected && self.selected == done.selected
-                        }
-                        _ => false,
-                    };
-                self.selected = done.selected;
-                (selected.or(requested), done.revision, done.message)
+                self.selection = self.selection.after_success(request.action, done.selected);
+                (
+                    done.selected.map(VehicleId::get).or(requested),
+                    done.revision,
+                    done.message,
+                )
             }
             Err(message) => (requested, None, message),
         };
@@ -55,8 +80,7 @@ impl Session {
     }
 
     pub(super) fn revoke(&mut self) {
-        self.selected = None;
-        self.inspected = false;
+        self.selection = Selection::Closed;
     }
 }
 
@@ -140,7 +164,7 @@ impl VoxelWorld {
             VehicleAction::Board { target } => return self.board_vehicle(request, target),
             VehicleAction::Leave { id: vehicle } => return self.leave_vehicle(id, vehicle),
             VehicleAction::Operate { target, .. }
-                if p.actions.garage.selected.map(VehicleId::get) != Some(target.id) =>
+                if p.actions.garage.selection.vehicle().map(VehicleId::get) != Some(target.id) =>
             {
                 return Err("请先检查这辆车。")
             }
@@ -166,7 +190,7 @@ impl VoxelWorld {
     /// from movement inputs. Never substitute the refreshed revision into a
     /// pending operation. Once revoked, access requires a new inspection.
     pub fn vehicle_cargo(&mut self, id: u32) -> Option<VehicleCargo> {
-        let selected = self.players.get(&id)?.actions.garage.selected?;
+        let selected = self.players.get(&id)?.actions.garage.selection.vehicle()?;
         let view = self.current_cargo(id, selected);
         if view.is_none() {
             self.players.get_mut(&id)?.actions.garage.revoke();

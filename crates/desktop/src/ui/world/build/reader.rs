@@ -9,9 +9,11 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Reader {
-    running: Option<Receiver<Reply>>,
-    owner: Option<Scope>,
+pub(super) enum Reader {
+    #[default]
+    Idle,
+    Reading(Scope, Receiver<Reply>),
+    Draining(Receiver<Reply>),
 }
 
 type Task = Box<dyn FnOnce() + Send>;
@@ -40,7 +42,10 @@ fn launch<T: Send + 'static, R: Send + 'static>(
 
 impl Reader {
     pub fn invalidate(&mut self) {
-        self.owner = None;
+        *self = match std::mem::take(self) {
+            Self::Reading(_, rx) => Self::Draining(rx),
+            other => other,
+        };
     }
 
     pub fn start(
@@ -51,7 +56,7 @@ impl Reader {
         page: &mut Specs,
         game: &mut Controller,
     ) {
-        if self.running.is_some() {
+        if !matches!(self, Self::Idle) {
             dispatch(
                 import.failed(io::Error::other("上一次读取尚未结束，请稍后重试。")),
                 page,
@@ -70,10 +75,7 @@ impl Reader {
                     .map(drop)
             },
         ) {
-            Ok(result) => {
-                self.running = Some(result);
-                self.owner = Some(scope);
-            }
+            Ok(result) => *self = Self::Reading(scope, result),
             Err((import, error)) => dispatch(import.failed(error), page, game),
         }
     }
@@ -84,15 +86,17 @@ impl Reader {
         page: &mut Specs,
         game: &mut Controller,
     ) -> Result<(), String> {
-        let Some(rx) = &self.running else {
-            return Ok(());
+        let (rx, deliver) = match self {
+            Self::Idle => return Ok(()),
+            Self::Reading(owner, rx) => (rx, current && *owner == game.frame().scope),
+            Self::Draining(rx) => (rx, false),
         };
         let result = rx.try_recv();
         if matches!(result, Err(TryRecvError::Empty)) {
             return Ok(());
         }
-        self.running = None;
-        if self.owner.take() == Some(game.frame().scope) && current {
+        *self = Self::Idle;
+        if deliver {
             match result {
                 Ok(reply) => dispatch(reply, page, game),
                 Err(_) => {
@@ -127,22 +131,21 @@ mod tests {
         let scope = c.game.frame().scope;
         let (tx, rx) = mpsc::sync_channel(1);
         let page = &mut c.ui.world.build;
-        page.reader.running = Some(rx);
-        page.reader.owner = Some(scope);
+        page.reader = Reader::Reading(scope, rx);
+        page.reset();
         page.reset();
         let reader = &mut page.reader;
         reader.poll(true, &mut page.specs, &mut c.game).unwrap();
-        assert!(reader.running.is_some() && reader.owner.is_none());
+        assert!(matches!(reader, Reader::Draining(_)));
         drop(tx);
         reader.poll(true, &mut page.specs, &mut c.game).unwrap();
-        assert!(reader.running.is_none());
+        assert!(matches!(reader, Reader::Idle));
 
         let (tx, rx) = mpsc::sync_channel(1);
-        reader.running = Some(rx);
-        reader.owner = Some(scope);
+        *reader = Reader::Reading(scope, rx);
         drop(tx);
         assert!(reader.poll(true, &mut page.specs, &mut c.game).is_err());
-        assert!(reader.running.is_none());
+        assert!(matches!(reader, Reader::Idle));
     }
 
     #[test]

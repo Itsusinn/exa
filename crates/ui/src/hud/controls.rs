@@ -1,4 +1,4 @@
-use super::{Click, Pass};
+use super::{Click, Notice, Pass};
 use crate::theme::{self, ACCENT, DANGER, INK, MUTED, PAPER, SURFACE};
 use egui::{
     pos2, vec2, Button, Color32, Event, ImeEvent, Key, RawInput, Rect, RichText, ScrollArea,
@@ -6,13 +6,20 @@ use egui::{
 };
 use exa_protocol::DeathCause;
 
+#[derive(Default, PartialEq, Eq)]
+enum JournalMode {
+    #[default]
+    Closed,
+    Open,
+    Composing,
+}
+
 #[derive(Default)]
 pub(super) struct Journal {
-    pub open: bool,
+    mode: JournalMode,
     pub draft: String,
     // Text arriving after Enter belongs to the next message even within this frame.
     next_text: Vec<Event>,
-    pub composing: bool,
     pub offset: f32,
     limit: f32,
     page: f32,
@@ -34,12 +41,26 @@ fn inserts_text(event: &Event) -> bool {
 }
 
 impl Journal {
+    pub fn start(&mut self) {
+        self.mode = JournalMode::Open;
+    }
+
+    pub fn close(&mut self) {
+        self.mode = JournalMode::Closed;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.mode != JournalMode::Closed
+    }
+
     pub fn valid(&self) -> bool {
-        !self.composing && !self.draft.trim().is_empty() && self.draft.len() <= MAX_BYTES
+        self.mode == JournalMode::Open
+            && !self.draft.trim().is_empty()
+            && self.draft.len() <= MAX_BYTES
     }
 
     pub fn keys(&mut self, raw: &mut RawInput, editable: bool) -> Option<Click> {
-        if !self.open {
+        if !self.is_open() {
             return None;
         }
         if !self.next_text.is_empty() {
@@ -47,7 +68,8 @@ impl Journal {
         }
         let mut click = None;
         // Enter in this batch may confirm a candidate. Never send even if Commit arrives first.
-        let ime = self.composing || raw.events.iter().any(|e| matches!(e, Event::Ime(_)));
+        let ime = self.mode == JournalMode::Composing
+            || raw.events.iter().any(|e| matches!(e, Event::Ime(_)));
         raw.events.retain(|event| {
             if matches!(click, Some(Click::Send)) {
                 match event {
@@ -60,8 +82,12 @@ impl Journal {
                 }
             }
             match event {
-                Event::Ime(ImeEvent::Preedit { text, .. }) => self.composing = !text.is_empty(),
-                Event::Ime(ImeEvent::Commit(_)) => self.composing = false,
+                Event::Ime(ImeEvent::Preedit { text, .. }) if !text.is_empty() => {
+                    self.mode = JournalMode::Composing;
+                }
+                Event::Ime(ImeEvent::Preedit { .. } | ImeEvent::Commit(_)) => {
+                    self.mode = JournalMode::Open;
+                }
                 Event::Key {
                     key,
                     pressed: true,
@@ -169,7 +195,7 @@ impl Pass<'_, '_> {
             }
             let response = field.place(edit, editor);
             if response.changed() {
-                self.hud.notice.clear();
+                self.hud.notice = Notice::None;
             }
             if button(ui, send, "发送", true, journal.valid()) {
                 click = Some(Click::Send);
@@ -180,8 +206,8 @@ impl Pass<'_, '_> {
         let note = Rect::from_min_max(footer.min - vec2(0., 30.), footer.right_top());
         let (message, color) = if journal.draft.len() > MAX_BYTES {
             ("消息超过 512 字节，请缩短后发送", DANGER)
-        } else if !self.hud.notice.is_empty() {
-            (self.hud.notice.as_str(), ACCENT)
+        } else if let Some(text) = self.hud.notice.text(self.now) {
+            (text, ACCENT)
         } else {
             ("PgUp / PgDn 翻页", MUTED)
         };
@@ -292,8 +318,8 @@ impl Pass<'_, '_> {
                 );
                 if !m.container_error.is_empty() {
                     ui.colored_label(DANGER, &m.container_error);
-                } else if !self.hud.notice.is_empty() {
-                    ui.colored_label(ACCENT, &self.hud.notice);
+                } else if let Some(text) = self.hud.notice.text(self.now) {
+                    ui.colored_label(ACCENT, text);
                 }
             });
         #[cfg(test)]
@@ -301,7 +327,7 @@ impl Pass<'_, '_> {
             self.hud.journal.buttons = vec![left, right, detail];
         }
         let ready =
-            self.frame.connected && !self.frame.seat_pending && self.now >= self.hud.retry_at;
+            self.frame.connected && !self.frame.seat_pending && !self.hud.notice.awaiting(self.now);
         let create = button(ui, left, "创建下一代角色", true, ready);
         let home = button(ui, right, "返回主菜单", false, true);
         if home {

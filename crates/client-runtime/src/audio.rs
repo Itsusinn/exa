@@ -59,6 +59,27 @@ struct Interface {
     next_ms: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listener {
+    Playing,
+    Menu,
+    Dead,
+}
+
+impl Listener {
+    fn from_world(world: &World<'_>) -> Self {
+        if world.dead {
+            Self::Dead
+        } else if world.menu_visible {
+            Self::Menu
+        } else {
+            Self::Playing
+        }
+    }
+}
+
+type Identity = (u64, u32, u32);
+
 pub struct Mixer {
     bank: Bank,
     ratio: f64,
@@ -67,9 +88,7 @@ pub struct Mixer {
     ui: Interface,
     gain: f32,
     ui_enabled: bool,
-    identity: Option<(u64, u32, u32)>,
-    menu: bool,
-    dead: bool,
+    listener: Option<(Identity, Listener)>,
 }
 
 impl Mixer {
@@ -98,9 +117,7 @@ impl Mixer {
             ui: Interface::default(),
             gain: 0.0,
             ui_enabled: false,
-            identity: None,
-            menu: true,
-            dead: false,
+            listener: None,
         })
     }
 
@@ -126,40 +143,41 @@ impl Mixer {
     /// Clear tails and stride history on exit or host replacement while keeping user settings.
     pub fn reset(&mut self) {
         self.stop_world();
-        self.identity = None;
-        self.menu = true;
-        self.dead = false;
+        self.listener = None;
         self.ui = Interface::default();
     }
 
     /// Use actual frame seconds. Skip missed footsteps on long frames and page actors only during this call.
     pub fn present(&mut self, world: Option<World<'_>>, delta: f32) {
-        let identity = world.map(|w| (w.generation, w.life_generation, w.player_id));
-        if self.identity != identity {
-            self.reset();
-            self.identity = identity;
-        }
         let Some(w) = world else {
+            if self.listener.is_some() {
+                self.reset();
+            }
             return;
         };
-        if w.dead && !self.dead {
+        let id = (w.generation, w.life_generation, w.player_id);
+        let mode = Listener::from_world(&w);
+        if self.listener.map(|(old, _)| old) != Some(id) {
+            self.reset();
+        } else if mode == Listener::Dead && self.listener != Some((id, Listener::Dead)) {
             self.ui = Interface::default();
         }
-        self.dead = w.dead;
-        self.menu = w.menu_visible;
+        self.listener = Some((id, mode));
         if self.gain == 0.0 {
             return;
         }
         let delta = if delta.is_finite() { delta } else { 0.0 };
         self.environment.present(&self.bank, &w, delta);
         self.steps
-            .present(if w.dead { None } else { w.spatial }, delta);
+            .present(w.spatial.filter(|_| mode != Listener::Dead), delta);
     }
 
     /// Supply one-shot UI events for panels, buttons, item selection, item changes and damage with monotonic milliseconds.
     /// Return whether a cue played. Damage interrupts items and clicks. Other cues wait 75 ms and cannot interrupt damage.
     pub fn cue(&mut self, cue: Cue, now_ms: u64) -> bool {
-        if !self.ui_enabled || (cue == Cue::Hit && (self.menu || self.dead)) {
+        if !self.ui_enabled
+            || (cue == Cue::Hit && !matches!(self.listener, Some((_, Listener::Playing))))
+        {
             return false;
         }
         if now_ms < self.ui.next_ms

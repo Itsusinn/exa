@@ -45,7 +45,10 @@ fn blocked_load_and_discard_commit_once_only_after_a_new_request() {
         let reply = w.vehicle_result(1).unwrap();
         assert!(reply.success && reply.valid());
         assert_eq!(reply.revision, Some(revision + 1));
-        assert!(w.players[&1].actions.garage.inspected);
+        assert_eq!(
+            w.players[&1].actions.garage.selection,
+            Selection::Inspected(vehicle(&w).id)
+        );
         assert_eq!(w.players[&1].actions.edit_after, w.tick + 6);
         assert!(w.take_survival_dirty());
         w.tick += 6;

@@ -13,35 +13,38 @@ const READS: usize = 16_384;
 const CANDIDATES: usize = 512;
 const LIFETIME: u64 = 32 * TICKS_PER_SECOND;
 
-struct Echo {
-    point: Sighting,
-    strength: u8,
-}
-
 #[derive(Default)]
-pub(super) struct Hearing {
-    echo: Option<Echo>,
+pub(super) enum Hearing {
+    #[default]
+    Silent,
+    Heard {
+        point: Sighting,
+        strength: u8,
+    },
     // A delayed batch must not restart an investigation we already resolved.
-    dismissed: Option<u64>,
+    DismissedThrough(u64),
 }
 
 impl Hearing {
     fn record(&mut self, point: Sighting, strength: u8) {
         let key = |s: &Sighting, level| (s.tick, level, std::cmp::Reverse(s.player));
-        if self.dismissed.is_some_and(|t| point.tick <= t)
-            || self
-                .echo
-                .as_ref()
-                .is_some_and(|old| key(&old.point, old.strength) >= key(&point, strength))
-        {
-            return;
+        // An admitted sound is newer than every dismissed one. Its own
+        // timestamp now rejects all older arrivals, even stronger ones.
+        let accept = match self {
+            Self::Silent => true,
+            Self::DismissedThrough(tick) => point.tick > *tick,
+            Self::Heard {
+                point: old,
+                strength: level,
+            } => key(&point, strength) > key(old, *level),
+        };
+        if accept {
+            *self = Self::Heard { point, strength };
         }
-        self.echo = Some(Echo { point, strength });
     }
 
     pub(super) fn dismiss(&mut self, tick: u64) {
-        self.echo = None;
-        self.dismissed = Some(tick);
+        *self = Self::DismissedThrough(tick);
     }
 
     pub(super) fn investigate(
@@ -50,15 +53,14 @@ impl Hearing {
         players: &HashMap<u32, Player>,
         tick: u64,
     ) -> Intent {
-        if let Some(echo) = &self.echo {
-            let last = &echo.point;
+        if let Self::Heard { point: last, .. } = self {
             if last.active(origin, players, tick, LIFETIME) {
                 return Intent::Investigate {
                     point: last.point,
                     token: last.token.clone(),
                 };
             }
-            self.dismiss(last.tick);
+            *self = Self::DismissedThrough(last.tick);
         }
         Intent::Idle
     }

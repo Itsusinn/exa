@@ -46,7 +46,7 @@ fn edge(r: &mut Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
     {
         let shot = reader.capture(out, name, [64, 64], |enc, c, d| {
             r.set_taa(Some(d))?;
-            let aa = r.taa.as_mut().unwrap();
+            let aa = r.aa.taa_mut().unwrap();
             let mut pass = enc.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
                     view: &aa.source,
@@ -192,11 +192,55 @@ fn reprojection_and_roaming() -> Result<()> {
     ensure!(changed == shot(&mut r, "cut-off", SIZE, cut, false, false)?);
     ensure!(off == shot(&mut r, "restored", SIZE, camera, true, false)?);
     r.set_fxaa(Some(SIZE))?;
-    ensure!(r.taa.is_none());
+    ensure!(matches!(r.aa, Antialiasing::Fxaa(_)));
     shot(&mut r, "restart", SIZE, camera, true, false)?;
-    ensure!(r.fxaa.is_none());
+    r.set_msaa(1, SIZE)?;
+    r.set_fxaa(None)?;
+    ensure!(matches!(r.aa, Antialiasing::Taa(_)));
     let _ = game.disconnect();
     r.reset(&mut game);
-    ensure!(r.taa.is_none());
+    ensure!(matches!(r.aa, Antialiasing::Off));
     r.faults.check()
+}
+
+#[test]
+#[ignore = "Requires guarded Vulkan and a fresh EXA_M10Q_DIR"]
+fn desktop_filter_switches_keep_only_consecutive_history() -> Result<()> {
+    use exa_client_runtime::settings::Antialiasing::{Fxaa, Msaa4, Off, Taa};
+    let (mut r, out) = probe::open_images("EXA_M10Q_DIR", "filter-switch")?;
+    let reader = probe::Reader::new(&r);
+    let size = [256, 128];
+    let actors = Actors::default();
+    let mut previous = Off;
+    for (index, mode) in [Taa, Taa, Fxaa, Taa, Msaa4, Off, Taa]
+        .into_iter()
+        .enumerate()
+    {
+        reader.capture(&out, &format!("frame{index}"), size, |enc, color, depth| {
+            // Match the desktop's setter order. A disabled filter must not release another's target.
+            let samples = if mode == Msaa4 { 4 } else { 1 };
+            r.set_msaa(samples, size)?;
+            r.set_fxaa((mode == Fxaa).then_some(size))?;
+            r.set_taa((mode == Taa).then_some(depth))?;
+            let view = WorldView {
+                camera: Camera {
+                    eye: [0.; 3],
+                    view: View { yaw: 0., pitch: 0. },
+                    fov_degrees: 72.,
+                },
+                size,
+                actors: &actors,
+                equipment: false,
+                seconds: 0.,
+            };
+            let (draw, _, _) = r.encode_world(enc, color, depth, view)?;
+            ensure!(draw.samples == samples);
+            ensure!(draw.fxaa_resolved == (mode == Fxaa));
+            ensure!(draw.taa_resolved == (mode == Taa));
+            ensure!(draw.temporal_history == (mode == Taa && previous == Taa));
+            Ok(())
+        })?;
+        previous = mode;
+    }
+    Ok(())
 }

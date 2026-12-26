@@ -13,6 +13,7 @@ mod utility;
 pub use building::{EditFailure, SubmittedEdit};
 pub use crafting::{CraftContext, CraftFailure, CraftPlan};
 pub use online::{FrontierEvents, Interaction, PageTurn, SubmitError, VehicleClick, VehicleEffect};
+pub use pipe::{PipeOperation, PipeRequest};
 pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, UtilityTarget};
 
 use crate::local_server::Launcher;

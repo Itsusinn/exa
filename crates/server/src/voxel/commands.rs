@@ -15,6 +15,11 @@ enum Command {
     IndustryExchange(u64, Exchange),
 }
 
+enum TravelProgress {
+    Preparing,
+    Arrived(String),
+}
+
 fn parse(text: &str, origin: [f32; 3]) -> Result<Command> {
     let words: Vec<_> = text.split_whitespace().collect();
     match words.as_slice() {
@@ -222,7 +227,10 @@ impl VoxelWorld {
                     "角色身体超出世界边界。"
                 );
                 self.players.get_mut(&id).unwrap().actions.teleport = None;
-                self.travel(id, position, command == Command::Spawn, &mut 0)
+                match self.travel(id, position, command == Command::Spawn, &mut 0)? {
+                    TravelProgress::Preparing => Ok("正在准备传送目的地。".into()),
+                    TravelProgress::Arrived(message) => Ok(message),
+                }
             }
         }
     }
@@ -254,9 +262,12 @@ impl VoxelWorld {
                 self.command_result(id, Err(anyhow::anyhow!(driver::DISMOUNT)));
                 continue;
             }
-            let result = self.travel(id, position, false, &mut budget);
-            if self.players[&id].actions.teleport.is_none() {
-                self.command_result(id, result)
+            // Only the original command announces preparation. Subsequent
+            // steps publish exactly one terminal result to this player.
+            match self.travel(id, position, false, &mut budget) {
+                Ok(TravelProgress::Preparing) => {}
+                Ok(TravelProgress::Arrived(message)) => self.command_result(id, Ok(message)),
+                Err(error) => self.command_result(id, Err(error)),
             }
         }
     }
@@ -267,7 +278,7 @@ impl VoxelWorld {
         position: [f32; 3],
         spawn: bool,
         budget: &mut usize,
-    ) -> Result<String> {
+    ) -> Result<TravelProgress> {
         use exa_simulation::{HEIGHT, RADIUS};
         let center = column_at(position);
         if !spawn && !self.terrain.nearby_known(position) {
@@ -287,7 +298,7 @@ impl VoxelWorld {
             }
             if waiting {
                 self.players.get_mut(&id).unwrap().actions.teleport = Some(position);
-                return Ok("正在准备传送目的地。".into());
+                return Ok(TravelProgress::Preparing);
             }
         }
         anyhow::ensure!(
@@ -327,10 +338,10 @@ impl VoxelWorld {
         } else {
             "已传送至"
         };
-        Ok(format!(
+        Ok(TravelProgress::Arrived(format!(
             "{destination} {:.2} {:.2} {:.2}。",
             position[0], position[1], position[2]
-        ))
+        )))
     }
 
     #[cfg(test)]
@@ -398,10 +409,22 @@ mod tests {
         )
         .unwrap();
         w.players.get_mut(&1).unwrap().actions.open_container = Some([26, 7, 30]);
-        w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
+        w.chat(1, "/tp -200.5 110 300.5".into()).unwrap();
+        assert_eq!(
+            w.players[&1].actions.command_log[0].text,
+            "正在准备传送目的地。"
+        );
+        w.resume_teleports();
+        assert!(w.players[&1].actions.teleport.is_some());
+        assert_eq!(w.players[&1].actions.command_log.len(), 1);
         w.finish_travel();
         assert!(w.terrain.nearby_known([-200.5, 110.0, 300.5]));
         let p = &w.players[&1];
+        assert_eq!(p.actions.command_log.len(), 2);
+        assert_eq!(
+            p.actions.command_log[1].text,
+            "已传送至 -200.50 110.00 300.50。"
+        );
         assert_eq!(p.character.body.position, [-200.5, 110.0, 300.5]);
         assert_eq!(p.character.body.velocity, [0.0; 3]);
         assert_eq!(p.connection.inputs.last_seq, 0);

@@ -1,4 +1,5 @@
 use super::{input, theme, Panel};
+use crate::activation::{Activation, Policy};
 use egui::{
     vec2, Event, Key, PointerButton, RawInput, Rect, Response, RichText, Stroke, StrokeKind, Ui,
 };
@@ -33,19 +34,22 @@ pub(super) struct Controls {
     height: f32,
     change: Option<f32>,
     pub section: Option<Section>,
-    pressed: Option<Button>,
-    queued: Option<Button>,
+    activation: Activation<Button>,
     reveal: bool,
 }
 
 impl Controls {
     pub fn disarm(&mut self) {
-        self.queued = None;
-        self.pressed = None;
+        self.activation = Activation::Idle;
     }
 
     pub fn invalidate_apply(&mut self) {
-        if self.pressed == Some(Button::Apply) || self.queued == Some(Button::Apply) {
+        if matches!(
+            self.activation,
+            Activation::Held(Button::Apply)
+                | Activation::Queued(Button::Apply)
+                | Activation::Released(Some(Button::Apply))
+        ) {
             self.disarm();
         }
     }
@@ -69,7 +73,7 @@ impl Controls {
 
     pub fn intent(&mut self, intent: input::Command<'_>) -> bool {
         use input::Command as Cmd;
-        if matches!(self.queued, Some(Button::Leave(_))) {
+        if matches!(self.activation, Activation::Queued(Button::Leave(_))) {
             return true;
         }
         match intent {
@@ -88,7 +92,7 @@ impl Controls {
                         let b = Button::Stage(next, section);
                         if self.hits.iter().any(|h| h.0 == b) {
                             self.focus = Some(b);
-                            self.queued = Some(b);
+                            self.activation = Activation::Queued(b);
                             self.reveal = true;
                         }
                     }
@@ -98,7 +102,7 @@ impl Controls {
                             .iter()
                             .any(|h| h.0 == Button::Field(i) && h.1.is_positive())
                         {
-                            self.queued = Some(Button::Step(i, up));
+                            self.activation = Activation::Queued(Button::Step(i, up));
                         } else {
                             self.reveal = true;
                         }
@@ -109,18 +113,21 @@ impl Controls {
             Cmd::Activate => {
                 if matches!(self.focus, Some(Button::Field(_))) {
                     self.cycle(false);
-                } else if self
-                    .hits
-                    .iter()
-                    .any(|h| Some(h.0) == self.focus && h.1.is_positive())
+                } else if let Some(key) = self
+                    .focus
+                    .filter(|key| self.hits.iter().any(|h| &h.0 == key && h.1.is_positive()))
                 {
-                    self.queued = self.focus;
+                    self.activation = Activation::Queued(key);
                 } else {
                     self.reveal = true;
                 }
             }
-            Cmd::Close(Panel::Design) => self.queued = Some(Button::Leave(Panel::None)),
-            Cmd::Open(Panel::Inventory) => self.queued = Some(Button::Leave(Panel::Inventory)),
+            Cmd::Close(Panel::Design) => {
+                self.activation = Activation::Queued(Button::Leave(Panel::None))
+            }
+            Cmd::Open(Panel::Inventory) => {
+                self.activation = Activation::Queued(Button::Leave(Panel::Inventory))
+            }
             _ => return false,
         }
         true
@@ -141,20 +148,11 @@ impl Controls {
                     | Key::ArrowDown,
                 ..
             } => false,
-            Event::PointerButton {
-                button: PointerButton::Primary,
-                pos,
-                pressed: true,
-                ..
-            } => {
-                self.pressed = self.hits.iter().find(|h| h.1.contains(*pos)).map(|h| h.0);
+            _ => {
+                self.activation
+                    .pointer(event, &self.hits, Policy::KeyboardFirst);
                 true
             }
-            Event::PointerGone | Event::WindowFocused(false) => {
-                self.pressed = None;
-                true
-            }
-            _ => true,
         });
     }
 
@@ -165,15 +163,9 @@ impl Controls {
         self.change = None;
         self.section = None;
         let enabled = |b: &Button| self.hits.iter().any(|h| h.0 == *b);
-        let click = draw.click.filter(|b| Some(*b) == self.pressed);
-        let next = self.queued.take().or(click);
-        if draw.released
-            || next.is_some()
-            || draw.changed
-            || self.pressed.is_some_and(|b| !enabled(&b))
-        {
-            self.pressed = None;
-        }
+        let next = self
+            .activation
+            .finish(draw.click, |key| !draw.changed && enabled(key));
         let next = next.filter(|b| matches!(b, Button::Leave(_)) || !draw.changed && enabled(b));
         let focus = if self.reveal {
             self.focus
@@ -204,17 +196,15 @@ pub(super) struct Drawing {
     focus: Option<Button>,
     edit: Option<Button>,
     reveal: bool,
-    released: bool,
 }
 
 impl Drawing {
-    pub fn new(ui: &Ui, controls: &Controls) -> Self {
+    pub fn new(controls: &Controls) -> Self {
         Self {
             focus: controls.focus,
             reveal: controls.reveal,
             change: controls.change,
             section: controls.section,
-            released: ui.input(|i| i.pointer.primary_released()),
             ..Default::default()
         }
     }

@@ -185,41 +185,43 @@ fn build<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 #[test]
 fn failed_device_retries_only_after_backoff_and_drops_its_queue() {
-    use super::{Mode, Sound};
+    use super::{Mode, Output as State, Sound};
     let (tx, ready) = mpsc::sync_channel(2);
     let (stop, quit) = mpsc::sync_channel(1);
     let (done, stopped) = mpsc::sync_channel(1);
     let mut sound = Sound::new(Mode::Virtual);
-    sound.device = Some(Session {
+    sound.output = State::Opening(Session {
         ready,
         stop,
         stopped,
         deadline: None,
     });
+    sound.recover();
+    assert!(matches!(sound.output, State::Opening(_)));
     let (writer, mut reader) = queue::channel(8);
     let mut playback = Playback::new(writer, None, 48_000).unwrap();
     playback.writer.push(&[[0.5; 2]; 8]);
     tx.send(Ok(playback)).unwrap();
     sound.recover();
-    assert!(sound.playback.is_some());
+    assert!(matches!(sound.output, State::Streaming(..)));
     tx.send(Err(anyhow::anyhow!("Simulated device failure")))
         .unwrap();
     done.send(()).unwrap();
     sound.recover();
     quit.try_recv().unwrap();
-    assert!(sound.device.is_none());
     let mut pcm = [1.; 16];
     reader.render(&mut pcm, 2, |v| v);
     assert_eq!(pcm, [0.; 16]);
-    let retry = sound.retry;
+    let State::Waiting(retry) = sound.output else {
+        panic!("Expected audio device backoff");
+    };
     for _ in 0..120 {
         sound.recover();
-        assert_eq!(sound.retry, retry);
-        assert!(sound.playback.is_none());
+        assert!(matches!(sound.output, State::Waiting(at) if at == retry));
     }
-    sound.retry = Instant::now();
+    sound.output = State::Waiting(Instant::now());
     sound.recover();
-    assert!(sound.playback.unwrap().memory.is_some());
+    assert!(matches!(sound.output, State::Virtual(_)));
 }
 
 #[cfg(test)]

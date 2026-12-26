@@ -3,13 +3,21 @@ use crate::theme::{self, Role, DANGER, MUTED};
 use egui::{Event, RawInput, Ui};
 use exa_client_runtime::input::{Binding, Bindings, Key, ACTIONS};
 
+pub(super) struct Capture {
+    pub action: Binding,
+    pub notice: String,
+}
+
 impl Menu {
     pub fn cancel_binding(&mut self) {
         self.listening = None;
-        self.binding_notice.clear();
     }
 
-    pub(super) fn capture_binding(&mut self, action: Binding, raw: &mut RawInput) {
+    pub(super) fn capture_binding(&mut self, raw: &mut RawInput) {
+        let Some(capture) = &self.listening else {
+            return;
+        };
+        let action = capture.action;
         let mut captured = false;
         raw.events.retain(|event| {
             let Event::Key {
@@ -32,13 +40,19 @@ impl Menu {
             }
             let key = physical_key.unwrap_or(*key);
             let Some(next) = Key::bind_key(key.name()).filter(|_| modifiers.is_none()) else {
-                self.binding_notice = "请单独按 A–Z 或空格键，Esc 取消".into();
+                self.listening = Some(Capture {
+                    action,
+                    notice: "请单独按 A–Z 或空格键，Esc 取消".into(),
+                });
                 return false;
             };
             match self.settings.bindings.assign(action, next) {
                 Ok(()) => self.cancel_binding(),
                 Err(other) => {
-                    self.binding_notice = format!("已用于「{other}」，请换一个键");
+                    self.listening = Some(Capture {
+                        action,
+                        notice: format!("已用于「{other}」，请换一个键"),
+                    });
                 }
             }
             false
@@ -50,13 +64,12 @@ pub(super) fn rows(
     ui: &mut Ui,
     nav: &mut Navigation,
     keys: &mut Bindings,
-    listening: &mut Option<Binding>,
-    notice: &mut String,
+    listening: &mut Option<Capture>,
 ) {
     ui.colored_label(MUTED, "选择操作后按 A–Z 或空格键，立即生效。");
     ui.add_space(6.);
     for action in ACTIONS {
-        let pending = *listening == Some(action);
+        let pending = listening.as_ref().is_some_and(|wait| wait.action == action);
         let key = keys.key(action.default).bind_name().unwrap();
         let shown = if pending { "按下新键…" } else { key };
         let response = ui
@@ -66,11 +79,16 @@ pub(super) fn rows(
             .inner;
         nav.record(action.label, &response, false);
         if response.clicked() && ui.ctx().current_pass_index() == 0 {
-            *listening = (!pending).then_some(action);
-            notice.clear();
+            *listening = (!pending).then_some(Capture {
+                action,
+                notice: String::new(),
+            });
         }
-        if pending && !notice.is_empty() {
-            ui.colored_label(DANGER, notice.as_str()).scroll_to_me(None);
+        if let Some(wait) = listening
+            .as_ref()
+            .filter(|wait| wait.action == action && !wait.notice.is_empty())
+        {
+            ui.colored_label(DANGER, &wait.notice).scroll_to_me(None);
         }
     }
     ui.separator();
@@ -89,6 +107,5 @@ pub(super) fn rows(
     if response.clicked() && ui.ctx().current_pass_index() == 0 {
         *keys = Bindings::default();
         *listening = None;
-        notice.clear();
     }
 }

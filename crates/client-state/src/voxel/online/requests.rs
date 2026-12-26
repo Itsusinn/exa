@@ -31,7 +31,7 @@ impl Client3d {
         let state = self
             .online
             .as_deref_mut()
-            .filter(|s| !s.failed)
+            .filter(|s| !s.failed())
             .ok_or(SubmitError::Unavailable)?;
         if connection != state.source.connection {
             return Err(SubmitError::Stale);

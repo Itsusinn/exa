@@ -17,7 +17,12 @@ pub struct GroundScene {
     projection: Ground,
     start: Instant,
     seconds: f64,
-    uploaded: Option<ItemUploads>,
+    handoff: Option<Handoff>,
+}
+
+// An encoded draw always belongs to this frame's validated upload.
+struct Handoff {
+    uploaded: ItemUploads,
     encoded: Option<ItemDraws>,
 }
 
@@ -30,15 +35,13 @@ impl GroundScene {
             projection: Ground::default(),
             start,
             seconds: 0.,
-            uploaded: None,
-            encoded: None,
+            handoff: None,
         }
     }
 
     /// Revoke the frame handoff so device recreation can upload the same publication in full.
     pub fn invalidate(&mut self) {
-        self.uploaded = None;
-        self.encoded = None;
+        self.handoff = None;
     }
 
     /// Run after every Controller tick including minimization, pause, disconnect and exit.
@@ -89,7 +92,7 @@ impl GroundScene {
         acquired: bool,
         update: impl FnOnce(&Ground, f64) -> Result<ItemUploads>,
     ) -> Result<()> {
-        if self.uploaded.is_some() || (!acquired && self.projection.published()) {
+        if self.handoff.is_some() || (!acquired && self.projection.published()) {
             return Ok(());
         }
         let work = update(&self.projection, self.seconds).context("Ground item update failed")?;
@@ -97,26 +100,31 @@ impl GroundScene {
             (work.drops, work.bags) == (self.projection.len(), self.projection.remains().len()),
             "Ground item upload count differs from current publication"
         );
-        self.uploaded = Some(work);
+        self.handoff = Some(Handoff {
+            uploaded: work,
+            encoded: None,
+        });
         Ok(())
     }
 
     pub fn record(&mut self, draws: ItemDraws) -> Result<()> {
-        self.encoded = None;
-        let work = self
-            .uploaded
-            .as_ref()
+        let handoff = self
+            .handoff
+            .as_mut()
             .context("Ground items not handed off")?;
+        handoff.encoded = None;
+        let work = &handoff.uploaded;
         ensure!(
             (draws.drops, draws.bags) == (work.drops, work.bags),
             "Ground item draw count differs from current upload"
         );
-        self.encoded = Some(draws);
+        handoff.encoded = Some(draws);
         Ok(())
     }
 
     /// The presentation callback checks frame position and workload. Encoding proves neither visibility nor GPU completion.
     pub fn stats(&self) -> Option<(&ItemUploads, &ItemDraws)> {
-        Some((self.uploaded.as_ref()?, self.encoded.as_ref()?))
+        let handoff = self.handoff.as_ref()?;
+        Some((&handoff.uploaded, handoff.encoded.as_ref()?))
     }
 }

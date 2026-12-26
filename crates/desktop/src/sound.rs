@@ -108,12 +108,51 @@ impl Source {
     }
 }
 
+// Only an opening or streaming device owns a worker. Drop the old writer
+// and worker before entering backoff so stale PCM cannot reach a retry.
+enum Output {
+    Waiting(Instant),
+    Opening(device::Session),
+    Streaming(Box<Playback>, device::Session),
+    Virtual(Box<Playback>),
+    Stopped,
+}
+
+impl Output {
+    fn poll(self, native: bool) -> Result<Self> {
+        let mut device = match self {
+            Self::Waiting(at) if Instant::now() >= at => {
+                if !native {
+                    return Ok(Self::Virtual(Box::new(Playback::memory()?)));
+                }
+                device::Session::start()?
+            }
+            Self::Opening(device) => device,
+            Self::Streaming(playback, mut device) => {
+                // The worker sends one playback, followed only by a possible failure.
+                anyhow::ensure!(device.poll()?.is_none(), "Audio output already initialized");
+                return Ok(Self::Streaming(playback, device));
+            }
+            other => return Ok(other),
+        };
+        Ok(match device.poll()? {
+            Some(playback) => Self::Streaming(Box::new(playback), device),
+            None => Self::Opening(device),
+        })
+    }
+
+    fn playback(&mut self) -> Option<&mut Playback> {
+        match self {
+            Self::Streaming(p, _) | Self::Virtual(p) => Some(p),
+            Self::Waiting(_) | Self::Opening(_) | Self::Stopped => None,
+        }
+    }
+}
+
 pub(crate) struct Sound {
     driver: Driver,
-    playback: Option<Playback>,
-    device: Option<device::Session>,
+    output: Output,
     native: bool,
-    retry: Instant,
     source: Option<Source>,
     feedback: Feedback,
     settings: Option<(bool, f32, bool)>,
@@ -123,48 +162,25 @@ impl Sound {
     pub(crate) fn new(mode: Mode) -> Self {
         Self {
             driver: Driver::default(),
-            playback: None,
-            device: None,
+            output: Output::Waiting(Instant::now()),
             native: mode == Mode::Native && !cfg!(any(test, feature = "window-check")),
-            retry: Instant::now(),
             source: None,
             feedback: Feedback::default(),
             settings: None,
         }
     }
 
-    fn poll(&mut self) -> Result<Option<Playback>> {
-        if self.native && self.device.is_none() {
-            self.device = Some(device::Session::start()?);
-        }
-        if let Some(device) = &mut self.device {
-            return device.poll();
-        }
-        if self.playback.is_some() || self.native {
-            return Ok(None);
-        }
-        Playback::memory().map(Some)
-    }
-
     fn recover(&mut self) {
-        if Instant::now() < self.retry {
-            return;
-        }
-        match self.poll() {
-            Ok(Some(playback)) => self.playback = Some(playback),
-            Ok(None) => {}
-            Err(e) => {
-                self.playback = None;
-                self.device = None;
-                eprintln!("Audio output unavailable, muted until retry in 5 seconds. {e:#}");
-                self.retry = Instant::now() + Duration::from_secs(5);
-            }
-        }
+        let output = std::mem::replace(&mut self.output, Output::Stopped);
+        self.output = output.poll(self.native).unwrap_or_else(|e| {
+            eprintln!("Audio output unavailable, muted until retry in 5 seconds. {e:#}");
+            Output::Waiting(Instant::now() + Duration::from_secs(5))
+        });
     }
 
     /// Apply focus loss, suspension and shutdown immediately without waiting for another tick.
     pub(crate) fn silence(&mut self) {
-        if let Some(p) = &mut self.playback {
+        if let Some(p) = self.output.playback() {
             p.writer.clear();
             p.mixer.configure(false, 0., false);
         }
@@ -180,7 +196,7 @@ impl Sound {
         );
         let switched = self.source.as_ref() != Some(&source);
         if switched || self.settings != Some(settings) {
-            if let Some(p) = &mut self.playback {
+            if let Some(p) = self.output.playback() {
                 p.writer.clear();
                 if switched && !source.ready {
                     p.mixer.reset();
@@ -203,7 +219,7 @@ impl Sound {
     ) {
         self.sync(Source::read(frame), options);
         if !matches!(frame.flow, Flow::Stopping | Flow::Exited) {
-            if let (Some(p), Some(cue)) = (&mut self.playback, cue) {
+            if let (Some(p), Some(cue)) = (self.output.playback(), cue) {
                 p.mixer.cue(cue, now_ms);
             }
         }
@@ -223,8 +239,7 @@ impl Sound {
         if matches!(frame.flow, Flow::Stopping | Flow::Exited) {
             self.silence();
             if frame.flow == Flow::Exited {
-                self.playback = None;
-                self.device = None;
+                self.output = Output::Stopped;
             }
         } else if options.focused {
             self.recover();
@@ -234,7 +249,7 @@ impl Sound {
             game,
             options,
             delta,
-            self.playback.as_mut().map(|p| &mut p.mixer),
+            self.output.playback().map(|p| &mut p.mixer),
         );
         let cue = if playing {
             self.feedback.observe(&frame)
@@ -242,7 +257,7 @@ impl Sound {
             self.feedback = Feedback::default();
             None
         };
-        if let Some(p) = &mut self.playback {
+        if let Some(p) = self.output.playback() {
             if let Some(cue) = cue {
                 p.mixer.cue(cue, now_ms);
             }

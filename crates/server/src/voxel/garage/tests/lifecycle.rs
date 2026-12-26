@@ -9,12 +9,15 @@ fn replayed_inspection_cannot_restore_revoked_boarding_access() {
     p.character.body.grounded = true;
     let inspect_request = request(&w, 1, VehicleAction::Inspect { id: 1 });
     run(&mut w, inspect_request, true);
-    assert!(w.players[&1].actions.garage.inspected);
+    assert_eq!(
+        w.players[&1].actions.garage.selection,
+        Selection::Inspected(vehicle(&w).id)
+    );
     w.players.get_mut(&1).unwrap().character.yaw = std::f32::consts::PI;
     assert!(w.vehicle_cargo(1).is_none());
     w.players.get_mut(&1).unwrap().character.yaw = 0.;
     w.vehicle_command(1, inspect_request);
-    assert!(!w.players[&1].actions.garage.inspected);
+    assert_eq!(w.players[&1].actions.garage.selection, Selection::Closed);
     assert!(w.vehicle_cargo(1).is_none());
 
     let board = VehicleAction::Board { target: target(&w) };
@@ -35,7 +38,7 @@ fn replayed_inspection_cannot_restore_revoked_boarding_access() {
     let retry = request(&w, 1, board);
     run(&mut w, retry, true);
     assert_eq!(vehicle(&w).driver, Some(1));
-    assert!(!w.players[&1].actions.garage.inspected);
+    assert_eq!(w.players[&1].actions.garage.selection, Selection::Closed);
 }
 
 #[test]
@@ -131,7 +134,7 @@ fn death_successor_and_relogin_start_without_selection_or_receipt() {
     w.end_life(1);
     w.vehicle_command(1, old);
     assert!(w.players[&1].actions.garage.reply.is_none());
-    assert!(w.players[&1].actions.garage.selected.is_none());
+    assert_eq!(w.players[&1].actions.garage.selection, Selection::Closed);
     w.new_character(1, 1);
     assert_eq!(w.players[&1].character.life.generation, 2);
     w.players.get_mut(&1).unwrap().character.body.position = FEET;

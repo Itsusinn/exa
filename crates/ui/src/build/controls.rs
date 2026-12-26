@@ -1,4 +1,5 @@
 use super::{industry, theme, Kind, Panel, Specs};
+use crate::activation::{Activation, Policy};
 use egui::{
     vec2, Event, Key, PointerButton, RawInput, Rect, Response, RichText, ScrollArea, Stroke,
     TextEdit, Ui, UiBuilder,
@@ -18,12 +19,12 @@ pub(super) enum Button {
 pub(super) struct Controls {
     pub(super) hits: Vec<(Button, Rect)>,
     pub(super) focus: Option<Button>,
+    // Esc and Tab can dismiss a panel even without a drawable area.
     pub(super) leave: Option<Panel>,
     shown_hits: Vec<(Button, Rect)>,
     shown_focus: Option<Button>,
     reveal: bool,
-    pressed: Option<Button>,
-    queued: Option<Button>,
+    activation: Activation<Button>,
 }
 
 impl Controls {
@@ -40,8 +41,7 @@ impl Controls {
     }
 
     fn clear_edges(&mut self) {
-        self.pressed = None;
-        self.queued = None;
+        self.activation = Activation::Idle;
         self.reveal = false;
     }
 
@@ -61,12 +61,11 @@ impl Controls {
     pub(super) fn activate(&mut self) {
         if matches!(self.focus, Some(Button::Edit(_))) {
             self.cycle(false);
-        } else if self
-            .hits
-            .iter()
-            .any(|(b, r)| Some(*b) == self.focus && r.is_positive())
+        } else if let Some(key) = self
+            .focus
+            .filter(|key| self.hits.iter().any(|(b, r)| b == key && r.is_positive()))
         {
-            self.queued = self.focus;
+            self.activation = Activation::Queued(key);
         } else {
             self.reveal = true;
         }
@@ -81,20 +80,11 @@ impl Controls {
             Event::Text(text) | Event::Paste(text) => {
                 !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
             }
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed: true,
-                ..
-            } => {
-                self.pressed = self.hits.iter().find(|h| h.1.contains(*pos)).map(|h| h.0);
+            _ => {
+                self.activation
+                    .pointer(event, &self.hits, Policy::KeyboardFirst);
                 true
             }
-            Event::PointerGone => {
-                self.pressed = None;
-                true
-            }
-            _ => true,
         });
     }
 
@@ -116,12 +106,8 @@ impl Controls {
             draw.edit.or(self.focus)
         };
         self.reveal = false;
-        let mouse = draw.click.filter(|&b| self.pressed == Some(b));
-        if draw.released || self.queued.is_some() {
-            self.pressed = None;
-        }
         let enabled = |b: &Button| self.hits.iter().any(|h| h.0 == *b);
-        let next = self.queued.take().or(mouse).filter(enabled);
+        let next = self.activation.finish(draw.click, enabled).filter(enabled);
         self.focus = next
             .map(|b| match b {
                 Button::Step(i, _) => Button::Edit(i),
@@ -138,7 +124,6 @@ pub(super) struct Drawing {
     pub(super) click: Option<Button>,
     hits: Vec<(Button, Rect)>,
     edit: Option<Button>,
-    released: bool,
     focus: Option<Button>,
     reveal: bool,
 }
@@ -268,7 +253,6 @@ impl Drawing {
     pub(super) fn layout(&mut self, ui: &mut Ui, area: Rect, page: &mut Specs, title: &str) {
         self.focus = page.controls.focus;
         self.reveal = page.controls.reveal;
-        self.released = ui.input(|i| i.pointer.primary_released());
         let rect = Rect::from_center_size(area.center(), area.size().min(vec2(460., 500.)));
         ui.painter_at(rect).rect_filled(rect, 8, theme::INK);
         let body = rect.shrink(12.);

@@ -20,14 +20,21 @@ mod reader;
 mod tests;
 
 #[derive(Default)]
+enum Pass {
+    #[default]
+    Idle,
+    Drawing,
+    ImportStaged,
+}
+
+#[derive(Default)]
 pub(in crate::ui) struct Page {
     specs: Specs,
     opening: bool,
     leaving: Option<(Scope, Panel)>,
     pub editing: bool,
     layout: u64,
-    unpresented: bool,
-    staged_import: bool,
+    pass: Pass,
     reader: reader::Reader,
 }
 
@@ -65,17 +72,17 @@ impl Page {
         self.leaving = None;
         self.opening = false;
         self.editing = false;
-        self.unpresented = false;
-        self.staged_import = false;
+        self.pass = Pass::Idle;
         self.layout = self.layout.wrapping_add(1);
         // Keep the read slot occupied across close and reopen until the old task returns.
         self.reader.invalidate();
     }
 
     fn discard_unpresented(&mut self) {
-        if std::mem::take(&mut self.unpresented) {
-            self.specs
-                .discard_unpresented(std::mem::take(&mut self.staged_import));
+        match std::mem::take(&mut self.pass) {
+            Pass::Idle => {}
+            Pass::Drawing => self.specs.discard_unpresented(false),
+            Pass::ImportStaged => self.specs.discard_unpresented(true),
         }
     }
 
@@ -103,7 +110,7 @@ impl Page {
     ) -> build::Pass<'a> {
         self.discard_unpresented();
         self.layout = self.layout.wrapping_add(1);
-        self.unpresented = true;
+        self.pass = Pass::Drawing;
         if self.leaving.is_some() {
             raw.events.clear();
         }
@@ -135,7 +142,7 @@ impl Page {
             Action::Apply(apply)
         } else {
             let import = result.import?;
-            self.staged_import = true;
+            self.pass = Pass::ImportStaged;
             Action::Import(import)
         };
         Some(Request::Build(result.scope, self.layout, Box::new(action)))
@@ -155,7 +162,7 @@ impl Status {
             || self.world.ui.panel != Panel::Build
             || self.world.hud.consumes(None)
             || game.frame().scope != scope
-            || !self.world.build.unpresented
+            || matches!(self.world.build.pass, Pass::Idle)
             || self.world.build.layout != layout
         {
             return Effects::default();
@@ -171,7 +178,7 @@ impl Status {
                 }
             },
             Action::Import(import) => {
-                page.staged_import = false;
+                page.pass = Pass::Drawing;
                 page.reader
                     .start(scope, import, &self.paths, &mut page.specs, game);
                 return Effects::default();
@@ -191,11 +198,11 @@ impl Status {
             && !self.menu.visible()
             && !self.world.hud.consumes(None);
         let page = &mut self.world.build;
-        if page.staged_import {
+        match std::mem::take(&mut page.pass) {
+            Pass::Idle => {}
+            Pass::Drawing => page.specs.presented(),
             // The host abandoned import. Clear the button's waiting state.
-            page.discard_unpresented();
-        } else if std::mem::take(&mut page.unpresented) {
-            page.specs.presented();
+            Pass::ImportStaged => page.specs.discard_unpresented(true),
         }
         if let Err(error) = page.reader.poll(current, &mut page.specs, game) {
             self.warn("Could not load the column design", error);

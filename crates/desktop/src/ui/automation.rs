@@ -78,35 +78,54 @@ impl Screen {
 #[derive(Default)]
 pub(super) struct Layout {
     pub(super) root: Option<std::path::PathBuf>,
-    screen: Option<Screen>,
-    pub(super) presented: bool,
+    pass: Pass,
     labels: Vec<(Rect, Arc<Galley>)>,
-    pending: Option<UiAction>,
+}
+
+#[derive(Default)]
+enum Pass {
+    #[default]
+    Empty,
+    Drawing(Screen),
+    Presented(Screen),
+    Queued(Screen, UiAction),
 }
 
 impl Layout {
+    // The MCP directory belongs to the session, even when the window loses focus.
+    pub(super) fn invalidate(&mut self) {
+        self.pass = Pass::Empty;
+        self.labels.clear();
+    }
+
+    pub(super) fn presented(&mut self) {
+        if let Pass::Drawing(screen) = self.pass {
+            self.pass = Pass::Presented(screen);
+        }
+    }
+
     pub(super) fn begin(&mut self, ui: &mut Status, game: &Controller, size: [u32; 2], dpi: f64) {
         let screen = Screen::current(ui, game, size, dpi);
         // A resize or session transition can occur between the request and redraw.
         // Send events only through the UI branch of route, never the world translator.
-        if let Some(action) = self.pending.take() {
-            if self.screen == Some(screen) && self.presented && ui.focused && !ui.blocked {
+        if let Pass::Queued(source, action) =
+            std::mem::replace(&mut self.pass, Pass::Drawing(screen))
+        {
+            if source == screen && ui.focused && !ui.blocked {
                 action.dispatch(|event| {
                     ui.event(&event, game.capture());
                 });
             }
         }
-        self.presented = false;
-        self.screen = Some(screen);
     }
 
     pub(super) fn record(&mut self, output: &Output) {
-        self.labels.clear();
         let full = &output.full;
-        let Some(screen) = self.screen.filter(|s| s.scale == full.pixels_per_point) else {
-            self.screen = None;
-            return;
+        let screen = match self.pass {
+            Pass::Drawing(screen) if screen.scale == full.pixels_per_point => screen,
+            _ => return self.invalidate(),
         };
+        self.labels.clear();
         let viewport = Rect::from_min_size(
             Pos2::ZERO,
             screen.size.map(|v| v as f32 / screen.scale).into(),
@@ -149,9 +168,7 @@ impl Status {
         let layout = self.automation.as_mut().ok_or("virtual UI is disabled")?;
         if !self.focused
             || self.blocked
-            || !layout.presented
-            || layout.pending.is_some()
-            || layout.screen != Some(screen)
+            || !matches!(layout.pass, Pass::Presented(source) if source == screen)
             || size.contains(&0)
         {
             return Err("UI is not ready; wait for a new presented frame".into());
@@ -209,7 +226,7 @@ impl Status {
                 }
             }
         }
-        layout.pending = Some(action);
+        layout.pass = Pass::Queued(screen, action);
         Ok(json!({"queued": true}))
     }
 }

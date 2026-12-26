@@ -163,7 +163,11 @@ fn lost_coverage_rejection_changed_owner_and_expiry_are_terminal() {
         }
         o.advance(&f, if case == "late" { now + TIMEOUT } else { now });
         assert!(o.output.contact.is_none(), "{case}");
-        assert!(o.window.is_none_or(|w| w.observation.is_none()), "{case}");
+        assert!(
+            o.window
+                .is_none_or(|w| matches!(w.evidence, Evidence::Ambiguous)),
+            "{case}"
+        );
     }
 }
 
@@ -176,11 +180,17 @@ fn rapid_commands_extend_the_deadline_and_ambiguous_neighbors_never_emit() {
     let f = Frame { scope, ..frame(&m) };
     for dt in [800, 1600] {
         o.observe(&f, MINE, now + Duration::from_millis(dt));
-        assert!(o.window.as_ref().unwrap().observation.is_none());
+        assert!(matches!(
+            o.window.as_ref().unwrap().evidence,
+            Evidence::Ambiguous
+        ));
     }
     let t = now + Duration::from_millis(2450);
     o.observe(&f, PLACE, t);
-    assert!(o.window.as_ref().unwrap().observation.is_some());
+    assert!(matches!(
+        o.window.as_ref().unwrap().evidence,
+        Evidence::Tracking(_)
+    ));
     m.terrain.set(NEXT, STONE);
     m.terrain.set([-3, 7, 6], STONE);
     stock(&mut m, 0);
@@ -246,7 +256,7 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
         let mut o = Observer::default();
         o.observe(&f, Intent::Pickup, now);
         assert_eq!(
-            o.window.as_ref().unwrap().observation.is_none(),
+            matches!(o.window.as_ref().unwrap().evidence, Evidence::Ambiguous),
             matches!(case, "many" | "outside")
         );
         if case != "duplicate" {
@@ -266,6 +276,23 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn superseded_feedback_never_replaces_the_new_notice_with_a_late_hit_or_timeout() {
+    let now = Instant::now();
+    let mut m = sample();
+    let (mut observer, scope) = observe(&m, now, MINE);
+    let reason = ActionNotice::Problem("未发送 · 目标或物品已变化，请重选");
+    observer.report(reason.clone(), now);
+    stock(&mut m, 1);
+    m.terrain.set(CELL, AIR);
+    for at in [now, now + TIMEOUT] {
+        observer.advance(&Frame { scope, ..frame(&m) }, at);
+        assert!(observer.output.contact.is_none());
+        assert_eq!(observer.notice, Some((now, reason.clone())));
+    }
+    assert!(observer.window.is_none());
 }
 
 #[test]

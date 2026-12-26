@@ -21,13 +21,12 @@ fn arena() -> (VoxelWorld, Entity, mpsc::Receiver<ServerMessage>) {
 }
 
 fn echo(w: &VoxelWorld, h: Entity) -> Option<(u32, [f32; 3], u64, u8)> {
-    w.npcs
-        .world
-        .get::<&Hearing>(h)
-        .unwrap()
-        .echo
-        .as_ref()
-        .map(|e| (e.point.player, e.point.point, e.point.tick, e.strength))
+    match &*w.npcs.world.get::<&Hearing>(h).unwrap() {
+        Hearing::Heard { point, strength } => {
+            Some((point.player, point.point, point.tick, *strength))
+        }
+        Hearing::Silent | Hearing::DismissedThrough(_) => None,
+    }
 }
 
 fn swing(w: &mut VoxelWorld, id: u32, seq: u32) {
@@ -195,6 +194,23 @@ fn simultaneous_sounds_prefer_remaining_strength_then_lower_id() {
         assert_eq!(w.npcs.noise_stats.heard, 2);
         assert_eq!(echo(&w, h).unwrap().0, winner);
     }
+}
+
+#[test]
+fn dismissal_blocks_delayed_sounds_until_a_newer_one_arrives() {
+    let mut hearing = Hearing::default();
+    let sound = |tick| Sighting {
+        player: 1,
+        point: HIDDEN,
+        token: Default::default(),
+        tick,
+    };
+    hearing.dismiss(9);
+    hearing.record(sound(9), 20);
+    assert!(matches!(hearing, Hearing::DismissedThrough(9)));
+    hearing.record(sound(10), 1);
+    hearing.record(sound(9), 20);
+    assert!(matches!(hearing, Hearing::Heard { strength: 1, .. }));
 }
 
 #[test]

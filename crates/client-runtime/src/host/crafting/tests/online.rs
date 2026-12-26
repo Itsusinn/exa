@@ -414,12 +414,15 @@ fn survival_profession_cancel_make_and_dismantle() {
     let before = g.frame().world.inventory.clone();
     let start = prepare(&mut g, SAW, None);
     send(&mut g, start).unwrap();
+    let _ = g.focus(false);
+    let _ = g.focus(true);
     assert!(g.craft_state().cancel.is_some());
     let id = g.craft_state().pending_id.unwrap();
     receipt(&mut g, id, Event::Started);
     let cancel = g.craft_state().cancel.unwrap();
     send(&mut g, cancel).unwrap();
     let cancellation = g.craft_state().pending_id.unwrap();
+    assert!(g.craft_state().cancel.is_none());
     assert_eq!(send(&mut g, cancel), Err(CommandError::Stale));
     receipt(&mut g, cancellation, Event::Interrupted);
     assert_eq!(g.frame().world.inventory, before);

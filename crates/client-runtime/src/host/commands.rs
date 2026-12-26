@@ -1,5 +1,5 @@
 //! Revalidate scope, connection and character before handing a command to the session.
-use super::{crafting, inventory, Flow, Host, Scope};
+use super::{crafting, inventory, Host, Scope};
 use exa_client_session::session::{
     ActionFailure, EditFailure, Interaction, PageTurn, SubmitError, SubmittedEdit, VehicleClick,
 };
@@ -74,7 +74,7 @@ impl Host {
         if self.scope != scope {
             return Err(Stale.into());
         }
-        if self.flow != Flow::World || !self.session.connected() || self.seat_pending() {
+        if !self.accepts_commands() {
             return Err(Unavailable.into());
         }
         self.cancel_preview();

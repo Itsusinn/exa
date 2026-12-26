@@ -6,6 +6,25 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 const GREETING: f32 = 1.15;
 
+enum Greeting {
+    Pending,
+    Waving(f32),
+    Finished,
+}
+
+impl Greeting {
+    fn advance(&mut self, active: bool, dt: f32) -> f32 {
+        if let Self::Waving(timer) = self {
+            *timer += dt;
+            if active && *timer < GREETING {
+                return smooth(*timer / 0.34) * (1. - smooth((*timer - 0.72) / (GREETING - 0.72)));
+            }
+        }
+        *self = Self::Finished;
+        0.
+    }
+}
+
 pub(super) struct Motion {
     pub sample: Sample,
     pub mark: bool,
@@ -18,7 +37,7 @@ pub(super) struct Motion {
     breath: f32,
     travel: f32,
     coast: f32,
-    elapsed: f32,
+    greeting: Greeting,
 }
 
 fn approach(v: f32, goal: f32, step: f32) -> f32 {
@@ -44,7 +63,11 @@ impl Motion {
             breath: (id % 17) as f32 * TAU / 17.,
             travel: 0.,
             coast: 0.,
-            elapsed: if sample.greeting { -1. } else { GREETING },
+            greeting: if sample.greeting {
+                Greeting::Pending
+            } else {
+                Greeting::Finished
+            },
         }
     }
 
@@ -65,12 +88,15 @@ impl Motion {
         } else {
             offset.length_squared() >= 4.
         };
-        let wave = resident && next.greeting && (changed || !old.greeting || self.elapsed < 0.);
+        let wave = resident
+            && next.greeting
+            && (changed || !old.greeting || matches!(self.greeting, Greeting::Pending));
         let reset = changed || snap || self.far != far;
         if reset {
             *self = Self::new(id, next, self.mark);
             self.far = far;
-            self.elapsed = GREETING;
+            // Distance cuts and teleports must not replay an ongoing greeting.
+            self.greeting = Greeting::Finished;
         }
         self.sample = next;
         if far {
@@ -103,7 +129,7 @@ impl Motion {
             }
         }
         if wave {
-            self.elapsed = 0.;
+            self.greeting = Greeting::Waving(0.);
             self.travel = 0.;
             self.coast = 0.;
         }
@@ -124,13 +150,7 @@ impl Motion {
         self.hurt = approach(self.hurt, 0., 4.5 * dt);
         self.breath = (self.breath + 2.3 * dt) % TAU;
         if resident {
-            self.elapsed = if next.greeting {
-                (self.elapsed + dt).min(GREETING)
-            } else {
-                GREETING
-            };
-            let envelope = smooth(self.elapsed / 0.34)
-                * (1. - smooth((self.elapsed - 0.72) / (GREETING - 0.72)));
+            let envelope = self.greeting.advance(next.greeting, dt);
             self.wave = approach(self.wave, envelope, 5. * dt);
         }
     }
@@ -157,6 +177,10 @@ impl Motion {
         let swing = self.phase.sin() * self.stride;
         let inhale = self.breath.sin();
         let transfer = self.phase.cos() * self.stride;
+        let elapsed = match self.greeting {
+            Greeting::Waving(t) => t,
+            Greeting::Pending | Greeting::Finished => GREETING,
+        };
         let recoil = smooth(self.hurt);
         let lean = if zombie { -0.19 } else { 0. };
         let (torso, head) = {
@@ -203,7 +227,7 @@ impl Motion {
                     vec3(
                         elbow + (1.67 - elbow) * wave,
                         0.,
-                        0.34 * (self.elapsed * TAU * 1.8).sin() * wave,
+                        0.34 * (elapsed * TAU * 1.8).sin() * wave,
                     ),
                 );
             // Plant the lowest edge of the rotated sole, lifting only the swinging foot.

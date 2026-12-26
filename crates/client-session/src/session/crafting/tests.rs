@@ -223,6 +223,7 @@ fn full_queue_needs_and_craft_have_independent_commits_and_bounded_numbers() {
     ));
     assert_eq!(session.select_profession(&ctx, Profession::Medic), Ok(1));
     assert_eq!(session.craft_pending(), Some(1));
+    assert_eq!(session.cancellable_craft(), None);
     assert_eq!(session.craft_view().unwrap().progression.profession(), None);
     assert_eq!(
         session.select_profession(&ctx, Profession::Medic),
@@ -341,6 +342,12 @@ fn preflight_pins_slot_instance_revision_and_life_without_mutating_the_bag() {
         .unwrap();
     assert_eq!(session.start_craft(&plan), Ok(1));
     assert_eq!(session.model.inventory, s.inventory);
+    assert_eq!(session.cancellable_craft(), Some(1));
+    assert!(matches!(
+        session.cancel_craft(&session.craft_context().unwrap(), 1),
+        Err(CraftFailure::Transport(_))
+    ));
+    assert_eq!(session.cancellable_craft(), Some(1));
     let r = peer.craft_request();
     assert_eq!(r.revision, 11);
     assert_eq!(
@@ -356,6 +363,7 @@ fn preflight_pins_slot_instance_revision_and_life_without_mutating_the_bag() {
         CraftAction::Cancel { action_id: 1 }
     );
     assert_eq!(session.craft_pending(), Some(2));
+    assert_eq!(session.cancellable_craft(), None);
 }
 
 #[test]
@@ -378,6 +386,7 @@ fn unchanged_input_ack_allows_progress_rejection_and_earlier_completion() {
         view(&mut s).active.as_mut().unwrap().remaining_ticks = remaining;
         legacy_snapshot(&mut session, &s);
         assert_eq!(session.craft_pending(), None);
+        assert_eq!(session.cancellable_craft(), Some(1));
         assert_eq!(
             session
                 .craft_view()

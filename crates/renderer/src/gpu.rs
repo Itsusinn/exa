@@ -76,14 +76,46 @@ struct Objects {
     actors: bool,
 }
 
+// The desktop configures all three filters each frame. Disabling an
+// inactive filter must leave the active one and its attachments intact.
+#[derive(Default)]
+enum Antialiasing {
+    #[default]
+    Off,
+    Fxaa(fxaa::Fxaa),
+    Msaa(msaa::Multisample),
+    Taa(Box<taa::Temporal>),
+}
+
+impl Antialiasing {
+    fn fxaa(&self) -> Option<&fxaa::Fxaa> {
+        match self {
+            Self::Fxaa(aa) => Some(aa),
+            _ => None,
+        }
+    }
+
+    fn msaa(&self) -> Option<&msaa::Multisample> {
+        match self {
+            Self::Msaa(aa) => Some(aa),
+            _ => None,
+        }
+    }
+
+    fn taa_mut(&mut self) -> Option<&mut taa::Temporal> {
+        match self {
+            Self::Taa(aa) => Some(aa),
+            _ => None,
+        }
+    }
+}
+
 pub struct Renderer {
     tone: tone::Tone,
     figures: actors::Figures,
     foliage: foliage::Foliage,
-    fxaa: Option<fxaa::Fxaa>,
-    msaa: Option<msaa::Multisample>,
+    aa: Antialiasing,
     programs: [Option<msaa::Program>; 2],
-    taa: Option<taa::Temporal>,
     publication: taa::Publication,
     caster: shadow::Caster,
     shadows: shadow::Map,
@@ -180,10 +212,8 @@ impl Renderer {
             pipelines,
             figures,
             foliage: foliage::Foliage::new(device),
-            fxaa: None,
-            msaa: None,
+            aa: Antialiasing::Off,
             programs: Default::default(),
-            taa: None,
             publication: None,
             caster,
             shadows,
@@ -221,9 +251,7 @@ impl Renderer {
     pub fn reset(&mut self, game: &mut Controller) {
         self.clear_actors();
         self.tone.clear();
-        self.fxaa = None;
-        self.msaa = None;
-        self.taa = None;
+        self.aa = Antialiasing::Off;
         self.publication = None;
         self.indirect = None;
         self.foliage.clear();
@@ -353,7 +381,7 @@ impl Renderer {
         self.faults.check()?;
         let output = color;
         let refraction = self.water.binding(depth)?;
-        let ms = self.msaa.as_ref();
+        let ms = self.aa.msaa();
         let resolved_depth = depth;
         let (pipes, depth) = if let Some(m) = ms {
             m.validate(color, depth)?;

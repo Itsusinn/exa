@@ -1,4 +1,5 @@
 //! Native exa UI. The host owns egui context, platform output, Controller and settings file.
+mod activation;
 pub mod build;
 pub mod crafting;
 pub mod design;

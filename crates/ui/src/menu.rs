@@ -75,8 +75,7 @@ pub struct Menu {
     page: Panel,
     flow: Flow,
     navigation: Navigation,
-    listening: Option<exa_client_runtime::input::Binding>,
-    binding_notice: String,
+    listening: Option<bindings::Capture>,
     feedback: String,
     save_error: Option<String>,
     cancelled: bool,
@@ -100,7 +99,6 @@ impl Menu {
             flow: Flow::Home,
             navigation: Navigation::default(),
             listening: None,
-            binding_notice: String::new(),
             feedback: String::new(),
             save_error: None,
             cancelled: false,
@@ -235,9 +233,7 @@ impl Menu {
         if !focused {
             self.cancel_binding();
         }
-        if let Some(binding) = self.listening {
-            self.capture_binding(binding, &mut raw);
-        }
+        self.capture_binding(&mut raw);
         let mut click = None;
         if visible
             && self.navigation.keys(ctx, &mut raw)

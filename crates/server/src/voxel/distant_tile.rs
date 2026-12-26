@@ -4,22 +4,27 @@ use exa_protocol::DistantTileKey;
 pub(super) struct Assembly {
     key: DistantTileKey,
     coverage: Vec<bool>,
-    covered: usize,
-    /// At stride32 retain the stride16 contributions until all 1024 columns
-    /// are present; a parent is never synthesized from missing/AIR children.
+    progress: Progress,
+    // Keep all source contributions so edits only invalidate affected columns.
     data: Vec<u8>,
-    coarse: Option<Vec<u8>>,
+}
+
+enum Progress {
+    Collecting { missing: usize },
+    Ready,
+    // A stride-32 root requires a final reduction of all 1024 columns.
+    Reduced(Vec<u8>),
 }
 
 impl Assembly {
     pub(super) fn new(key: DistantTileKey) -> Self {
         let edge = if key.stride == 32 { 32 } else { 16 };
+        let missing = usize::from(key.stride).pow(2);
         Self {
             key,
-            coverage: vec![false; usize::from(key.stride).pow(2)],
-            covered: 0,
+            coverage: vec![false; missing],
+            progress: Progress::Collecting { missing },
             data: vec![0; edge * edge * 128 / usize::from(key.y_stride())],
-            coarse: None,
         }
     }
 
@@ -36,12 +41,19 @@ impl Assembly {
         let index = self.index(column);
         if self.coverage[index] {
             self.coverage[index] = false;
-            self.covered -= 1;
-            self.coarse = None;
+            self.progress = Progress::Collecting {
+                missing: match self.progress {
+                    Progress::Collecting { missing } => missing + 1,
+                    Progress::Ready | Progress::Reduced(_) => 1,
+                },
+            };
         }
     }
 
     pub(super) fn add(&mut self, column: [i32; 2], summary: &Summary) -> bool {
+        let Progress::Collecting { missing } = self.progress else {
+            return false;
+        };
         let stride = self.key.stride.min(16);
         let Some(source) = summary.get(stride) else {
             return false;
@@ -62,25 +74,31 @@ impl Assembly {
             }
         }
         self.coverage[index] = true;
-        self.covered += 1;
-        if self.covered == self.coverage.len() && self.key.stride == 32 {
-            self.coarse = Some(reduce_layer(&self.data, 32, 32, false));
-        }
+        self.progress = if missing > 1 {
+            Progress::Collecting {
+                missing: missing - 1,
+            }
+        } else if self.key.stride == 32 {
+            Progress::Reduced(reduce_layer(&self.data, 32, 32, false))
+        } else {
+            Progress::Ready
+        };
         true
     }
 
     pub(super) fn blocks(&self) -> Option<&[u8]> {
-        if self.covered != self.coverage.len() {
-            return None;
-        }
-        if self.key.stride == 32 {
-            self.coarse.as_deref()
-        } else {
-            Some(&self.data)
+        match &self.progress {
+            Progress::Collecting { .. } => None,
+            Progress::Ready => Some(&self.data),
+            Progress::Reduced(blocks) => Some(blocks),
         }
     }
     pub(super) fn bytes(&self) -> usize {
-        self.data.len() + self.coverage.len() + self.coarse.as_ref().map_or(0, Vec::len)
+        let extra = match &self.progress {
+            Progress::Reduced(blocks) => blocks.len(),
+            _ => 0,
+        };
+        self.data.len() + self.coverage.len() + extra
     }
 }
 
@@ -110,10 +128,15 @@ mod tests {
         blocks[32767] = PLANK;
         tile.add([-1, -1], &Summary::from_column(blocks, 16));
         assert_eq!(tile.blocks().unwrap().len(), 8192);
+        assert!(!tile.add([-1, -1], &empty));
         assert_eq!(tile.blocks().unwrap()[8191], PLANK);
         tile.clear([-1, -1]);
+        tile.clear([-1, -1]);
+        tile.clear([-2, -2]);
         assert!(tile.blocks().is_none());
-        tile.add([-1, -1], &empty);
+        assert!(tile.add([-1, -1], &empty));
+        assert!(tile.blocks().is_none());
+        assert!(tile.add([-2, -2], &empty));
         assert!(tile.blocks().unwrap().iter().all(|&v| v == AIR));
     }
 }

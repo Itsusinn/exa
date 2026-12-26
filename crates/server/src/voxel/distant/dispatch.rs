@@ -15,21 +15,37 @@ impl VoxelWorld {
     }
 }
 
-impl View {
-    fn enqueue_view(&mut self, tx: &mpsc::Sender<ServerMessage>, center: [i32; 2]) -> bool {
-        let epoch = self.epoch.checked_add(1).expect("view epoch exhausted");
+impl Subscription {
+    fn center(&self) -> Option<[i32; 2]> {
+        self.queued.as_ref().map(|view| view.center)
+    }
+
+    fn queue_view(
+        &mut self,
+        tx: &mpsc::Sender<ServerMessage>,
+        center: [i32; 2],
+    ) -> Option<&mut View> {
+        if self.center() == Some(center) {
+            return self.queued.as_mut();
+        }
+        let previous = self.queued.as_ref().map_or(0, |view| view.epoch);
+        let epoch = previous.checked_add(1).expect("view epoch exhausted");
         if !delivery::try_stream(tx, ServerMessage::DistantView { epoch, center }) {
-            return false;
+            return None;
         }
-        self.center = Some(center);
-        self.epoch = epoch;
-        self.nodes = distant_plan(center).nodes;
-        self.nodes.sort_by_key(|&key| priority(key, center));
-        if !self.sent.is_empty() {
-            let allowed: BTreeSet<_> = self.nodes.iter().copied().collect();
-            self.sent.retain(|key, _| allowed.contains(key));
+        let mut nodes = distant_plan(center).nodes;
+        nodes.sort_by_key(|&key| priority(key, center));
+        let mut sent = self.queued.take().map(|view| view.sent).unwrap_or_default();
+        if !sent.is_empty() {
+            let allowed: BTreeSet<_> = nodes.iter().copied().collect();
+            sent.retain(|key, _| allowed.contains(key));
         }
-        true
+        Some(self.queued.insert(View {
+            center,
+            epoch,
+            nodes,
+            sent,
+        }))
     }
 
     fn stream(
@@ -45,17 +61,17 @@ impl View {
         if !connection.preview_ready() {
             return;
         }
-        if self.center != Some(center) && !self.enqueue_view(tx, center) {
+        let Some(view) = self.queue_view(tx, center) else {
             return;
-        }
+        };
 
         let (mut count, mut bytes) = (0, 0);
-        for &key in &self.nodes {
+        for &key in &view.nodes {
             if count == BATCH_COLUMNS || !connection.preview_ready() {
                 break;
             }
             let revision = state.tile_revision(key);
-            if self.sent.get(&key) == Some(&revision) {
+            if view.sent.get(&key) == Some(&revision) {
                 continue;
             }
             let Some(tile) = state.tiles.peek(key) else {
@@ -79,7 +95,7 @@ impl View {
             if !delivery::try_stream(
                 tx,
                 ServerMessage::DistantTile {
-                    epoch: self.epoch,
+                    epoch: view.epoch,
                     key,
                     revision,
                     blocks: blocks.to_vec(),
@@ -92,7 +108,7 @@ impl View {
                 budget.spend(size);
             }
             bytes += size;
-            self.sent.insert(key, revision);
+            view.sent.insert(key, revision);
             state.tiles.touch(key);
         }
     }
@@ -103,12 +119,12 @@ impl State {
         // Check the last queued centers by ID, independent of hash table order.
         let centers = players
             .iter()
-            .filter_map(|(&id, player)| player.view.distant.center.map(|center| (id, center)));
+            .filter_map(|(&id, player)| player.view.distant.center().map(|center| (id, center)));
         if self.views.len() == centers.clone().count()
             && self.views.iter().all(|&(id, center)| {
                 players
                     .get(&id)
-                    .is_some_and(|p| p.view.distant.center == Some(center))
+                    .is_some_and(|p| p.view.distant.center() == Some(center))
             })
         {
             return;
@@ -117,7 +133,8 @@ impl State {
         self.views.extend(centers);
         self.wanted = players
             .values()
-            .flat_map(|p| p.view.distant.nodes.iter().copied())
+            .filter_map(|p| p.view.distant.queued.as_ref())
+            .flat_map(|view| view.nodes.iter().copied())
             .collect();
     }
 }

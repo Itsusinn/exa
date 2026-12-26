@@ -17,6 +17,18 @@ pub struct RecipeRequest<'a> {
 }
 
 impl RecipeRequest<'_> {
+    /// Pin the exact stack for later comparison. Run preflight first to also
+    /// validate whether this recipe requires or forbids a target.
+    pub fn bind_target(
+        self,
+        inventory: &PlayerInventory,
+    ) -> Result<Option<(u8, InventoryEntry)>, CraftError> {
+        check_snapshot(inventory, self.expected_revision)?;
+        self.target_slot
+            .map(|slot| Ok((slot, target_entry(inventory, slot)?.clone())))
+            .transpose()
+    }
+
     /// Check feasibility without allocating world identities or exposing a candidate bag.
     pub fn preview(
         self,
@@ -52,13 +64,10 @@ impl RecipeRequest<'_> {
             .ok_or(CraftError::UnknownRecipe)?;
         let target = |id: &str| {
             let slot = self.target_slot.ok_or(CraftError::InvalidTarget)?;
-            let entry = inventory
-                .slots
-                .get(usize::from(slot))
-                .ok_or(CraftError::InvalidSlot)?
-                .as_ref()
-                .filter(|e| e.item_id == id)
-                .ok_or(CraftError::TargetChanged)?;
+            let entry = target_entry(inventory, slot)?;
+            if entry.item_id != id {
+                return Err(CraftError::TargetChanged);
+            }
             Ok((slot, entry))
         };
         let mut tools = Vec::with_capacity(recipe.tools.len() + 1);
@@ -113,6 +122,15 @@ impl RecipeRequest<'_> {
             },
         )
     }
+}
+
+fn target_entry(inventory: &PlayerInventory, slot: u8) -> Result<&InventoryEntry, CraftError> {
+    inventory
+        .slots
+        .get(usize::from(slot))
+        .ok_or(CraftError::InvalidSlot)?
+        .as_ref()
+        .ok_or(CraftError::TargetChanged)
 }
 
 fn bind_tools<'a>(

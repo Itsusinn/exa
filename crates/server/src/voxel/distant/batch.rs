@@ -54,14 +54,15 @@ impl State {
                 if requests.len() == BATCH_COLUMNS {
                     break;
                 }
+                let Some(view) = &p.view.distant.queued else {
+                    continue;
+                };
                 if !p.connection.preview_ready()
-                    || p.view.distant.center != Some(column_at(p.character.body.position))
+                    || view.center != column_at(p.character.body.position)
                 {
                     continue;
                 }
-                if let Some((column, minimum)) =
-                    self.request(&p.view.distant, terrain, &selected, patches)
-                {
+                if let Some((column, minimum)) = self.request(view, terrain, &selected, patches) {
                     selected.insert(column);
                     requests.push((column, minimum));
                 }

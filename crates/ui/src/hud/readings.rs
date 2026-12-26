@@ -28,8 +28,7 @@ pub(super) struct Feedback {
     job: Option<(u64, String)>,
     action_at: Option<std::time::Instant>,
     pending: bool,
-    message: Option<(String, Color32)>,
-    until: f64,
+    message: Option<(String, Color32, f64)>,
     pub hurt_until: f64,
     pub held_until: f64,
 }
@@ -146,15 +145,14 @@ impl Feedback {
         self.pending = view.craft_pending;
         if in_panel {
             self.message = None;
-        } else if next.is_some() {
-            self.message = next;
-            self.until = now + 3.;
+        } else if let Some((text, tint)) = next {
+            self.message = Some((text, tint, now + 3.));
         }
     }
 
     pub fn message(&self, now: f64) -> Option<(&str, Color32, f64)> {
-        let (text, tint) = self.message.as_ref().filter(|_| now < self.until)?;
-        Some((text, *tint, self.until))
+        let (text, tint, until) = self.message.as_ref()?;
+        (now < *until).then_some((text, *tint, *until))
     }
 
     pub fn progress(&self, f: &Frame<'_>) -> Option<String> {

@@ -18,6 +18,14 @@ mod files;
 mod tests;
 
 #[derive(Default)]
+enum Pass {
+    #[default]
+    Idle,
+    Drawing,
+    FileStarted,
+}
+
+#[derive(Default)]
 pub(in crate::ui) struct Page {
     ui: Designer,
     files: files::Files,
@@ -25,8 +33,7 @@ pub(in crate::ui) struct Page {
     leaving: Option<(Scope, Panel)>,
     cycle: Option<Intent<'static>>,
     layout: u64,
-    unpresented: bool,
-    file_started: bool,
+    pass: Pass,
     pub editing: bool,
 }
 
@@ -81,12 +88,11 @@ impl Page {
         self.opening = false;
         self.leaving = None;
         self.cycle = None;
-        self.unpresented = false;
-        self.file_started = false;
+        self.pass = Pass::Idle;
     }
 
     pub(super) fn discard_unpresented(&mut self) {
-        if self.unpresented {
+        if !matches!(self.pass, Pass::Idle) {
             // Invalidate unpresented hits, navigation and actions. Preserve numeric edits and delivery of accepted tasks.
             self.ui.discard_unpresented();
             self.clear_frame();
@@ -126,7 +132,7 @@ impl Page {
     ) -> design::Pass<'a> {
         self.discard_unpresented();
         self.layout = self.layout.wrapping_add(1);
-        self.unpresented = true;
+        self.pass = Pass::Drawing;
         if self.leaving.is_some() {
             raw.events.clear();
         }
@@ -202,7 +208,7 @@ impl Status {
     ) -> Effects<'static> {
         if !self.designing()
             || game.frame().scope != action.scope
-            || !self.world.design.unpresented
+            || !matches!(self.world.design.pass, Pass::Drawing)
             || self.world.design.layout != action.layout
         {
             return Effects::default();
@@ -223,7 +229,7 @@ impl Status {
                 if let Some(reply) = page.files.start(task, saving) {
                     page.reply(saving, reply, game, &self.paths);
                 } else {
-                    page.file_started = true;
+                    page.pass = Pass::FileStarted;
                 }
             }
             Ok(None) | Err(Error::Command(CommandError::Stale) | Error::File(_)) => {}
@@ -238,14 +244,13 @@ impl Status {
         // Collect only on the launch frame. Show the accepted action before applying even immediate results.
         let deliver = !self.designing()
             || presented
-                && !self.world.design.file_started
+                && !matches!(self.world.design.pass, Pass::FileStarted)
                 && !self.input.has_pending()
                 && !self.input.composing()
                 && !self.context.input(|i| i.pointer.primary_down());
         let page = &mut self.world.design;
         if presented {
-            page.unpresented = false;
-            page.file_started = false;
+            page.pass = Pass::Idle;
         }
         if let Some((saving, reply)) = page.files.poll(deliver) {
             page.reply(saving, reply, game, &self.paths);

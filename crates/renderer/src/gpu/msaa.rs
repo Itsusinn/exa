@@ -1,5 +1,5 @@
 //! Share device programs, keeping at most one set of multisampled attachments.
-use super::{pipeline::Pipelines, Renderer, DEPTH};
+use super::{pipeline::Pipelines, Antialiasing, Renderer, DEPTH};
 use anyhow::{ensure, Result};
 use wgpu::{self as w, TextureUsages as Usage};
 
@@ -112,12 +112,14 @@ impl Renderer {
     pub fn set_msaa(&mut self, count: u32, [width, height]: [u32; 2]) -> Result<()> {
         self.faults.check()?;
         if count == 1 {
-            self.msaa = None;
+            if matches!(self.aa, Antialiasing::Msaa(_)) {
+                self.aa = Antialiasing::Off;
+            }
             return Ok(());
         }
         if self
-            .msaa
-            .as_ref()
+            .aa
+            .msaa()
             .is_some_and(|m| m.count == count && m.size == [width, height])
         {
             return Ok(());
@@ -129,9 +131,7 @@ impl Renderer {
         );
         let (scene, resolve) = self.program(count)?;
         let device = &self.device;
-        self.fxaa = None;
-        self.taa = None;
-        self.msaa = None;
+        self.aa = Antialiasing::Off;
         let view = |format, usage| {
             device
                 .create_texture(&w::TextureDescriptor {
@@ -164,7 +164,7 @@ impl Renderer {
             }],
         });
         self.faults.check()?;
-        self.msaa = Some(Multisample {
+        self.aa = Antialiasing::Msaa(Multisample {
             count,
             size: [width, height],
             color,

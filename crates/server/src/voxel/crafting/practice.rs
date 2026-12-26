@@ -14,26 +14,29 @@ impl Action {
     ) -> Result<Self, &'static str> {
         let inventory = &character.inventory;
         let generation = character.life.generation;
-        let preview = RecipeRequest {
+        let request = RecipeRequest {
             recipe_id: &recipe_id,
             expected_revision: inventory.revision,
             target_slot,
-        }
-        .preflight_practice(
-            generation,
-            registry,
-            crate::recipes::practice_table().map_err(|_| TABLE_UNAVAILABLE)?,
-            inventory,
-            &character.progression,
-        )
-        .map_err(practice_message)?;
+        };
+        let preview = request
+            .preflight_practice(
+                generation,
+                registry,
+                crate::recipes::practice_table().map_err(|_| TABLE_UNAVAILABLE)?,
+                inventory,
+                &character.progression,
+            )
+            .map_err(practice_message)?;
+        let target = request
+            .bind_target(inventory)
+            .map_err(|e| practice_message(e.into()))?;
         Ok(Self {
             id,
             generation,
             revision: inventory.revision,
             recipe_id,
-            target_slot,
-            target: target_slot.and_then(|slot| inventory.slots[usize::from(slot)].clone()),
+            target,
             remaining_ticks: preview.duration_ticks,
             preview,
         })
@@ -50,7 +53,7 @@ impl Action {
         let request = RecipeRequest {
             recipe_id: &self.recipe_id,
             expected_revision: self.revision,
-            target_slot: self.target_slot,
+            target_slot: self.target_slot(),
         };
         let candidate =
             instances.allocate_tool_uuids_then(self.preview.new_tool_uuid_count, |uuids| {

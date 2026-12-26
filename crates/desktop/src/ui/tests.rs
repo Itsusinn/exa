@@ -542,6 +542,8 @@ fn dpi_conversion_uses_the_frame_size_and_drops_stale_input_on_blur() {
     {
         use super::UiAction::{Click, Inspect, Text};
         let c = &mut d.controls;
+        let root = d.start.paths.settings.parent().unwrap();
+        c.ui.enable_automation(root);
         let size = [2560, 1600];
         let (mut out, _) = c.ui.layout(&mut c.game, size, 2.);
         out.full.textures_delta.clear();
@@ -559,6 +561,19 @@ fn dpi_conversion_uses_the_frame_size_and_drops_stale_input_on_blur() {
             row["x"].as_f64().unwrap() as f32,
             row["y"].as_f64().unwrap() as f32,
         );
+        c.ui.virtual_ui(&c.game, size, 2., Click(point)).unwrap();
+        assert!(c.ui.virtual_ui(&c.game, size, 2., Click(point)).is_err());
+        c.focus(false, &Forbidden);
+        c.focus(true, &Forbidden);
+        assert_eq!(
+            c.ui.automation.as_ref().unwrap().root.as_deref(),
+            Some(root)
+        );
+        assert!(c.ui.virtual_ui(&c.game, size, 2., Inspect).is_err());
+        let (mut out, _) = c.ui.layout(&mut c.game, size, 2.);
+        out.full.textures_delta.clear();
+        c.finish_ui(out, false, None, &Forbidden);
+        assert_eq!(c.ui.menu.panel(), Panel::Home);
         c.ui.virtual_ui(&c.game, size, 2., Click(point)).unwrap();
         let (mut out, _) = c.ui.layout(&mut c.game, size, 2.);
         out.full.textures_delta.clear();

@@ -36,6 +36,13 @@ pub struct Spatial<'a> {
     pub row: &'a dyn Fn(usize) -> Actor,
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+enum Stride {
+    #[default]
+    Heavy,
+    Scuff,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Track {
     id: u32,
@@ -43,7 +50,7 @@ struct Track {
     position: [f32; 3],
     moved_at: f64,
     distance: f32,
-    dragging: bool,
+    next: Stride,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -56,6 +63,7 @@ struct Candidate {
 #[derive(Default)]
 struct Strike {
     owner: u32,
+    stride: Stride,
     position: [f32; 3],
     voice: Voice,
     pan: [f32; 2],
@@ -218,10 +226,9 @@ impl Steps {
         let mut out = [[0.; 2]; 256];
         voice.mix(bank, ratio, strike.pan.map(|x| x * gain), &mut out);
         let peak = out.iter().flatten().map(|v| v.abs()).fold(0., f32::max);
-        Some(if voice.clip == pcm::STONE {
-            Footstep::Heavy(peak)
-        } else {
-            Footstep::Scuff(peak)
+        Some(match strike.stride {
+            Stride::Heavy => Footstep::Heavy(peak),
+            Stride::Scuff => Footstep::Scuff(peak),
         })
     }
 
@@ -257,7 +264,10 @@ impl Track {
             return;
         }
         self.distance += metres;
-        let stride = if self.dragging { 0.71 } else { 0.94 };
+        let (stride, next) = match self.next {
+            Stride::Heavy => (0.94, Stride::Scuff),
+            Stride::Scuff => (0.71, Stride::Heavy),
+        };
         if self.distance < stride {
             return;
         }
@@ -267,13 +277,13 @@ impl Track {
         if let Some(slot) = strikes.iter_mut().find(|s| !s.voice.playing) {
             slot.owner = self.id;
             slot.position = pos;
-            slot.voice = if self.dragging {
-                Voice::start(pcm::SAND + 1, 0.14, 0.71)
-            } else {
-                Voice::start(pcm::STONE, 0.18, 0.60)
+            slot.stride = self.next;
+            slot.voice = match self.next {
+                Stride::Scuff => Voice::start(pcm::SAND + 1, 0.14, 0.71),
+                Stride::Heavy => Voice::start(pcm::STONE, 0.18, 0.60),
             };
         }
-        self.dragging = !self.dragging;
+        self.next = next;
     }
 }
 
@@ -318,7 +328,14 @@ mod tests {
                 assert_eq!(s.owner, 31 - i as u32);
                 assert_eq!((s.voice.clip, s.voice.pitch), (clip, pitch));
             }
-            assert_eq!(steps.tracks[15].dragging, revision < 37);
+            assert_eq!(
+                steps.tracks[15].next,
+                if revision < 37 {
+                    Stride::Scuff
+                } else {
+                    Stride::Heavy
+                }
+            );
         }
     }
 }

@@ -8,6 +8,7 @@ mod ground;
 mod isolation;
 mod keys;
 mod labels;
+mod lifecycle;
 mod materials;
 #[cfg(feature = "mcp")]
 mod mcp;
@@ -15,15 +16,15 @@ mod readback;
 mod sound;
 mod ui;
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use controls::{Controls, SystemPointer};
 use exa_client_runtime::{
     input::{Event, Mode},
-    settings::Capture,
     Controller, Flow,
 };
 use exa_desktop::{shutdown, Clock, Shutdown};
 use gpu::{Graphics, Presented, Shot};
+use lifecycle::{Exit, Screenshot};
 use std::{env, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
@@ -107,22 +108,19 @@ fn main() -> Result<()> {
         first_world: Default::default(),
         controls: Controls::new(game, mode, ui),
         keys: keys::Keys::default(),
-        deadline: start + Capture::TIMEOUT,
-        capture,
+        capture: capture.map(|c| Screenshot::new(c, start)),
         #[cfg(feature = "mcp")]
         mcp,
-        ready_frames: 0,
         isolated,
-        closing: false,
+        exit: Exit::Running,
         suspended: false,
         gpu: None,
         window: None,
-        error: None,
         #[cfg(feature = "window-check")]
         check: Some(check),
     };
     events.run_app(&mut app)?;
-    if let Some(error) = app.error {
+    if let Exit::Failed(error) = app.exit {
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut app.check {
             check.world_failed(&app.controls, app.gpu.as_ref().map_or(0, |g| g.count));
@@ -157,17 +155,14 @@ struct App {
     first_world: materials::FirstWorld,
     controls: Controls,
     keys: keys::Keys,
-    deadline: Instant,
-    capture: Option<Capture>,
+    capture: Option<Screenshot>,
     #[cfg(feature = "mcp")]
     mcp: Option<mcp::Bridge>,
-    ready_frames: u32,
     isolated: bool,
-    closing: bool,
+    exit: Exit,
     suspended: bool,
     gpu: Option<Graphics>,
     window: Option<Arc<Window>>,
-    error: Option<anyhow::Error>,
     #[cfg(feature = "window-check")]
     check: Option<check::Check>,
 }
@@ -215,10 +210,10 @@ impl App {
     }
 
     fn close(&mut self) {
-        if self.closing {
+        if self.exit.closing() {
             return;
         }
-        self.closing = true;
+        self.exit.observe(true);
         self.controls.ui.sound.silence();
         let effects = self.controls.game.request_exit();
         if let Some(window) = &self.window {
@@ -233,8 +228,8 @@ impl App {
         if let Some(gpu) = &mut self.gpu {
             gpu.reset(&mut self.controls.game, &mut self.ground);
         }
-        self.error.get_or_insert(error);
         self.close();
+        self.exit.fail(error);
     }
 
     fn shot(&self, _size: [u32; 2]) -> Option<Shot> {
@@ -246,17 +241,7 @@ impl App {
         if let Some(check) = &self.check {
             return check.shot(_size);
         }
-        let capture = self.capture.as_ref()?;
-        let flow = self.controls.game.frame().flow;
-        let expected = if capture.wait_for_world {
-            Flow::World
-        } else {
-            Flow::Home
-        };
-        (flow == expected && self.ready_frames + 1 >= u32::from(capture.frames)).then(|| Shot {
-            path: capture.path.clone(),
-            deadline: self.deadline,
-        })
+        self.capture.as_ref()?.shot(self.controls.game.frame().flow)
     }
 
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
@@ -270,25 +255,37 @@ impl App {
         if let Some(check) = self.check.as_mut().filter(|check| check.is_world()) {
             self.first_world.presented(frame.flow);
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
-            self.closing |= check.world_presented(window, &mut self.controls, &frame, ui, count)?;
+            self.exit.observe(check.world_presented(
+                window,
+                &mut self.controls,
+                &frame,
+                ui,
+                count,
+            )?);
             return Ok(());
         }
         #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_menu()) {
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
-            self.closing |= check.menu_presented(window, &mut self.controls, &frame, ui, count)?;
+            self.exit.observe(check.menu_presented(
+                window,
+                &mut self.controls,
+                &frame,
+                ui,
+                count,
+            )?);
             return Ok(());
         }
         if let Some(request) = ui.request {
             self.controls
                 .dispatch_world(request, &SystemPointer(window));
         }
-        self.closing |= self.controls.finish_ui(
+        self.exit.observe(self.controls.finish_ui(
             ui.output,
             ui.menu_drawn,
             Some(window),
             &SystemPointer(window),
-        );
+        ));
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut self.check {
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
@@ -314,7 +311,7 @@ impl App {
             }
             return Ok(());
         }
-        if let Some(capture) = &self.capture {
+        if let Some(capture) = &mut self.capture {
             if frame.saved {
                 eprintln!(
                     "Screenshot {:?}, solid terrain draws {}, near terrain {:?}",
@@ -322,11 +319,8 @@ impl App {
                 );
                 self.capture = None;
                 self.close();
-            } else if matches!(
-                (frame.flow, capture.wait_for_world),
-                (Flow::World, true) | (Flow::Home, false)
-            ) {
-                self.ready_frames += 1;
+            } else {
+                capture.presented(frame.flow);
             }
         }
         Ok(())
@@ -356,7 +350,7 @@ impl App {
             && size.width > 0
             && size.height > 0
             && !window.is_minimized().unwrap_or(false)
-            && self.error.is_none();
+            && !self.exit.failed();
         let Some(elapsed) = self.clock.advance(now, drawable) else {
             return Ok(());
         };
@@ -381,11 +375,11 @@ impl App {
             self.controls.ui.file.values.motion,
         );
         let f = self.controls.game.frame();
-        if self.error.is_none() {
+        if !self.exit.failed() {
             let gpu = self.gpu.as_mut().context("Missing graphics device")?;
             gpu.update_ground(&mut self.ground, false)?;
         }
-        let world = shutdown(f.flow, self.closing, f.local_error);
+        let world = shutdown(f.flow, self.exit.closing(), f.local_error);
         if world == Shutdown::Exit && self.controls.ui.settings_pending() {
             return Ok(());
         }
@@ -401,10 +395,7 @@ impl App {
                 return Ok(());
             }
             Shutdown::SaveFailed => {
-                self.closing = false;
-                if self.controls.mode == Mode::Virtual || self.error.is_some() {
-                    return Err(anyhow!("local save failed during shutdown"));
-                }
+                self.exit.save_failed(self.controls.mode)?;
                 let error = format!("保存失败，关闭窗口可再次退出。{}", f.status);
                 self.controls.ui.menu.error(error.clone());
                 self.controls.ui.warn("Save failed during shutdown", error);
@@ -414,7 +405,7 @@ impl App {
         self.controls
             .ui
             .title(&window, &f, self.controls.game.capture());
-        if self.error.is_some() {
+        if self.exit.failed() {
             return Ok(());
         }
         if self.controls.mode == Mode::Native && drawable {
@@ -427,9 +418,12 @@ impl App {
         if self.isolated {
             isolation::verify()?;
         }
-        if self.capture.is_some() {
-            ensure!(now < self.deadline, "Screenshot wait exceeded 120 seconds");
-            if f.flow == Flow::Home && self.capture.as_ref().is_some_and(|c| c.wait_for_world) {
+        if let Some(capture) = &self.capture {
+            ensure!(
+                now < capture.deadline,
+                "Screenshot wait exceeded 120 seconds"
+            );
+            if f.flow == Flow::Home && capture.target == Flow::World {
                 anyhow::bail!("World not ready: {f:?}");
             }
         }
@@ -442,7 +436,7 @@ impl App {
         let gpu = self.gpu.as_mut().context("Missing graphics device")?;
         gpu.poll()?;
         if drawable {
-            if !self.closing {
+            if !self.exit.closing() {
                 gpu.prepare_materials(&mut self.materials, f.flow, self.controls.mode)?;
                 #[cfg(feature = "window-check")]
                 if self.first_world.skip(
@@ -494,7 +488,7 @@ impl App {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 window.request_redraw();
             }
-            _ if self.controls.mode == Mode::Virtual || self.closing => {}
+            _ if self.controls.mode == Mode::Virtual || self.exit.closing() => {}
             WindowEvent::Focused(focused) => {
                 self.keys = keys::Keys::default();
                 self.controls.focus(focused, &pointer);
@@ -555,7 +549,10 @@ impl ApplicationHandler for App {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if self.controls.mode == Mode::Native && !self.controls.ui.consumes() && !self.closing {
+        if self.controls.mode == Mode::Native
+            && !self.controls.ui.consumes()
+            && !self.exit.closing()
+        {
             if let (Some(window), DeviceEvent::MouseMotion { delta: (dx, dy) }) =
                 (&self.window, event)
             {

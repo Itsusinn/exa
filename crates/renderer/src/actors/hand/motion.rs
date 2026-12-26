@@ -77,6 +77,12 @@ fn arc(g: Gesture, t: f32, from: Pose) -> Pose {
     pose
 }
 
+struct Swing {
+    gesture: Gesture,
+    from: Pose,
+    elapsed: f32,
+}
+
 #[derive(Default)]
 pub(super) struct Motion {
     phase: f32,
@@ -85,15 +91,22 @@ pub(super) struct Motion {
     lift: f32,
     landing: f32,
     switch: f32,
-    from: Pose,
-    current: Pose,
-    elapsed: f32,
-    pub action: Option<Gesture>,
+    swing: Option<Swing>,
 }
 
 impl Motion {
     pub fn equip(&mut self) {
         self.switch = 1.;
+    }
+
+    pub fn action(&self) -> Option<Gesture> {
+        self.swing.as_ref().map(|s| s.gesture)
+    }
+
+    fn pose(&self) -> Pose {
+        self.swing.as_ref().map_or_else(Pose::default, |s| {
+            arc(s.gesture, s.elapsed / duration(s.gesture), s.from)
+        })
     }
 
     pub fn step(
@@ -127,27 +140,25 @@ impl Motion {
         self.lift += (target - self.lift) * (1. - (-14. * dt).exp());
         self.landing = (self.landing - dt * 4.2).max(0.);
         self.switch = (self.switch - dt * 5.).max(0.);
-        if action.is_some() {
-            self.from = self.current;
-            self.action = action;
-            self.elapsed = 0.;
+        if let Some(gesture) = action {
+            self.swing = Some(Swing {
+                gesture,
+                from: self.pose(),
+                elapsed: 0.,
+            });
         }
-        if let Some(g) = self.action {
-            self.elapsed += dt;
-            let t = self.elapsed / duration(g);
-            self.current = if t >= 1. {
-                self.action = None;
-                Pose::default()
-            } else {
-                arc(g, t, self.from)
-            };
+        if let Some(swing) = &mut self.swing {
+            swing.elapsed += dt;
+            if swing.elapsed >= duration(swing.gesture) {
+                self.swing = None;
+            }
         }
     }
 
     pub fn joints(&self) -> [Mat4; 2] {
         let sway = self.phase.sin() * self.stride;
         let landing = (PI * self.landing).sin();
-        let mut wrist = self.current;
+        let mut wrist = self.pose();
         let bob = (2. * self.phase).sin() * self.stride;
         let lower = (PI * self.switch.powf(1.6)).sin();
         wrist.delta += v(

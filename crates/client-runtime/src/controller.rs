@@ -67,8 +67,7 @@ pub struct Controller {
     host: Host,
     input: Input,
     context: Context,
-    menu_draws: u8,
-    deferred: Option<Destination>,
+    startup: startup::MenuStartup,
     demo_yaw: f32,
     fov: f32,
 }
@@ -79,7 +78,7 @@ impl Controller {
     /// The destination still goes through the normal stop/save transition, so the
     /// acceptance bridge cannot bypass the session lifecycle.
     pub fn enter_destination(&mut self, destination: Destination) -> Effects<'static> {
-        self.deferred = None;
+        self.startup.cancel();
         self.host.enter(destination);
         self.sync()
     }
@@ -224,7 +223,7 @@ impl Controller {
 
     pub fn frame(&self) -> Frame<'_> {
         let mut frame = self.host.frame();
-        if self.deferred.is_some() {
+        if self.startup.pending() {
             frame.flow = Flow::Entering;
             frame.status = "正在准备进入世界…";
         } else if frame.flow == Flow::World {

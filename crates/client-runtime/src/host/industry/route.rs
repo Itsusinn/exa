@@ -5,33 +5,7 @@ use exa_client_session::presentation::equipment_ports;
 use exa_protocol::{PipeAnchor, PIPE_ITEM};
 use std::borrow::Cow;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operation {
-    Begin,
-    Lay,
-    Cancel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Request {
-    pub id: u64,
-    pub operation: Operation,
-}
-
-impl Request {
-    pub(in crate::host) fn pending(s: &Session) -> Option<Self> {
-        Some(Self {
-            id: s.pipe_pending()?,
-            operation: if !s.pipe_mode() {
-                Operation::Cancel
-            } else if s.pipe_start().is_some() {
-                Operation::Lay
-            } else {
-                Operation::Begin
-            },
-        })
-    }
-}
+pub use exa_client_session::session::{PipeOperation as Operation, PipeRequest as Request};
 
 /// Session consumed the raw response. Record the retained start and server message at completion.
 /// Never infer Laid or Rejected from text or treat cancellation as rollback of a committed transaction.
@@ -168,7 +142,7 @@ impl State {
         };
         Route {
             active: s.pipe_mode(),
-            pending: Request::pending(s),
+            pending: s.pipe_request(),
             receipt: self.receipt.as_ref(),
             revision: s.pipe_plan_revision,
             start: s.pipe_start().and_then(|key| anchor(s, key)),

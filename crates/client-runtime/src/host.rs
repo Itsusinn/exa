@@ -48,12 +48,33 @@ pub enum Flow {
     Exited,
 }
 
-#[derive(Default)]
 enum AfterStop {
-    #[default]
     Home,
     Enter(Destination),
     Exit,
+}
+
+/// Only a draining session can own a deferred transition.
+#[derive(Default)]
+enum Lifecycle {
+    #[default]
+    Home,
+    Entering,
+    World,
+    Stopping(AfterStop),
+    Exited,
+}
+
+impl Lifecycle {
+    fn flow(&self) -> Flow {
+        match self {
+            Self::Home => Flow::Home,
+            Self::Entering => Flow::Entering,
+            Self::World => Flow::World,
+            Self::Stopping(_) => Flow::Stopping,
+            Self::Exited => Flow::Exited,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,8 +147,7 @@ pub struct Host {
     crafting: crafting::State,
     terrain: terrain::Terrain,
     movement: Movement,
-    flow: Flow,
-    after_stop: AfterStop,
+    lifecycle: Lifecycle,
     scope: Scope,
     rotation: [f32; 2],
     attack: bool,
@@ -163,7 +183,7 @@ impl Host {
     pub fn frame(&self) -> Frame<'_> {
         let s = &self.session;
         Frame {
-            flow: self.flow,
+            flow: self.lifecycle.flow(),
             scope: self.scope,
             generation: s.generation,
             world: &s.model,
@@ -181,7 +201,7 @@ impl Host {
     }
 
     pub fn set_identity_path(&mut self, path: PathBuf) -> bool {
-        if self.flow != Flow::Home {
+        if !matches!(self.lifecycle, Lifecycle::Home) {
             return false;
         }
         self.session.identity_path = path;
@@ -202,24 +222,32 @@ impl Host {
         self.stop(AfterStop::Exit);
     }
 
+    pub(crate) fn exiting(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            Lifecycle::Exited | Lifecycle::Stopping(AfterStop::Exit)
+        )
+    }
+
     fn stop(&mut self, next: AfterStop) {
-        if self.flow == Flow::Exited || matches!(self.after_stop, AfterStop::Exit) {
-            return;
-        }
-        self.after_stop = next;
-        if self.flow == Flow::Stopping {
-            return;
-        }
-        if self.flow != Flow::Home {
-            let was_demo = self.session.demo();
-            self.session.disconnect();
-            if was_demo {
-                // Leaving the practice scene is not a connection failure.
-                self.session.status.clear();
+        match &mut self.lifecycle {
+            Lifecycle::Exited | Lifecycle::Stopping(AfterStop::Exit) => return,
+            Lifecycle::Stopping(queued) => {
+                *queued = next;
+                return;
             }
-            self.reset_world();
-            self.flow = Flow::Stopping;
+            Lifecycle::Home => return self.resume(next),
+            Lifecycle::World | Lifecycle::Entering => {
+                let was_demo = self.session.demo();
+                self.session.disconnect();
+                if was_demo {
+                    // Leaving the practice scene is not a connection failure.
+                    self.session.status.clear();
+                }
+                self.reset_world();
+            }
         }
+        self.lifecycle = Lifecycle::Stopping(next);
         self.finish_stop();
     }
 
@@ -227,15 +255,20 @@ impl Host {
         if self.session.local_running() || self.session.shutdown_pending() {
             return;
         }
-        let next = std::mem::take(&mut self.after_stop);
         // Show the save error first. Allow another explicit exit from home.
-        if self.flow == Flow::Stopping && self.session.local_error {
-            self.flow = Flow::Home;
-            return;
+        if let Lifecycle::Stopping(next) = &mut self.lifecycle {
+            let next = std::mem::replace(next, AfterStop::Home);
+            self.lifecycle = Lifecycle::Home;
+            if !self.session.local_error {
+                self.resume(next);
+            }
         }
+    }
+
+    fn resume(&mut self, next: AfterStop) {
         match next {
-            AfterStop::Home => self.flow = Flow::Home,
-            AfterStop::Exit => self.flow = Flow::Exited,
+            AfterStop::Home => self.lifecycle = Lifecycle::Home,
+            AfterStop::Exit => self.lifecycle = Lifecycle::Exited,
             AfterStop::Enter(destination) => {
                 match destination {
                     Destination::Demo => {
@@ -264,15 +297,26 @@ impl Host {
     }
 
     fn update_flow(&mut self) {
-        self.flow = if self.session.model.ready {
-            Flow::World
+        self.lifecycle = if self.session.model.ready {
+            Lifecycle::World
         } else if self.session.shutdown_pending() {
-            Flow::Stopping
+            Lifecycle::Stopping(AfterStop::Home)
         } else if self.session.connected() || self.session.local_running() {
-            Flow::Entering
+            Lifecycle::Entering
         } else {
-            Flow::Home
+            Lifecycle::Home
         };
+    }
+
+    fn accepts_commands(&self) -> bool {
+        matches!(self.lifecycle, Lifecycle::World)
+            && self.session.connected()
+            && !self.seat_pending()
+    }
+
+    fn can_use_tools(&self) -> bool {
+        let model = &self.session.model;
+        self.accepts_commands() && model.ready && model.hp > 0 && !model.dead()
     }
 
     fn reset_world(&mut self) {
@@ -327,17 +371,17 @@ impl Host {
 
     /// Call once per displayed frame. None preserves view and sends neutral input. F/G send rising edges only.
     pub fn tick(&mut self, elapsed: f32, controls: Option<(Scope, PlayerInput)>) {
-        if matches!(self.flow, Flow::Home | Flow::Exited) {
+        if matches!(self.lifecycle, Lifecycle::Home | Lifecycle::Exited) {
             return;
         }
         let before = self.boundary();
         let paused = self.seat_pending();
-        let pipe = industry::Request::pending(&self.session);
+        let pipe = self.session.pipe_request();
         self.session.tick();
         if before.generation == self.session.generation {
             self.industry.refresh(&self.session, pipe);
         }
-        if self.flow == Flow::Stopping {
+        if matches!(self.lifecycle, Lifecycle::Stopping(_)) {
             self.finish_stop();
             return;
         }

@@ -1,7 +1,7 @@
 //! J owns only the current login draft. Session handles solving, request IDs and late receipts.
 //! Edits and imports preserve active solver parameters. Charts and stage tables read report.
 //! The reboiler comes last. Diameter affects construction only. Structural validity does not imply convergence.
-use super::{industry, CommandError, Flow, Host, Scope};
+use super::{industry, CommandError, Host, Scope};
 use crate::{input, settings::Paths};
 use exa_client_session::session::Session;
 use exa_protocol::{ColumnDesign, DistillationSpec};
@@ -226,23 +226,14 @@ impl Host {
         let Summary::Completed(t) = &self.design.summary else {
             return None;
         };
-        (self.design_available() && self.design.generation == self.session.generation).then_some(t)
-    }
-
-    fn design_available(&self) -> bool {
-        self.flow == Flow::World
-            && self.session.connected()
-            && self.session.model.ready
-            && self.session.model.hp > 0
-            && !self.session.model.dead()
-            && !self.seat_pending()
+        (self.can_use_tools() && self.design.generation == self.session.generation).then_some(t)
     }
 
     pub(crate) fn open_design(&mut self, scope: Scope) -> Result<(), CommandError> {
         if scope != self.scope {
             return Err(CommandError::Stale);
         }
-        if !self.design_available() || self.session.distillation_open() {
+        if !self.can_use_tools() || self.session.distillation_open() {
             return Err(CommandError::Unavailable);
         }
         self.close_design();
@@ -257,7 +248,7 @@ impl Host {
     }
 
     pub fn design(&self) -> Option<Design<'_>> {
-        if !self.design_available() {
+        if !self.can_use_tools() {
             return None;
         }
         self.design.view(self.scope, &self.session)
@@ -268,7 +259,7 @@ impl Host {
         view: input::View,
         action: Action,
     ) -> Result<(), CommandError> {
-        if !self.design_available() {
+        if !self.can_use_tools() {
             return Err(CommandError::Unavailable);
         }
         self.apply_open_design(view, action)

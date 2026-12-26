@@ -1,5 +1,5 @@
 //! Resolve the world color before depth-tested labels and the interface.
-use super::Renderer;
+use super::{Antialiasing, Renderer};
 use anyhow::{ensure, Result};
 use wgpu as w;
 
@@ -42,11 +42,11 @@ impl Renderer {
     /// Enable FXAA for encode_world at the requested extent. Disable to release its scene target.
     pub fn set_fxaa(&mut self, size: Option<[u32; 2]>) -> Result<()> {
         self.faults.check()?;
-        if self.fxaa.as_ref().map(|aa| aa.size) == size {
+        if self.aa.fxaa().map(|aa| aa.size) == size {
             return Ok(());
         }
         let Some([width, height]) = size else {
-            self.fxaa = None;
+            self.aa = Antialiasing::Off;
             return Ok(());
         };
         let limit = self.device.limits().max_texture_dimension_2d;
@@ -61,12 +61,10 @@ impl Renderer {
             ),
             "FXAA requires an sRGB color target"
         );
-        self.msaa = None;
-        self.taa = None;
         let device = &self.device;
-        let pipeline = match self.fxaa.take() {
-            Some(old) => old.pipeline,
-            None => pipeline(device, self.format),
+        let pipeline = match std::mem::take(&mut self.aa) {
+            Antialiasing::Fxaa(old) => old.pipeline,
+            _ => pipeline(device, self.format),
         };
         self.faults.check()?;
         let source = device
@@ -107,7 +105,7 @@ impl Renderer {
             ],
         });
         self.faults.check()?;
-        self.fxaa = Some(Fxaa {
+        self.aa = Antialiasing::Fxaa(Fxaa {
             source,
             inputs,
             pipeline,

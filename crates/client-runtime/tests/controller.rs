@@ -224,6 +224,28 @@ fn aim(game: &mut Controller, target: [i32; 3]) {
 }
 
 #[test]
+fn early_exit_cannot_be_replaced_by_a_start_before_the_menu_is_ready() {
+    let (start, dir) = isolated(&[]);
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
+    assert!(game.set_identity_path(dir.join("client.uuid")));
+    quiet(
+        game.enter_destination(exa_client_runtime::Destination::Singleplayer {
+            save: dir.join("world.bin"),
+            name: "Explorer".into(),
+            mode: GameMode::Sandbox,
+        }),
+    );
+    quiet(game.request_exit());
+    assert_eq!(game.frame().flow, Flow::Stopping);
+    quiet(game.start(&start, Launch::Multiplayer).unwrap());
+    quiet(game.menu_presented());
+    quiet(game.menu_presented());
+    assert_eq!(game.frame().flow, Flow::Stopping);
+    wait(&mut game, |f| f.flow == Flow::Exited && !f.shutdown_pending);
+}
+
+#[test]
 fn survival_cancellation_reentry_and_failed_save_keep_the_original_world() {
     let (start, dir) = isolated(&["--singleplayer", "--survival"]);
     let (mut game, _) =

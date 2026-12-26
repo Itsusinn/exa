@@ -125,7 +125,7 @@ pub(super) struct Subscriptions {
     pub(super) near_waiting: bool,
     pub(super) equipment: industry::EquipmentSubscription,
     pub(super) ground_state: Option<exa_protocol::frontier::ground::GroundState>,
-    pub(super) distant: distant::View,
+    pub(super) distant: distant::Subscription,
 }
 
 // Derived from authoritative facts. A lethal hit is resolved once at the

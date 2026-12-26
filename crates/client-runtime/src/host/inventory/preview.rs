@@ -49,7 +49,7 @@ impl Host {
     fn preview_key(&self, aim: Crosshair) -> Option<Key> {
         let hit = aim.block?;
         let model = &self.session.model;
-        if self.inventory.access.is_some()
+        if self.inventory.access.chest().is_some()
             || model.flying
             || model.dead()
             || model.hp <= 0
@@ -72,8 +72,11 @@ impl Host {
     }
 
     pub(crate) fn cancel_preview(&mut self) {
-        if self.inventory.watch.take().is_some_and(|w| w.active()) {
-            self.session.container(ContainerCommand::Close);
+        if let Access::Preview(watch) = &self.inventory.access {
+            if watch.active() {
+                self.session.container(ContainerCommand::Close);
+            }
+            self.inventory.access = Access::Closed;
         }
     }
 
@@ -87,15 +90,17 @@ impl Host {
             self.cancel_preview();
             return;
         };
-        if self.inventory.watch.as_ref().is_none_or(|w| w.key != key) {
-            self.cancel_preview();
-            self.inventory.watch = Some(Watch {
-                key,
-                phase: Phase::Aim(now),
-            });
-            return;
-        }
-        let watch = self.inventory.watch.as_mut().unwrap();
+        let watch = match &mut self.inventory.access {
+            Access::Preview(watch) if watch.key == key => watch,
+            _ => {
+                self.cancel_preview();
+                self.inventory.access = Access::Preview(Watch {
+                    key,
+                    phase: Phase::Aim(now),
+                });
+                return;
+            }
+        };
         match watch.phase {
             Phase::Aim(start) if tick_frame && now.duration_since(start) >= DWELL => {
                 let position = key.position;
@@ -111,16 +116,13 @@ impl Host {
                 } else {
                     Phase::Failed
                 };
-                self.inventory.watch = Some(Watch { key, phase });
+                watch.phase = phase;
             }
             Phase::Following { tick, since } => {
                 let model = &self.session.model;
                 if self.session.container_denied() || now.duration_since(since) >= TIMEOUT {
-                    self.cancel_preview();
-                    self.inventory.watch = Some(Watch {
-                        key,
-                        phase: Phase::Failed,
-                    });
+                    self.session.container(ContainerCommand::Close);
+                    watch.phase = Phase::Failed;
                 } else if model
                     .container
                     .as_ref()
@@ -141,7 +143,12 @@ impl Host {
 
     pub(crate) fn preview(&self, aim: Crosshair, now: Instant) -> Option<Preview<'_>> {
         let key = self.preview_key(aim)?;
-        let watch = self.inventory.watch.as_ref().filter(|w| w.key == key)?;
+        let Access::Preview(watch) = &self.inventory.access else {
+            return None;
+        };
+        if watch.key != key {
+            return None;
+        }
         Some(match watch.phase {
             Phase::Aim(_) => Preview::Aiming,
             Phase::Failed => Preview::Failed,
@@ -219,7 +226,7 @@ mod tests {
         assert_eq!(h.preview(b, now + DWELL * 2), Some(Preview::Failed));
         h.update_preview(Some(b), now + TIMEOUT, true);
         assert_eq!(h.preview(b, now + TIMEOUT), Some(Preview::Failed));
-        assert!(h.inventory.access.is_none() && h.session.model.container.is_none());
+        assert!(h.inventory.access.chest().is_none() && h.session.model.container.is_none());
         h.update_preview(None, now + TIMEOUT, false);
         assert_eq!(h.preview(b, now + TIMEOUT), None);
     }
@@ -229,7 +236,7 @@ mod tests {
         for change in 0..10 {
             let (mut h, mut a, b) = sample();
             let now = Instant::now();
-            h.inventory.watch = Some(Watch {
+            h.inventory.access = Access::Preview(Watch {
                 key: h.preview_key(a).unwrap(),
                 phase: Phase::Following {
                     tick: Some(7),

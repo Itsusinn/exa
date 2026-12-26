@@ -24,7 +24,7 @@ impl Pass<'_, '_> {
         self.view.panel == Panel::None
             && self.view.capture == Capture::Captured
             && !self.frame.seat_pending
-            && !self.hud.journal.open
+            && !self.hud.journal.is_open()
     }
 
     fn bleeding(&self, n: &NeedsView) -> String {
@@ -50,7 +50,7 @@ impl Pass<'_, '_> {
             } else {
                 "寻找绷带"
             }
-        } else if self.hud.journal.open {
+        } else if self.hud.journal.is_open() {
             "返回背包按 B"
         } else {
             match self.view.panel {

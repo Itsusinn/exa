@@ -3,6 +3,56 @@ use crate::settings::{Mode, Settings, SettingsFile, Startup};
 use exa_protocol::GameMode;
 use std::{io, path::PathBuf};
 
+// Count actual presentations once per controller. Cancelling a destination
+// preserves completed draws, and Ready cannot retain a request.
+pub(super) enum MenuStartup {
+    First(Option<Destination>),
+    Second(Option<Destination>),
+    Ready,
+}
+
+impl MenuStartup {
+    pub(super) fn pending(&self) -> bool {
+        matches!(self, Self::First(Some(_)) | Self::Second(Some(_)))
+    }
+
+    pub(super) fn cancel(&mut self) {
+        if let Self::First(slot) | Self::Second(slot) = self {
+            *slot = None;
+        }
+    }
+
+    fn request(&mut self, destination: Destination) -> Option<Destination> {
+        match self {
+            Self::Ready => Some(destination),
+            Self::First(slot) | Self::Second(slot) => {
+                if matches!(destination, Destination::Demo) {
+                    *slot = None;
+                    Some(destination)
+                } else {
+                    *slot = Some(destination);
+                    None
+                }
+            }
+        }
+    }
+
+    fn presented(&mut self) -> Option<Destination> {
+        match self {
+            Self::First(slot) => {
+                *self = Self::Second(slot.take());
+                None
+            }
+            Self::Second(slot) => {
+                let destination = slot.take();
+                *self = Self::Ready;
+                destination
+            }
+            Self::Ready => None,
+        }
+    }
+}
+
 impl Controller {
     /// Open a remote or demo controller. Retain SettingsFile for menu edits and explicit saves.
     pub fn open(start: &Startup, mode: input::Mode) -> io::Result<(Self, SettingsFile)> {
@@ -36,8 +86,7 @@ impl Controller {
             host,
             input,
             context: Context::default(),
-            menu_draws: 0,
-            deferred: None,
+            startup: MenuStartup::First(None),
             demo_yaw: 0.,
             crosshair: Default::default(),
             preview_suppressed: false,
@@ -67,7 +116,7 @@ impl Controller {
 
     /// Freeze multiplayer address, name and certificate on confirmation or reconnect.
     pub fn start(&mut self, start: &Startup, mode: Mode) -> io::Result<Effects<'static>> {
-        if self.host.frame().flow == Flow::Exited {
+        if self.host.exiting() {
             return Ok(Effects::default());
         }
         let launch = &start.launch;
@@ -101,37 +150,32 @@ impl Controller {
                     .to_owned(),
             },
         };
-        self.deferred = None;
-        if mode != Mode::Demo && self.menu_draws < 2 {
-            self.host.disconnect();
-            self.deferred = Some(destination);
-        } else {
+        if let Some(destination) = self.startup.request(destination) {
             self.host.enter(destination);
+        } else {
+            self.host.disconnect();
         }
         Ok(self.sync())
     }
 
     /// Count completed menu and background draws only. Exclude simulation, minimization and redraw requests.
     pub fn menu_presented(&mut self) -> Effects<'static> {
-        if matches!(self.frame().flow, Flow::Home | Flow::Entering) && self.menu_draws < 2 {
-            self.menu_draws += 1;
-            if self.menu_draws == 2 {
-                if let Some(destination) = self.deferred.take() {
-                    self.host.enter(destination);
-                }
+        if matches!(self.frame().flow, Flow::Home | Flow::Entering) {
+            if let Some(destination) = self.startup.presented() {
+                self.host.enter(destination);
             }
         }
         self.sync()
     }
 
     pub fn disconnect(&mut self) -> Effects<'static> {
-        self.deferred = None;
+        self.startup.cancel();
         self.host.disconnect();
         self.sync()
     }
 
     pub fn request_exit(&mut self) -> Effects<'static> {
-        self.deferred = None;
+        self.startup.cancel();
         self.host.request_exit();
         self.sync()
     }

@@ -205,7 +205,7 @@ impl Crafting {
     }
 
     pub fn editing(&self) -> bool {
-        self.controls.editing
+        self.controls.search == controls::Search::Editing
     }
 
     /// Preserve navigation only. Never restore an action, a confirmation or a batch.
@@ -378,7 +378,6 @@ impl Pass<'_> {
         draw.layout(ui, rect, self.page, &self.book);
         if let Some(first) = &self.drawn {
             draw.click = first.click;
-            draw.released |= first.released;
         }
         self.drawn = Some(draw);
     }
@@ -447,7 +446,7 @@ impl Pass<'_> {
                 clear
             }
             Button::Search => {
-                p.controls.search_requested = true;
+                p.controls.search = controls::Search::Requested;
                 None
             }
             Button::Reset => {

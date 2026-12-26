@@ -120,7 +120,7 @@ fn same_revision_tool_replacement_wear_slot_or_material_changes_expire_controls(
 }
 
 #[test]
-fn life_change_and_blur_have_different_effects_on_queued_work() {
+fn blur_clears_selection_and_life_change_also_forgets_profession() {
     let mut h = Host::default();
     h.enter(super::super::Destination::Demo);
     assert!(h.craft_state().unavailable.is_some());
@@ -131,20 +131,13 @@ fn life_change_and_blur_have_different_effects_on_queued_work() {
     }));
     let before = h.boundary();
     h.crafting.selection = Some((Scope::default(), 0));
-    h.crafting.queued_start = Some(2);
     h.crafting.profession = Some(1);
     h.release_controls();
     assert!(h.crafting.selection.is_none());
-    let mut inputs = Inputs::read(&h.session);
-    inputs.pending = Some(2);
-    assert_eq!(h.crafting.cancellable(&inputs), Some(2));
-    inputs.pending = Some(3);
-    assert_eq!(h.crafting.cancellable(&inputs), None);
     assert_eq!(h.crafting.profession, Some(1));
     let scope = h.scope;
     h.session.model.survival.as_mut().unwrap().life.generation += 1;
     h.advance(before, false, 0., None);
     assert_ne!(h.scope, scope);
     assert_eq!(h.crafting.profession, None);
-    assert_eq!(h.crafting.queued_start, None);
 }

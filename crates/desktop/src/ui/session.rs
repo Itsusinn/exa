@@ -25,9 +25,13 @@ fn menu_edit_during_tutorial_save_keeps_both_preferences() {
     let (tx, rx) = mpsc::sync_channel(1);
     ui.file.values.survival_tutorial_complete = true;
     let mut saving = ui.file.clone();
-    ui.tutorial_save = Some(rx);
+    ui.tutorial_save = Some(TutorialWrite {
+        result: rx,
+        menu_queued: false,
+    });
     assert!(!d.finish(out));
     assert!(d.controls.ui.settings_pending());
+    assert!(d.controls.ui.tutorial_save.as_ref().unwrap().menu_queued);
     assert!(saving.save_tutorial_completion().unwrap());
     tx.send(Ok(saving)).unwrap();
     let ui = &mut d.controls.ui;
@@ -37,14 +41,19 @@ fn menu_edit_during_tutorial_save_keeps_both_preferences() {
     assert_eq!(file.values, ui.file.values);
 }
 
+// Menu edits are deferred only while a tutorial write owns the file.
+struct TutorialWrite {
+    result: mpsc::Receiver<io::Result<SettingsFile>>,
+    menu_queued: bool,
+}
+
 pub(crate) struct Status {
     #[cfg(feature = "mcp")]
     pub(super) automation: Option<super::automation::Layout>,
     pub context: egui::Context,
     pub menu: Menu,
     pub file: SettingsFile,
-    tutorial_save: Option<mpsc::Receiver<io::Result<SettingsFile>>>,
-    menu_save: bool,
+    tutorial_save: Option<TutorialWrite>,
     pub(super) paths: Paths,
     pub platform: Platform,
     pub input: Input,
@@ -67,7 +76,6 @@ impl Status {
             sound: Sound::new(mode),
             file,
             tutorial_save: None,
-            menu_save: false,
             paths: start.paths.clone(),
             platform: Platform::new(mode),
             input: Input::default(),
@@ -83,7 +91,6 @@ impl Status {
     /// Only a presented world can teach the tutorial. Serialize menu edits with the one
     /// background write so the external-change check always sees our latest file.
     pub(super) fn save_settings(&mut self, menu_save: bool) {
-        self.menu_save |= menu_save;
         if self.world.hud.tutorial_complete() && !self.file.values.survival_tutorial_complete {
             self.file.values.survival_tutorial_complete = true;
             let mut file = self.file.clone();
@@ -93,32 +100,44 @@ impl Status {
                 .spawn(move || {
                     let _ = tx.send(file.save_tutorial_completion().map(|_| file));
                 }) {
-                Ok(_) => self.tutorial_save = Some(rx),
+                Ok(_) => {
+                    self.tutorial_save = Some(TutorialWrite {
+                        result: rx,
+                        menu_queued: false,
+                    })
+                }
                 Err(error) => self.menu.saved(Err(error)),
             }
         }
-        self.settings_pending();
+        if let Some(write) = &mut self.tutorial_save {
+            write.menu_queued |= menu_save;
+            self.settings_pending();
+        } else if menu_save {
+            self.menu.saved(self.file.save());
+        }
     }
 
     pub(crate) fn settings_pending(&mut self) -> bool {
-        if let Some(rx) = &self.tutorial_save {
-            let result = match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return true,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Err(io::Error::other("Settings worker stopped"))
-                }
-                Ok(result) => result,
-            };
-            self.tutorial_save = None;
-            match result {
-                Ok(mut saved) => {
-                    saved.values = self.file.values.clone();
-                    self.file = saved;
-                }
-                Err(error) => self.menu.saved(Err(error)),
+        let Some(write) = &self.tutorial_save else {
+            return false;
+        };
+        let result = match write.result.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return true,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err(io::Error::other("Settings worker stopped"))
             }
+            Ok(result) => result,
+        };
+        let menu_queued = write.menu_queued;
+        self.tutorial_save = None;
+        match result {
+            Ok(mut saved) => {
+                saved.values = self.file.values.clone();
+                self.file = saved;
+            }
+            Err(error) => self.menu.saved(Err(error)),
         }
-        if std::mem::take(&mut self.menu_save) {
+        if menu_queued {
             self.menu.saved(self.file.save());
         }
         false
@@ -207,7 +226,7 @@ impl Status {
         if !focused {
             #[cfg(feature = "mcp")]
             if let Some(layout) = &mut self.automation {
-                *layout = Default::default();
+                layout.invalidate();
             }
             self.menu.cancel_binding();
             self.sound.silence();

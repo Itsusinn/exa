@@ -121,7 +121,7 @@ impl Drawing {
     pub(super) fn filters(&mut self, ui: &mut Ui, page: &Crafting) {
         ui.horizontal(|ui| {
             let id = ui.make_persistent_id("recipe-search");
-            if page.controls.search_requested {
+            if page.controls.search == super::controls::Search::Requested {
                 ui.memory_mut(|m| m.request_focus(id));
             }
             let field = ui.add(

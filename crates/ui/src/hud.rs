@@ -121,9 +121,35 @@ pub struct Hud {
     epoch: u64,
     modal_scope: Option<Scope>,
     focused: bool,
-    opening: bool,
-    notice: String,
-    retry_at: f64,
+    pending_cue: Option<Cue>,
+    notice: Notice,
+}
+
+#[derive(Default)]
+enum Notice {
+    #[default]
+    None,
+    NotSent,
+    ChatSent,
+    AwaitSuccessor {
+        retry_at: f64,
+    },
+}
+
+impl Notice {
+    fn awaiting(&self, now: f64) -> bool {
+        matches!(self, Self::AwaitSuccessor { retry_at } if now < *retry_at)
+    }
+
+    fn text(&self, now: f64) -> Option<&'static str> {
+        Some(match self {
+            Self::None => return None,
+            Self::NotSent => "请求未发送，请重试。",
+            Self::ChatSent => "请在行动记录中查看服务器回显。",
+            Self::AwaitSuccessor { .. } if self.awaiting(now) => "等待服务器确认下一代…",
+            Self::AwaitSuccessor { .. } => "尚未收到确认，可再次点击创建下一代角色。",
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -177,8 +203,7 @@ impl Request {
         };
         let result = game.dispatch(self.scope, command);
         if !matches!(result.dispatch, Some(Ok(()))) {
-            hud.notice = "请求未发送，请重试。".into();
-            hud.retry_at = 0.;
+            hud.notice = Notice::NotSent;
         }
         result
     }
@@ -207,7 +232,7 @@ pub struct Pass<'a, 'w> {
 
 impl Hud {
     pub fn tutorial_complete(&self) -> bool {
-        self.goals.complete
+        self.goals.complete()
     }
 
     fn edit_id(&self) -> Id {
@@ -234,10 +259,10 @@ impl Hud {
         let stale = self.modal_scope.is_some_and(|scope| scope != frame.scope);
         if self.owner != owner
             || self.focused != focused
-            || frame.seat_pending && self.journal.open
+            || frame.seat_pending && self.journal.is_open()
             || stale
         {
-            let close = self.journal.open && owner.is_some();
+            let close = self.journal.is_open() && owner.is_some();
             self.forget_edit(ctx);
             *self = Self {
                 pit_until: (self.owner == owner).then_some(self.pit_until).flatten(),
@@ -267,13 +292,13 @@ impl Hud {
             || frame.scope != scope
             || frame.world.dead()
             || frame.seat_pending
-            || self.journal.open
+            || self.journal.is_open()
             || how == Open::Slash && frame.demo
         {
             return None;
         }
-        self.journal.open = true;
-        self.opening = true;
+        self.journal.start();
+        self.pending_cue = Some(Cue::Click);
         if how == Open::Slash {
             self.journal.draft = "/".into();
         }
@@ -286,7 +311,7 @@ impl Hud {
 
     /// Feed events individually with egui logical coordinates. Pass None while the pointer is captured.
     pub fn consumes(&self, pointer: Option<Pos2>) -> bool {
-        self.journal.open
+        self.journal.is_open()
             || self.owner.is_some_and(|o| o.dead)
             || pointer.is_some_and(|p| self.regions.iter().any(|r| r.contains(p)))
     }
@@ -358,7 +383,7 @@ impl Pass<'_, '_> {
         let next = if owner.dead {
             self.death(ui)
         } else {
-            let in_panel = self.hud.journal.open || self.view.panel != Panel::None;
+            let in_panel = self.hud.journal.is_open() || self.view.panel != Panel::None;
             if first {
                 self.hud
                     .feedback
@@ -376,7 +401,7 @@ impl Pass<'_, '_> {
             }
             if in_panel {
                 let body = self.banner(ui);
-                if !self.hud.journal.open {
+                if !self.hud.journal.is_open() {
                     return Some(body);
                 }
                 self.journal(ui, body)
@@ -402,9 +427,7 @@ impl Pass<'_, '_> {
             return out;
         };
         let sound = self.view.settings.ui_sound;
-        if std::mem::take(&mut hud.opening) && sound {
-            out.cue = Some(Cue::Click);
-        }
+        out.cue = hud.pending_cue.take().filter(|_| sound);
         let Some(click) = self.click else {
             return out;
         };
@@ -412,10 +435,9 @@ impl Pass<'_, '_> {
         let action = match click {
             Click::Close | Click::Back => {
                 hud.forget_edit(ctx);
-                hud.journal.open = false;
-                hud.journal.composing = false;
+                hud.journal.close();
                 hud.modal_scope = None;
-                hud.notice.clear();
+                hud.notice = Notice::None;
                 out.ui = Some(controller::Ui {
                     panel: if matches!(click, Click::Back) {
                         Panel::Inventory
@@ -432,12 +454,13 @@ impl Pass<'_, '_> {
                 }
                 let text = std::mem::take(&mut hud.journal.draft);
                 hud.forget_edit(ctx);
-                hud.notice = "请在行动记录中查看服务器回显。".into();
+                hud.notice = Notice::ChatSent;
                 Some(Action::Chat(text))
             }
             Click::Successor => {
-                hud.retry_at = self.now + 3.;
-                hud.notice = "等待服务器确认下一代…".into();
+                hud.notice = Notice::AwaitSuccessor {
+                    retry_at: self.now + 3.,
+                };
                 Some(Action::Successor)
             }
             Click::Home => Some(Action::Home),

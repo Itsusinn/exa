@@ -31,6 +31,7 @@ fn grip_and_retrigger_preserve_the_wrist_socket() {
     assert!(windup[0].w_axis.z > 0. && windup[0].y_axis.z > 0.);
     m.step(0., Vec3::ZERO, true, false, Some(Gesture::Mine));
     assert_eq!(windup, m.joints());
+    assert_eq!(m.action(), Some(Gesture::Mine));
     m.step(0.16, Vec3::ZERO, true, false, None);
     let [w, s] = m.joints();
     assert!(w.w_axis.z < -1. && w.y_axis.z < 0.);
@@ -40,8 +41,8 @@ fn grip_and_retrigger_preserve_the_wrist_socket() {
     for g in ACTIONS {
         m.step(motion::duration(g) * 0.5, Vec3::ZERO, true, false, Some(g));
         assert!(m.joints()[0].w_axis.z < -0.5);
-        m.step(0.5, Vec3::ZERO, true, false, None);
-        assert!(m.action.is_none());
+        m.step(motion::duration(g) * 0.5, Vec3::ZERO, true, false, None);
+        assert!(m.action().is_none());
         assert_eq!(m.joints(), [Mat4::IDENTITY; 2]);
     }
 }

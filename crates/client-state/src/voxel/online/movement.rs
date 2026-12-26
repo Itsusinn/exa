@@ -32,7 +32,8 @@ impl Client3d {
             return;
         };
         if let Some(driver) = &mut frame.prediction {
-            frame.pause = driver.replay(&self.terrain, &self.pending).err();
+            // The driver retains both the pause reason and the last complete sample.
+            let _ = driver.replay(&self.terrain, &self.pending);
             self.body = driver.sample().body;
         } else {
             let walk = Walk {
@@ -57,7 +58,7 @@ impl Client3d {
             return;
         };
         if let Some(driver) = &mut frame.prediction {
-            frame.pause = driver.step(&self.terrain, input).err();
+            let _ = driver.step(&self.terrain, input);
             self.body = driver.sample().body;
         } else if self.terrain.nearby_known(self.body.position) {
             let walk = Walk {

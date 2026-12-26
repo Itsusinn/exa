@@ -12,8 +12,13 @@ use std::time::Duration;
 #[derive(Default)]
 pub struct Hints {
     text: String,
-    receipt: Option<(u64, u64, bool)>,
-    started: Option<(Scope, Duration)>,
+    receipt: Option<ReceiptHint>,
+}
+
+struct ReceiptHint {
+    key: (u64, u64, bool),
+    // Retain the identity after dismissal so the same receipt cannot replay.
+    visible: Option<(Scope, Duration)>,
 }
 
 impl Hints {
@@ -26,7 +31,9 @@ impl Hints {
     ) -> Option<hud::Hint<'_>> {
         let visible = panel == Panel::None && game.capture() == Capture::Captured;
         if !visible {
-            self.started = None;
+            if let Some(hint) = &mut self.receipt {
+                hint.visible = None;
+            }
             return None;
         }
         let build = game.industry()?;
@@ -58,12 +65,16 @@ impl Hints {
         // Session hides the raw receipt phase. Show the message briefly without inferring placement from localized text.
         if let Some(reply) = r.receipt.filter(|v| !v.message.is_empty()) {
             let key = (generation, reply.request.id, reply.active);
-            if self.receipt != Some(key) {
-                self.receipt = Some(key);
-                self.started = Some((scope, now));
+            if self.receipt.as_ref().is_none_or(|hint| hint.key != key) {
+                self.receipt = Some(ReceiptHint {
+                    key,
+                    visible: Some((scope, now)),
+                });
             }
             if self
-                .started
+                .receipt
+                .as_ref()
+                .and_then(|hint| hint.visible)
                 .is_some_and(|(s, t)| s == scope && now.saturating_sub(t) < Duration::from_secs(3))
             {
                 return Some((format!("铺管反馈 · {}", reason(&reply.message)), false));
