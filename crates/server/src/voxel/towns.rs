@@ -11,7 +11,7 @@ use std::{
 };
 
 type Column = [i32; 2];
-type Start = ([i32; 2], Arc<TownLayout>);
+pub(super) type Start = ([i32; 2], Arc<TownLayout>);
 const RULES: u32 = 1;
 
 // This index contains facts, unlike the planner's bounded positive/negative

@@ -2,6 +2,11 @@ use super::VoxelWorld;
 use anyhow::ensure;
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
+#[cfg(test)]
+use exa_simulation::palette::CELLS;
+
+mod column;
+pub(super) use column::preview;
 
 #[path = "ecology.rs"]
 mod ecology;
@@ -48,14 +53,14 @@ pub(super) fn spawn_sites(map: &Grid) -> Vec<[f32; 3]> {
         if !(-4..8).contains(&cx) || !(-4..8).contains(&cz) {
             continue;
         }
-        for z in cz * 16..cz * 16 + 16 {
-            for x in cx * 16..cx * 16 + 16 {
+        for z in cz * CHUNK_EDGE..cz * CHUNK_EDGE + CHUNK_EDGE {
+            for x in cx * CHUNK_EDGE..cx * CHUNK_EDGE + CHUNK_EDGE {
                 cells.push([x, z]);
             }
         }
     }
     cells.sort_by_key(|p| {
-        let [x, z] = p.map(|v| v.div_euclid(16));
+        let [x, z] = p.map(|v| v.div_euclid(CHUNK_EDGE));
         (
             (-x).max(x - 3).max(-z).max(z - 3).max(0),
             (p[0] - 28).pow(2) + (p[1] - 32).pow(2),
@@ -105,111 +110,6 @@ pub(super) fn validate_structures() -> anyhow::Result<()> {
     structures::catalog().map(|_| ())
 }
 
-impl VoxelWorld {
-    /// Only the authority creates inventory. Stage all eight sections and all
-    /// anchors before exposing any of them to streaming or checkpoints.
-    pub(super) fn ensure_column(&mut self, c: [i32; 2]) -> anyhow::Result<()> {
-        if !valid_column(c) || self.terrain.has_column(c) {
-            return Ok(());
-        }
-        let patch = self.towns.roads.patch(c)?;
-        self.commit_column(c, &patch)
-    }
-
-    pub(super) fn try_column(&mut self, c: [i32; 2]) -> anyhow::Result<bool> {
-        if !valid_column(c) || self.terrain.has_column(c) {
-            return Ok(true);
-        }
-        let Some(patch) = self.towns.roads.request(c) else {
-            return Ok(false);
-        };
-        self.commit_column(c, &patch)?;
-        Ok(true)
-    }
-
-    #[cfg(test)]
-    pub(super) fn warm_region(&self, c: [i32; 2]) {
-        self.towns.roads.patch(c).unwrap();
-    }
-
-    fn commit_column(
-        &mut self,
-        c: [i32; 2],
-        patch: &super::road_network::RoadPatch,
-    ) -> anyhow::Result<()> {
-        #[cfg(test)]
-        let commit_start = self
-            .distant
-            .costs
-            .as_ref()
-            .map(|_| std::time::Instant::now());
-        let mut containers = Vec::new();
-        let start = self.towns.start(c);
-        let mut blocks = generate_column(
-            self.world_seed,
-            c,
-            start.as_ref().map(|(_, layout)| layout.as_ref()),
-            Some(&mut containers),
-        )?;
-        roads::paint(
-            &self.towns.roads,
-            c,
-            &mut blocks,
-            start.as_ref().map(|(_, t)| t.as_ref()),
-            patch,
-        )?;
-        let mut staged = Grid::unknown();
-        for (y, section) in blocks.as_chunks::<4096>().0.iter().enumerate() {
-            let origin = [c[0] * 16, y as i32 * 16, c[1] * 16];
-            ensure!(
-                !self.terrain.blocks.contains_key(&origin) && staged.apply_chunk(origin, section),
-                "invalid or partially explored column"
-            );
-        }
-        ensure!(staged.has_column(c), "incomplete column");
-        for chest in &containers {
-            ensure!(
-                !self.containers.contains_key(&chest.position)
-                    && container_block(staged.get(chest.position)),
-                "conflicting structure container"
-            );
-            for tool in chest.items.iter().filter_map(|i| i.instance) {
-                ensure!(
-                    !self.restored_instances.contains(&tool.uuid),
-                    "structure tool already exists in archive"
-                );
-            }
-        }
-        let zombie = self.spawn_sites.first().and_then(|&spawn| {
-            super::population::zombie_candidate(self.world_seed, c, &staged, &containers, spawn)
-                .filter(|candidate| self.can_populate(candidate, &containers))
-        });
-        // Last fallible step. Residents need the still-unexplored grid and
-        // this exact road-painted column, including its reserved R4 slot.
-        self.publish_residents(c, &staged, &containers, zombie)?;
-        if let Some(start) = start {
-            self.towns.commit(start);
-        }
-        self.terrain.blocks.extend(staged.blocks);
-        self.containers
-            .extend(containers.into_iter().map(|c| (c.position, c)));
-        if let Some(candidate) = zombie {
-            self.npcs.spawn((super::Npc::zombie(
-                candidate.network_id,
-                candidate.uuid,
-                candidate.position,
-            ),));
-        }
-        self.distant.invalidate(c);
-        #[cfg(test)]
-        if let (Some(costs), Some(start)) = (&mut self.distant.costs, commit_start) {
-            costs.commit_ns += start.elapsed().as_nanos() as u64;
-            costs.commits += 1;
-        }
-        Ok(())
-    }
-}
-
 /// Geometry-only fixture helper, never used to explore an authoritative world.
 #[cfg(test)]
 pub(super) fn ensure_column(map: &mut Grid, seed: u64, c: [i32; 2]) -> anyhow::Result<()> {
@@ -217,8 +117,11 @@ pub(super) fn ensure_column(map: &mut Grid, seed: u64, c: [i32; 2]) -> anyhow::R
         return Ok(());
     }
     let blocks = build_column(seed, c)?;
-    for (y, section) in blocks.as_chunks::<4096>().0.iter().enumerate() {
-        map.apply_chunk([c[0] * 16, y as i32 * 16, c[1] * 16], section);
+    for (y, section) in blocks.as_chunks::<CELLS>().0.iter().enumerate() {
+        map.apply_chunk(
+            [c[0] * CHUNK_EDGE, y as i32 * CHUNK_EDGE, c[1] * CHUNK_EDGE],
+            section,
+        );
     }
     Ok(())
 }
@@ -234,34 +137,13 @@ pub(super) fn build_column(seed: u64, c: [i32; 2]) -> anyhow::Result<Vec<u8>> {
     })
 }
 
-/// A pure preview uses exactly the same terrain and structures as exploration.
-/// The caller decides whether to commit these blocks to the world.
-pub(super) fn preview(seed: u64, c: [i32; 2], towns: &towns::Towns) -> anyhow::Result<Vec<u8>> {
-    let start = towns.start(c);
-    let mut blocks = generate_column(
-        seed,
-        c,
-        start.as_ref().map(|(_, layout)| layout.as_ref()),
-        None,
-    )?;
-    let patch = towns.roads.patch(c)?;
-    roads::paint(
-        &towns.roads,
-        c,
-        &mut blocks,
-        start.as_ref().map(|(_, t)| t.as_ref()),
-        &patch,
-    )?;
-    Ok(blocks)
-}
-
 fn generate_column(
     seed: u64,
     c: [i32; 2],
     layout: Option<&super::town_layout::TownLayout>,
     mut containers: Option<&mut Vec<ContainerSnapshot>>,
 ) -> anyhow::Result<Vec<u8>> {
-    anyhow::ensure!(valid_column(c), "invalid terrain column");
+    ensure!(valid_column(c), "invalid terrain column");
     let mut blocks = ecology::column(seed, c);
     structures::apply_column(seed, c, &mut blocks, containers.as_deref_mut())?;
     if let Some(layout) = layout {
