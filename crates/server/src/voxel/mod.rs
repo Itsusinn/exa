@@ -23,6 +23,7 @@ mod industry;
 mod injury;
 mod inputs;
 mod inventory;
+mod manifest;
 mod navigation;
 mod needs;
 mod npcs;
@@ -506,83 +507,6 @@ impl VoxelWorld {
             }
             self.note(format!("Player {id} {detail}"));
         }
-    }
-
-    pub fn load(path: &Path) -> Result<Self> {
-        Self::validate_generation()?;
-        let bytes = std::fs::read(path).context("read 3D world")?;
-        anyhow::ensure!(
-            bytes.starts_with(b"DNG3D001"),
-            "not a 3D save; 2D saves are preserved and cannot be loaded here. Use a new EXA_SAVE_PATH"
-        );
-        let mut cursor = std::io::Cursor::new(&bytes[8..]);
-        let saved: Save = rmp_serde::from_read(&mut cursor).context("decode 3D world")?;
-        anyhow::ensure!(
-            cursor.position() as usize == bytes.len() - 8,
-            "trailing world manifest data"
-        );
-        anyhow::ensure!(
-            saved.size == [0, WORLD_HEIGHT, 0],
-            "unsupported 3D save dimensions"
-        );
-        anyhow::ensure!(
-            saved.entity_archive.is_some() && saved.industry_archive.is_some(),
-            "missing entity or industry checkpoint"
-        );
-        let mode = saved.mode.context("missing world mode")?;
-        let clock = saved.clock.context("missing world calendar")?;
-        anyhow::ensure!(
-            saved.survival.is_some() == (mode == GameMode::Survival),
-            "missing or unexpected survival state"
-        );
-        anyhow::ensure!(saved.towns.is_some(), "missing or unexpected town archive");
-        let reference = saved.frontier.context("missing frontier reference")?;
-        anyhow::ensure!(
-            saved.blocks.is_empty() && saved.containers.is_empty() && saved.items.is_none(),
-            "flat data in chunk-based world"
-        );
-        let generation = saved.chunk_archive.context("missing chunk checkpoint")?;
-        anyhow::ensure!(
-            saved.player_archive.as_ref() == Some(&generation)
-                && saved.entity_archive.as_ref() == Some(&generation)
-                && saved.industry_archive.as_ref() == Some(&generation),
-            "checkpoint generation mismatch"
-        );
-        let id = uuid::Uuid::parse_str(&generation)?;
-        anyhow::ensure!(
-            id.to_string() == generation && !id.is_nil(),
-            "invalid checkpoint reference"
-        );
-        anyhow::ensure!(
-            reference.generation == generation,
-            "frontier checkpoint mismatch"
-        );
-        let (decoded, tick, checkpoints) = regions::load(path, &generation, saved.seed, &bytes)?;
-        let columns = saved
-            .generated_columns
-            .context("missing generated column manifest")?;
-        anyhow::ensure!(
-            columns.len() == decoded.terrain.columns().len()
-                && columns.into_iter().collect::<BTreeSet<_>>() == decoded.terrain.columns(),
-            "missing or unexpected generated columns"
-        );
-        let mut world = Self::with_towns(saved.seed, decoded.terrain, saved.towns)?;
-        world.restore_containers(decoded.containers)?;
-        world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
-        anyhow::ensure!(
-            clock.elapsed_ticks() <= tick,
-            "world calendar exceeds simulation tick"
-        );
-        world.clock = clock;
-        world.mode = mode;
-        world.tick = tick;
-        world.checkpoints = checkpoints;
-        world.load_entity_checkpoint(path, &generation)?;
-        world.load_industry_checkpoint(path, &generation)?;
-        world.restore_survival(saved.survival)?;
-        world.restore_item_ids()?;
-        world.load_frontier_checkpoint(path, reference)?;
-        Ok(world)
     }
 }
 #[derive(Serialize, Deserialize)]
