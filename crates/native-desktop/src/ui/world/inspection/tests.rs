@@ -4,58 +4,10 @@ use crate::ui::{
     tests::{Driver, Forbidden},
     world::tests::label,
 };
-use exa_native_client::input::{Capture, Edge, Event, Key};
-use winit::{
-    event::{Ime, WindowEvent},
-    keyboard::{Key as Logical, NamedKey},
-};
+use exa_native_client::input::{Capture, Key};
+use winit::event::{Ime, WindowEvent};
 
 mod utility;
-
-// winit KeyEvent has private fields. Collect UI events before routing physical keys as in normal operation.
-fn key(d: &mut Driver, key: Key, synthetic: bool) {
-    let logical = match key {
-        Key::E => Logical::Character("e".into()),
-        Key::Escape => Logical::Named(NamedKey::Escape),
-        Key::Enter => Logical::Named(NamedKey::Enter),
-        Key::Tab => Logical::Named(NamedKey::Tab),
-        _ => unreachable!(),
-    };
-    let c = &mut d.controls;
-    for edge in [Edge::Press, Edge::Release] {
-        c.sync_ui(&Forbidden);
-        let ui = &mut c.ui;
-        let consumed = ui.consumes();
-        if consumed && !synthetic && ui.focused && !ui.blocked {
-            ui.input.key(
-                &logical,
-                logical.to_text(),
-                edge == Edge::Press,
-                false,
-                ui.editing(),
-                &ui.platform,
-            );
-        }
-        c.translated(
-            Event::Key {
-                physical: key,
-                logical: key,
-                edge,
-                modifiers: Default::default(),
-            },
-            consumed,
-            synthetic,
-            &Forbidden,
-        );
-    }
-}
-
-fn draft(d: &mut Driver) -> (Output, Option<Request>) {
-    let c = &mut d.controls;
-    let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
-    out.full.textures_delta.clear();
-    (out, request)
-}
 
 #[test]
 fn demo_and_queued_bag_do_not_open_inspection() {
@@ -76,8 +28,8 @@ fn demo_and_queued_bag_do_not_open_inspection() {
     assert!(out.cue.is_none());
     d.finish(out);
     assert_eq!(d.controls.game.capture(), Capture::Captured);
-    key(&mut d, Key::Tab, false);
-    key(&mut d, Key::E, false);
+    d.controls.panel_key(Key::Tab, Default::default());
+    d.controls.panel_key(Key::E, Default::default());
     d.idle();
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
     assert!(d.controls.game.inspection_target().is_none());
@@ -88,9 +40,9 @@ fn missing_target_closes_once_and_dropped_close_cannot_commit() {
     let mut d = Driver::new(&["--demo"]);
     // Keep a stale desktop target after Controller loses the inspection page. Create no devices or buttons.
     d.controls.ui.world.page(controls());
-    let (first, old) = draft(&mut d);
+    let (first, old) = d.layout_with_request();
     assert!(first.consumed && first.cue.is_none() && first.ui.is_none());
-    let (out, current) = draft(&mut d);
+    let (out, current) = d.layout_with_request();
     let c = &mut d.controls;
     let Some(Request::Inspection(old)) = old else {
         panic!("Missing target should request page close")
@@ -102,11 +54,7 @@ fn missing_target_closes_once_and_dropped_close_cannot_commit() {
     assert_eq!(c.ui.world.ui, Ui::default());
     assert!(c.ui.consumes());
     d.finish(out);
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Free);
-    d.idle();
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.assert_delayed_capture();
 }
 
 #[test]

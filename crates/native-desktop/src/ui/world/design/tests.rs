@@ -1,57 +1,20 @@
 //! Use the real controller and desktop routing. Test rejection and invalidation offline.
 use super::*;
 use crate::ui::{
-    tests::{Driver, Forbidden},
+    tests::{Driver, Forbidden, KeyFlags},
     world::tests::label,
 };
-use exa_native_client::input::{Capture, Edge, Event, Key, Modifiers};
-use winit::keyboard::{Key as Logical, ModifiersState, NamedKey};
+use exa_native_client::input::{Capture, Key};
 
 fn key(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {
-    // winit KeyEvent has private fields. Route to text services and physical keys in normal desktop order.
-    let logical = match key {
-        Key::J => Logical::Character("j".into()),
-        Key::F6 => Logical::Named(NamedKey::F6),
-        Key::Escape => Logical::Named(NamedKey::Escape),
-        Key::Tab => Logical::Named(NamedKey::Tab),
-        _ => unreachable!(),
-    };
-    for edge in [Edge::Press, Edge::Release] {
-        let c = &mut d.controls;
-        c.sync_ui(&Forbidden);
-        let ui = &mut c.ui;
-        let consumed = ui.consumes();
-        if consumed && !synthetic && ui.focused && !ui.blocked {
-            if shift {
-                ui.input.modifiers(ModifiersState::SHIFT);
-            }
-            ui.input.key(
-                &logical,
-                logical.to_text(),
-                edge == Edge::Press,
-                false,
-                ui.editing(),
-                &ui.platform,
-            );
-            if shift {
-                ui.input.modifiers(ModifiersState::empty());
-            }
-        }
-        c.translated(
-            Event::Key {
-                physical: key,
-                logical: key,
-                edge,
-                modifiers: Modifiers {
-                    shift,
-                    ..Default::default()
-                },
-            },
-            consumed,
+    d.controls.panel_key(
+        key,
+        KeyFlags {
+            shift,
+            ui_shift: shift,
             synthetic,
-            &Forbidden,
-        );
-    }
+        },
+    );
 }
 
 fn relayout(d: &Driver) {
@@ -67,10 +30,8 @@ fn relayout(d: &Driver) {
 }
 
 fn draft(d: &mut Driver) -> (Output, Option<Request>) {
-    let c = &mut d.controls;
-    let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
+    let (out, request) = d.layout_with_request();
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
-    out.full.textures_delta.clear();
     (out, request)
 }
 
@@ -121,9 +82,5 @@ fn absent_design_rejects_late_layout_and_releases_the_modal() {
     d.controls.dispatch_world(next.unwrap(), &Forbidden);
     assert_eq!(d.controls.ui.world.ui, Ui::default());
     d.finish(second);
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Free);
-    d.idle();
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.assert_delayed_capture();
 }

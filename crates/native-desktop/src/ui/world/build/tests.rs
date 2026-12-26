@@ -1,52 +1,20 @@
 //! Drive real layout with virtual input only. Avoid the desktop mouse, clipboard and graphics device.
 use super::*;
 use crate::ui::{
-    tests::{Driver, Forbidden},
+    tests::{Driver, Forbidden, KeyFlags},
     world::tests::label,
 };
-use exa_native_client::input::{Capture, Edge, Event, Focus, Key};
-use winit::keyboard::{Key as Logical, NamedKey};
+use exa_native_client::input::{Capture, Focus, Key};
 
-// winit KeyEvent has private fields. Route through Input and then Controller as in the regular entry point.
 fn press(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {
-    let logical = match key {
-        Key::F6 => Logical::Named(NamedKey::F6),
-        Key::Escape => Logical::Named(NamedKey::Escape),
-        Key::Tab => Logical::Named(NamedKey::Tab),
-        Key::Enter => Logical::Named(NamedKey::Enter),
-        Key::B => Logical::Character("b".into()),
-        _ => unreachable!(),
-    };
-    let c = &mut d.controls;
-    for edge in [Edge::Press, Edge::Release] {
-        c.sync_ui(&Forbidden);
-        let ui = &mut c.ui;
-        let consumed = ui.consumes();
-        if consumed && !synthetic && ui.focused && !ui.blocked {
-            ui.input.key(
-                &logical,
-                logical.to_text(),
-                edge == Edge::Press,
-                false,
-                ui.editing(),
-                &ui.platform,
-            );
-        }
-        c.translated(
-            Event::Key {
-                physical: key,
-                logical: key,
-                edge,
-                modifiers: exa_native_client::input::Modifiers {
-                    shift,
-                    ..Default::default()
-                },
-            },
-            consumed,
+    d.controls.panel_key(
+        key,
+        KeyFlags {
+            shift,
+            ui_shift: false,
             synthetic,
-            &Forbidden,
-        );
-    }
+        },
+    );
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Use virtual input and CPU layout. Hand off every valid frame without a window or graphics device.
 use super::*;
 use crate::keys::Keys;
+use exa_native_client::input::Event;
 use std::{
     thread,
     time::{Duration, Instant},
@@ -77,41 +78,7 @@ impl Screen {
     }
 
     fn tap(&mut self, key: Key) {
-        let logical = match key {
-            Key::Digit(n) => Logical::Character(n.to_string().into()),
-            Key::E => Logical::Character("e".into()),
-            Key::Escape => Logical::Named(NamedKey::Escape),
-            Key::PageUp => Logical::Named(NamedKey::PageUp),
-            Key::PageDown => Logical::Named(NamedKey::PageDown),
-            _ => unreachable!(),
-        };
-        for edge in [Edge::Press, Edge::Release] {
-            let c = &mut self.c;
-            c.sync_ui(&Forbidden);
-            let ui = &mut c.ui;
-            let consumed = ui.consumes();
-            if consumed && ui.focused && !ui.blocked {
-                ui.input.key(
-                    &logical,
-                    logical.to_text(),
-                    edge == Edge::Press,
-                    false,
-                    ui.editing(),
-                    &ui.platform,
-                );
-            }
-            c.translated(
-                Event::Key {
-                    physical: key,
-                    logical: key,
-                    edge,
-                    modifiers: Default::default(),
-                },
-                consumed,
-                false,
-                &Forbidden,
-            );
-        }
+        self.c.panel_key(key, Default::default());
         self.frame();
     }
 

@@ -1,9 +1,9 @@
 //! Exercise the menu and controller on CPU. Cancel during deferred startup to avoid network and system input.
-use super::Status;
+use super::{world::Request, Status};
 use crate::{controls::Controls, keys::Keys};
 use exa_desktop::Pointer;
 use exa_native_client::{
-    input::{Capture, Edge, Event, Key, Mode, Panel},
+    input::{Capture, Edge, Event, Key, Mode, Modifiers, Panel},
     settings::{Mode as Launch, Startup, UiScale},
     Controller, Flow,
 };
@@ -41,6 +41,67 @@ impl Pointer for Forbidden {
 
     fn restore(&self) -> Result<(), String> {
         panic!("Virtual path requested system release")
+    }
+}
+
+#[derive(Default)]
+pub(super) struct KeyFlags {
+    pub shift: bool,
+    pub ui_shift: bool,
+    pub synthetic: bool,
+}
+
+impl Controls {
+    // winit KeyEvent has private fields. Feed text services before dispatching each physical edge.
+    pub(super) fn panel_key(&mut self, key: Key, flags: KeyFlags) {
+        let logical = match key {
+            Key::B => Logical::Character("b".into()),
+            Key::E => Logical::Character("e".into()),
+            Key::J => Logical::Character("j".into()),
+            Key::Digit(n) => Logical::Character(n.to_string().into()),
+            Key::F6 => Logical::Named(NamedKey::F6),
+            Key::Escape => Logical::Named(NamedKey::Escape),
+            Key::Tab => Logical::Named(NamedKey::Tab),
+            Key::Enter => Logical::Named(NamedKey::Enter),
+            Key::PageUp => Logical::Named(NamedKey::PageUp),
+            Key::PageDown => Logical::Named(NamedKey::PageDown),
+            _ => unreachable!(),
+        };
+        for edge in [Edge::Press, Edge::Release] {
+            self.sync_ui(&Forbidden);
+            let ui = &mut self.ui;
+            let consumed = ui.consumes();
+            if consumed && !flags.synthetic && ui.focused && !ui.blocked {
+                if flags.ui_shift {
+                    ui.input.modifiers(ModifiersState::SHIFT);
+                }
+                ui.input.key(
+                    &logical,
+                    logical.to_text(),
+                    edge == Edge::Press,
+                    false,
+                    ui.editing(),
+                    &ui.platform,
+                );
+                if flags.ui_shift {
+                    ui.input.modifiers(ModifiersState::empty());
+                }
+            }
+            self.translated(
+                Event::Key {
+                    physical: key,
+                    logical: key,
+                    edge,
+                    modifiers: Modifiers {
+                        shift: flags.shift,
+                        ..Default::default()
+                    },
+                },
+                consumed,
+                flags.synthetic,
+                &Forbidden,
+            );
+        }
     }
 }
 
@@ -105,12 +166,17 @@ impl Driver {
         driver
     }
 
-    pub(super) fn layout(&mut self) -> Output {
+    pub(super) fn layout_with_request(&mut self) -> (Output, Option<Request>) {
         let c = &mut self.controls;
         let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
-        assert!(request.is_none());
         // CPU checks discard texture updates explicitly. Layout alone does not count as presentation.
         out.full.textures_delta.clear();
+        (out, request)
+    }
+
+    pub(super) fn layout(&mut self) -> Output {
+        let (out, request) = self.layout_with_request();
+        assert!(request.is_none());
         out
     }
 
@@ -135,9 +201,13 @@ impl Driver {
         ui.input.modifiers(ModifiersState::empty());
     }
 
-    pub(super) fn key(&mut self, key: NamedKey) {
+    fn layout_key(&mut self, key: NamedKey) -> Output {
         self.stroke(Logical::Named(key), None, ModifiersState::empty());
-        let out = self.layout();
+        self.layout()
+    }
+
+    pub(super) fn key(&mut self, key: NamedKey) {
+        let out = self.layout_key(key);
         assert!(!self.finish(out));
     }
 
@@ -153,6 +223,20 @@ impl Driver {
                 button: MouseButton::Left,
             });
         }
+    }
+
+    pub(super) fn assert_delayed_capture(&mut self) {
+        self.click();
+        assert_eq!(self.controls.game.capture(), Capture::Free);
+        self.idle();
+        self.click();
+        assert_eq!(self.controls.game.capture(), Capture::Captured);
+    }
+
+    fn open_multiplayer(&mut self) {
+        self.key(NamedKey::ArrowDown);
+        self.key(NamedKey::Enter);
+        self.idle();
     }
 
     fn open_pause(&mut self) {
@@ -212,12 +296,7 @@ fn settings_retry_keeps_live_value_and_respects_external_changes() {
         }),
     );
     fs::write(&d.start.paths.settings, "# external").unwrap();
-    d.stroke(
-        Logical::Named(NamedKey::ArrowRight),
-        None,
-        ModifiersState::empty(),
-    );
-    let out = d.layout();
+    let out = d.layout_key(NamedKey::ArrowRight);
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
     assert!(matches!(out.action, Some(Action::Settings(_))));
     d.finish(out);
@@ -245,9 +324,7 @@ fn settings_retry_keeps_live_value_and_respects_external_changes() {
 #[test]
 fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
     let mut d = Driver::new(&[]);
-    d.key(NamedKey::ArrowDown);
-    d.key(NamedKey::Enter);
-    d.idle();
+    d.open_multiplayer();
     assert!(d.controls.ui.editing());
     d.key(NamedKey::Tab);
     assert!(
@@ -285,8 +362,7 @@ fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
     d.key(NamedKey::Tab);
     d.key(NamedKey::Tab);
     assert!(!d.controls.ui.editing());
-    d.stroke(Logical::Named(NamedKey::Enter), None, plain);
-    let out = d.layout();
+    let out = d.layout_key(NamedKey::Enter);
     let Some(Action::Start(start)) = &out.action else {
         panic!("Expected multiplayer launch parameters")
     };
@@ -308,12 +384,7 @@ fn singleplayer_modes_use_isolated_paths_and_exit_is_final() {
         if mode == Launch::Survival {
             d.key(NamedKey::ArrowDown);
         }
-        d.stroke(
-            Logical::Named(NamedKey::Enter),
-            None,
-            ModifiersState::empty(),
-        );
-        let out = d.layout();
+        let out = d.layout_key(NamedKey::Enter);
         let Some(Action::Start(start)) = &out.action else {
             panic!("Expected selected single-player world")
         };
@@ -331,12 +402,7 @@ fn singleplayer_modes_use_isolated_paths_and_exit_is_final() {
         d.controls.ui.menu.focused_label() == Some("退出游戏"),
         "Expected exit focus"
     );
-    d.stroke(
-        Logical::Named(NamedKey::Enter),
-        None,
-        ModifiersState::empty(),
-    );
-    let out = d.layout();
+    let out = d.layout_key(NamedKey::Enter);
     assert!(d.finish(out));
     assert_eq!(d.controls.game.frame().flow, Flow::Exited);
 }
@@ -351,12 +417,7 @@ fn second_frame_cancel_precedes_deferred_launch() {
     assert!(out.consumed && !out.full.shapes.is_empty());
     d.controls.finish_ui(out, true, None, &Forbidden);
     assert_eq!(d.controls.game.frame().flow, Flow::Entering);
-    d.stroke(
-        Logical::Named(NamedKey::Escape),
-        None,
-        ModifiersState::empty(),
-    );
-    let out = d.layout();
+    let out = d.layout_key(NamedKey::Escape);
     assert_eq!(out.action, Some(Action::Disconnect));
     d.controls.finish_ui(out, true, None, &Forbidden);
     let frame = d.controls.game.frame();
@@ -367,9 +428,7 @@ fn second_frame_cancel_precedes_deferred_launch() {
 #[test]
 fn empty_certificate_stays_on_the_form_with_a_visible_error() {
     let mut d = Driver::new(&[]);
-    d.key(NamedKey::ArrowDown);
-    d.key(NamedKey::Enter);
-    d.idle();
+    d.open_multiplayer();
     d.key(NamedKey::Tab);
     d.key(NamedKey::Tab);
     d.stroke(
@@ -427,18 +486,10 @@ fn pause_and_refocus_consume_the_whole_batch_and_never_call_the_pointer() {
     assert_eq!(d.controls.game.capture(), Capture::Free);
     d.key(NamedKey::Enter);
     assert_eq!(d.controls.ui.menu.panel(), Panel::None);
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Free);
-    d.idle();
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.assert_delayed_capture();
     d.controls.focus(false, &Forbidden);
     d.controls.focus(true, &Forbidden);
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Free);
-    d.idle();
-    d.click();
-    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.assert_delayed_capture();
     d.open_pause();
     d.key(NamedKey::ArrowDown);
     d.key(NamedKey::ArrowDown);
@@ -506,9 +557,7 @@ fn clipboard_requires_focus_editing_and_an_explicit_shortcut() {
     };
     assert!(!d.controls.ui.editing());
     try_clipboard(&mut d);
-    d.key(NamedKey::ArrowDown);
-    d.key(NamedKey::Enter);
-    d.idle();
+    d.open_multiplayer();
     assert!(d.controls.ui.editing());
     let mut out = d.layout();
     out.full
