@@ -546,3 +546,46 @@ fn neither_an_untagged_world_nor_an_auxiliary_message_can_skip_ground_checks() {
         assert!(c.ground_items().is_empty());
     }
 }
+
+#[test]
+fn crafting_requires_login_items_but_missing_or_invalid_recipes_only_hide_the_view() {
+    use exa_protocol::{CraftView, Progression, RecipeCatalog};
+
+    let first = || {
+        let mut packet = Packet::new(10, 3);
+        packet.world.survival.as_mut().unwrap().craft = Some(CraftView {
+            progression: Progression::new(LIFE).unwrap(),
+            request_id: 0,
+            active: None,
+            result: None,
+        });
+        packet
+    };
+    let mut offline = Client3d::default();
+    offline.apply_legacy_snapshot(first().world);
+    assert!(offline.survival.is_none());
+    offline.calendar = Some((Survival, WorldClock::default()));
+    offline.apply_legacy_snapshot(first().world);
+    assert!(offline.survival.is_none());
+    assert_eq!(offline.last_ack(), 0);
+
+    let invalid = || {
+        ServerMessage::RecipeCatalog(RecipeCatalog {
+            definitions: vec![],
+            practice: vec![],
+        })
+    };
+    for damaged in [false, true] {
+        let mut c = Client3d::default();
+        login(&mut c, SOURCE, Survival);
+        if damaged {
+            c.receive_aux(SOURCE, invalid()).unwrap();
+        }
+        let _ = first().adopt(&mut c);
+        assert_eq!(c.last_ack(), 3);
+        assert_eq!(c.survival.as_ref().unwrap().life.generation, LIFE);
+        assert!(c.craft_view().is_none() && c.recipe_table().is_err());
+        assert_eq!(c.receive_aux(SOURCE, invalid()), Err(Error::Login));
+        assert_eq!(c.online().unwrap().tick(), Some(10));
+    }
+}
