@@ -18,30 +18,14 @@ const LABELS: [&str; 9] = [
 struct Walk {
     end: Option<(u64, u8)>,
     inline: Vec<u64>,
-    pumps: Vec<u64>,
-    valves: Vec<u64>,
+    pump_count: usize,
+    valve_count: usize,
+    first_pump: Option<u64>,
+    first_valve: Option<u64>,
     faults: Vec<String>,
 }
 
-struct Graph<'a> {
-    devices: &'a BTreeMap<u64, Equipment>,
-    index: BTreeMap<[i32; 3], Vec<(u64, EquipmentPort)>>,
-}
-impl<'a> Graph<'a> {
-    fn new(devices: &'a BTreeMap<u64, Equipment>) -> Self {
-        let mut index: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for device in devices.values() {
-            for port in ports(device) {
-                index.entry(key(port)).or_default().push((device.id, port));
-            }
-        }
-        Self { devices, index }
-    }
-    fn port(&self, id: u64, port: u8) -> Option<EquipmentPort> {
-        ports(self.devices.get(&id)?)
-            .into_iter()
-            .find(|p| p.id == port)
-    }
+impl Connections<'_> {
     fn walk(&self, start: Option<(u64, u8)>, upstream: bool) -> Walk {
         let mut result = Walk::default();
         let Some((start_id, start_port)) = start else {
@@ -55,26 +39,13 @@ impl<'a> Graph<'a> {
         let mut current = (start_id, port);
         let mut visited = BTreeSet::from([start_id]);
         for _ in 0..MAX_EQUIPMENT {
-            let next: Vec<_> = self
-                .index
-                .get(&key(current.1))
-                .into_iter()
-                .flatten()
-                .filter(|(id, port)| *id != current.0 && connected(current.1, *port))
-                .copied()
-                .collect();
-            if next.len() != 1 {
-                result.faults.push(
-                    if next.is_empty() {
-                        "断管或接口未连接"
-                    } else {
-                        "同口存在歧义连接"
-                    }
-                    .into(),
-                );
-                return result;
-            }
-            let (id, entry) = next[0];
+            let (id, entry) = match self.neighbor(current) {
+                Ok(next) => next,
+                Err(fault) => {
+                    result.faults.push(fault.into());
+                    return result;
+                }
+            };
             let device = &self.devices[&id];
             if !matches!(
                 device.kind,
@@ -90,28 +61,25 @@ impl<'a> Graph<'a> {
             result.inline.push(id);
             match device.kind {
                 EquipmentKind::Pump => {
-                    result.pumps.push(id);
-                    let expected = if upstream {
-                        u8::from(!device.pump_reversed)
-                    } else {
-                        u8::from(device.pump_reversed)
-                    };
-                    if entry.id != expected {
+                    result.pump_count += 1;
+                    result.first_pump.get_or_insert(id);
+                    if !pump_matches(device, entry, upstream) {
                         result.faults.push("泵方向错误".into());
                     }
                 }
-                EquipmentKind::Valve => result.valves.push(id),
+                EquipmentKind::Valve => {
+                    result.valve_count += 1;
+                    result.first_valve.get_or_insert(id);
+                }
                 _ => (),
             }
-            let exits: Vec<_> = ports(device)
-                .into_iter()
-                .filter(|p| p.circuit == entry.circuit && p.id != entry.id)
-                .collect();
-            if exits.len() != 1 {
-                result.faults.push("流道出口不唯一".into());
-                return result;
+            match self.exit(id, entry) {
+                Ok(exit) => current = (id, exit),
+                Err(fault) => {
+                    result.faults.push(fault.into());
+                    return result;
+                }
             }
-            current = (id, exits[0]);
         }
         result.faults.push("管路超过检查上限".into());
         result
@@ -158,7 +126,7 @@ pub(super) fn inspect(
         report.message = "设备数量或设备事实无效。".into();
         return report;
     }
-    let graph = Graph::new(devices);
+    let graph = Connections::new(devices);
     let mut walks: [Walk; 9] = std::array::from_fn(|_| Walk::default());
     walks[0] = graph.walk(Some((master_id, 0)), true);
     let feed = graph.endpoint(&mut walks[0], EquipmentKind::Vessel, None);
@@ -170,13 +138,9 @@ pub(super) fn inspect(
     let tee = graph.endpoint(&mut walks[3], EquipmentKind::Tee, None);
     let mut distillate = None;
     if let Some((tee_id, entry)) = tee {
-        let branches: Vec<_> = ports(&devices[&tee_id])
-            .into_iter()
-            .filter(|p| p.id != entry)
-            .collect();
         let mut has_reflux = false;
         let mut has_product = false;
-        for branch in branches {
+        for branch in graph.ports(tee_id).iter().filter(|p| p.id != entry) {
             let mut walk = graph.walk(Some((tee_id, branch.id)), false);
             if walk.end == Some((master_id, 3)) && !has_reflux {
                 has_reflux = true;
@@ -219,13 +183,13 @@ pub(super) fn inspect(
     for row in 0..9 {
         let pumps = usize::from(matches!(row, 0 | 3));
         let valves = usize::from(matches!(row, 0 | 4 | 5 | 8));
-        if walks[row].pumps.len() != pumps {
+        if walks[row].pump_count != pumps {
             walks[row].faults.push(format!("该线需要{pumps}台泵"));
         }
-        if walks[row].valves.len() != valves {
+        if walks[row].valve_count != valves {
             walks[row].faults.push(format!("该线需要{valves}个阀门"));
         }
-        for id in walks[row].inline.clone() {
+        for id in std::mem::take(&mut walks[row].inline) {
             if let Some(previous) = claimed.insert(id, row) {
                 walks[row].faults.push("工艺线共用管道或部件".into());
                 walks[previous].faults.push("工艺线共用管道或部件".into());
@@ -246,10 +210,7 @@ pub(super) fn inspect(
             // The receiver intentionally uses both of its two ports.
             if row != 2 {
                 let spare = graph.port(id, 1 - entry).unwrap();
-                if graph.index.get(&key(spare)).is_some_and(|same| {
-                    same.iter()
-                        .any(|&(other, p)| other != id && connected(spare, p))
-                }) {
+                if graph.neighbors((id, spare)).next().is_some() {
                     walks[row].faults.push("储罐另一口连接了额外线路".into());
                 }
             }
@@ -280,8 +241,8 @@ pub(super) fn inspect(
                     .end
                     .filter(|(id, _)| devices[id].kind == EquipmentKind::Vessel)
                     .map(|(id, _)| id),
-                pump_id: walk.pumps.first().copied(),
-                valve_id: walk.valves.first().copied(),
+                pump_id: walk.first_pump,
+                valve_id: walk.first_valve,
                 valid,
                 message,
             }
@@ -297,6 +258,7 @@ pub(super) fn inspect(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::device;
     use super::*;
     use exa_simulation::equipment::occupied_cells;
 
@@ -322,11 +284,84 @@ mod tests {
             assert_eq!(report.lines[2].tank_id, Some(4));
             assert_eq!(report.lines[5].tank_id, Some(6));
             assert_eq!(report.lines[8].tank_id, Some(8));
+            let roles = [
+                (2, Some(10), Some(11)),
+                (3, None, None),
+                (4, None, None),
+                (5, Some(12), None),
+                (1, None, Some(13)),
+                (6, None, Some(14)),
+                (7, None, None),
+                (1, None, None),
+                (8, None, Some(15)),
+            ];
+            for (row, (end, pump, valve)) in roles.into_iter().enumerate() {
+                let line = &report.lines[row];
+                assert_eq!(usize::from(line.port), row);
+                assert_eq!((line.pump_id, line.valve_id), (pump, valve));
+                assert_eq!(
+                    line.message,
+                    format!("{}：部件与连线齐全（端点 #{end}）", LABELS[row])
+                );
+            }
             assert!(
                 report.message.contains("公用工程口未检查"),
                 "Missing unchecked utility port disclaimer"
             );
         }
+    }
+
+    #[test]
+    fn reflux_feed_keeps_first_duplicate_and_stops_at_ambiguous_entry() {
+        let mut ds = exa_industry_fixtures::reflux([0, 10, 0]);
+        ds.insert(900, device(900, EquipmentKind::Pump, [-1, 14, 0]));
+        let ambiguous = inspect(&ds, 1, 1);
+        assert_eq!(ambiguous.lines[0].pump_id, None);
+        assert_eq!(
+            ambiguous.lines[0].message,
+            "进料：同口存在歧义连接；该线需要1个阀门；该线需要1台泵"
+        );
+        ds.retain(|id, d| *id == 900 || d.origin != [-1, 14, 0]);
+        let duplicate = inspect(&ds, 1, 2);
+        assert_eq!(duplicate.lines[0].pump_id, Some(900));
+        assert_eq!(duplicate.lines[0].message, "进料：该线需要1台泵");
+        assert_eq!(&duplicate.lines[1..], &ambiguous.lines[1..]);
+        assert!(duplicate.lines[1..].iter().all(|line| line.valid));
+        ds.get_mut(&900).unwrap().kind = EquipmentKind::Valve;
+        let duplicate = inspect(&ds, 1, 3);
+        assert_eq!(duplicate.lines[0].valve_id, Some(900));
+        assert_eq!(duplicate.lines[0].message, "进料：该线需要1个阀门");
+    }
+
+    #[test]
+    fn reflux_master_return_is_an_endpoint_and_both_lines_claim_the_shared_pipes() {
+        let mut ds = exa_industry_fixtures::reflux([0, 10, 0]);
+        // Short the overhead and bottom outlets together.
+        ds.retain(|_, d| !matches!(d.origin, [2, 10 | 17, 0]));
+        for y in 10..=17 {
+            let id = 900 + y as u64;
+            let mut pipe = device(id, EquipmentKind::Pipe, [2, y, 0]);
+            pipe.pipe_ends = Some(match y {
+                10 => [0, 3],
+                17 => [0, 2],
+                _ => [2, 3],
+            });
+            ds.insert(id, pipe);
+        }
+        let report = inspect(&ds, 1, 1);
+        assert!(report.valid());
+        assert!(report.lines[0].valid);
+        for row in [1, 6] {
+            let message = &report.lines[row].message;
+            assert!(message.contains("工艺线共用管道或部件"));
+            assert!(message.contains("及正确工艺接口"));
+            assert!(!message.contains("回环"));
+        }
+        assert_eq!(report.lines[2].message, "冷凝液：前置部件缺失");
+        assert_eq!(
+            report.lines[7].message,
+            "再沸蒸气：再沸蒸气必须返回本塔返汽口；前置部件缺失"
+        );
     }
 
     #[test]
@@ -366,6 +401,8 @@ mod tests {
             report.lines[5].message.contains("额外线路"),
             "Missing extra circuit warning"
         );
+        changed.insert(998, device(998, EquipmentKind::Pipe, [22, 17, 0]));
+        assert_eq!(inspect(&changed, 1, 1), report);
         // Utility connections are visible geometry but not claimed as process validation.
         let mut changed = initial;
         let utility = super::super::tests::device(999, EquipmentKind::Pipe, [5, 16, 2]);
