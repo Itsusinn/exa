@@ -2,6 +2,7 @@
 pub mod build;
 pub mod crafting;
 pub mod design;
+mod focus;
 pub mod frontier;
 #[cfg(test)]
 use exa_host_fixtures::host_dir;

@@ -47,25 +47,15 @@ impl Controls {
 
     pub(super) fn cycle(&mut self, backwards: bool) {
         // Plus and minus assist mouse editing. F6 goes straight from diameter to height.
-        let stops: Vec<_> = self
+        let stops = self
             .hits
             .iter()
-            .map(|h| h.0)
-            .filter(|b| !matches!(b, Button::Step(..)))
-            .collect();
-        let n = stops.len();
-        if n == 0 {
-            return;
+            .map(|(key, _)| key)
+            .filter(|b| !matches!(b, Button::Step(..)));
+        if let Some(next) = crate::focus::next(stops, self.focus.as_ref(), backwards) {
+            self.focus = Some(*next);
+            self.reveal = true;
         }
-        let current = stops.iter().position(|&b| Some(b) == self.focus);
-        self.focus = Some(
-            stops[if backwards {
-                (current.unwrap_or(0) + n - 1) % n
-            } else {
-                current.map_or(0, |i| (i + 1) % n)
-            }],
-        );
-        self.reveal = true;
     }
 
     pub(super) fn activate(&mut self) {

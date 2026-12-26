@@ -74,25 +74,16 @@ impl<T: Clone + PartialEq> Controls<T> {
     }
 
     pub fn cycle(&mut self, backwards: bool) {
-        let n = self.hits.len();
-        if n == 0 {
+        let stops = self.hits.iter().map(|(key, _)| key);
+        let Some(next) = crate::focus::next(stops, self.focus.as_ref(), backwards) else {
             // Numeric focus invalidates the previous scope. Defer Tab until controls are laid out.
             if self.focus.is_some() {
                 self.pending_cycle = Some(backwards);
             }
             return;
-        }
-        self.conflict |= self.queued.is_some() || self.held.is_some();
-        let i = self
-            .hits
-            .iter()
-            .position(|h| Some(&h.0) == self.focus.as_ref());
-        let next = if backwards {
-            (i.unwrap_or(0) + n - 1) % n
-        } else {
-            i.map_or(0, |i| (i + 1) % n)
         };
-        self.focus = Some(self.hits[next].0.clone());
+        self.conflict |= self.queued.is_some() || self.held.is_some();
+        self.focus = Some(next.clone());
         self.reveal = true;
     }
 

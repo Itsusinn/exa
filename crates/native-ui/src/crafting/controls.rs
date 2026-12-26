@@ -38,18 +38,11 @@ impl Controls {
     }
 
     pub fn cycle(&mut self, backwards: bool) {
-        let n = self.hits.len();
-        if n == 0 {
-            return;
+        let stops = self.hits.iter().map(|(key, _)| key);
+        if let Some(next) = crate::focus::next(stops, self.focus.as_ref(), backwards) {
+            self.focus = Some(*next);
+            self.reveal = true;
         }
-        let current = self.hits.iter().position(|h| Some(h.0) == self.focus);
-        let index = if backwards {
-            (current.unwrap_or(0) + n - 1) % n
-        } else {
-            current.map_or(0, |i| (i + 1) % n)
-        };
-        self.focus = Some(self.hits[index].0);
-        self.reveal = true;
     }
 
     pub fn activate(&mut self) {
