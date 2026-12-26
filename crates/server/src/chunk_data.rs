@@ -22,6 +22,8 @@ const MAGIC: &[u8; 8] = b"DNGCHK01";
 const BLOCKS: usize = exa_simulation::palette::CELLS;
 const IDS: [&str; exa_protocol::BLOCK_IDS.len()] = exa_protocol::BLOCK_IDS;
 
+#[cfg(test)]
+mod capture_tests;
 mod codec;
 #[cfg(test)]
 mod codec_tests;
@@ -131,6 +133,46 @@ impl BlockStates {
     }
 }
 
+fn capture_terrain(terrain: &Grid, tick: u64) -> Result<Vec<Chunk>> {
+    let columns = terrain.columns();
+    anyhow::ensure!(
+        columns.iter().all(|c| terrain.has_column(*c)),
+        "invalid world grid length"
+    );
+    let mut chunks = Vec::with_capacity(columns.len());
+    for [x, z] in columns {
+        let mut sections = Vec::with_capacity(exa_protocol::SECTIONS_PER_COLUMN);
+        for y in 0..exa_protocol::WORLD_HEIGHT / CHUNK_EDGE {
+            let origin = [x * CHUNK_EDGE, y * CHUNK_EDGE, z * CHUNK_EDGE];
+            sections.push(Section {
+                y,
+                block_states: BlockStates::capture(&terrain.chunk(origin))?,
+            });
+        }
+        chunks.push(Chunk {
+            data_version: DATA_VERSION,
+            x_pos: x,
+            z_pos: z,
+            y_pos: 0,
+            status: "game:full".into(),
+            last_update: tick,
+            sections,
+            block_entities: Vec::new(),
+            entities: Vec::new(),
+        });
+    }
+    Ok(chunks)
+}
+
+// Search in Grid::columns order ([x, z]) before sorting for disk ([z, x]).
+fn chunk_for_entity(chunks: &mut [Chunk], column: [i32; 2]) -> Result<&mut Chunk> {
+    let index = chunks
+        .binary_search_by_key(&column, |c| [c.x_pos, c.z_pos])
+        .ok()
+        .context("entities outside saved world")?;
+    Ok(&mut chunks[index])
+}
+
 impl ChunkArchive {
     pub fn capture(
         terrain: &Grid,
@@ -140,68 +182,36 @@ impl ChunkArchive {
         generation: String,
         tick: u64,
     ) -> Result<Self> {
-        anyhow::ensure!(
-            terrain.columns().iter().all(|c| terrain.has_column(*c)),
-            "invalid world grid length"
-        );
-        let mut chunks = Vec::new();
-        for [x, z] in terrain.columns() {
-            let mut sections = Vec::new();
-            for y in 0..exa_protocol::WORLD_HEIGHT / CHUNK_EDGE {
-                sections.push(Section {
-                    y,
-                    block_states: BlockStates::capture(&terrain.chunk([x * 16, y * 16, z * 16]))?,
-                });
-            }
-            chunks.push(Chunk {
-                data_version: DATA_VERSION,
-                x_pos: x,
-                z_pos: z,
-                y_pos: 0,
-                status: "game:full".into(),
-                last_update: tick,
-                sections,
-                block_entities: containers
-                    .values()
-                    .filter(|c| {
-                        c.position[0].div_euclid(16) == x && c.position[2].div_euclid(16) == z
-                    })
-                    .map(|c| BlockEntity {
-                        id: "game:chest".into(),
-                        position: c.position,
-                        revision: c.revision,
-                        items: c
-                            .items
-                            .iter()
-                            .enumerate()
-                            .map(|(slot, item)| ItemStack {
-                                slot: slot as u8,
-                                id: crate::items::archive_key(&item.item_id, item.instance),
-                                count: item.quantity,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-                entities: items
+        let mut chunks = capture_terrain(terrain, tick)?;
+        for chest in containers.values() {
+            let [x, _, z] = chest.position;
+            let column = [x.div_euclid(CHUNK_EDGE), z.div_euclid(CHUNK_EDGE)];
+            let chunk = chunk_for_entity(&mut chunks, column)?;
+            chunk.block_entities.push(BlockEntity {
+                id: "game:chest".into(),
+                position: chest.position,
+                revision: chest.revision,
+                items: chest
+                    .items
                     .iter()
-                    .filter(|i| {
-                        (i.position[0] / 16.0).floor() as i32 == x
-                            && (i.position[2] / 16.0).floor() as i32 == z
-                    })
-                    .map(|i| ItemEntity {
-                        id: i.id,
-                        position: i.position,
-                        item: crate::items::archive_key(&i.item_id, i.instance),
+                    .enumerate()
+                    .map(|(slot, item)| ItemStack {
+                        slot: slot as u8,
+                        id: crate::items::archive_key(&item.item_id, item.instance),
+                        count: item.quantity,
                     })
                     .collect(),
             });
         }
-        anyhow::ensure!(
-            chunks.iter().map(|c| c.block_entities.len()).sum::<usize>() == containers.len()
-                && chunks.iter().map(|c| c.entities.len()).sum::<usize>() == items.len(),
-            "entities outside saved world"
-        );
-        chunks.sort_by_key(|c| (c.z_pos, c.x_pos));
+        for item in items {
+            let chunk = chunk_for_entity(&mut chunks, exa_protocol::column_at(item.position))?;
+            chunk.entities.push(ItemEntity {
+                id: item.id,
+                position: item.position,
+                item: crate::items::archive_key(&item.item_id, item.instance),
+            });
+        }
+        chunks.sort_unstable_by_key(|c| (c.z_pos, c.x_pos));
         let value = Self {
             data_version: DATA_VERSION,
             size: [0, exa_protocol::WORLD_HEIGHT, 0],
