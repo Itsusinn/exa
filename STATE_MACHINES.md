@@ -100,6 +100,7 @@
 | 放置设备 | [会话](crates/client/src/session/building.rs)从选中格提取方向、罐尺寸或塔设计，供预览和发包共用。[共享模拟](crates/simulation/src/equipment/placement.rs)按命中面确定原点，保留提交的规格供校验 | [权威服](crates/server/src/voxel/industry/construction.rs)重新判定命中并核对背包。建造和铺管都检查地形、设备、物品、角色与车辆等占位。[设备提交](crates/server/src/voxel/industry/state.rs)成功后才扣料，拆除不消耗编号 |
 | 设备控制 | [控制候选](crates/server/src/voxel/industry/control.rs)核对视线、设备修订与冷却时间。工艺单元按连接缓存上次请求及结果 | 同号同内容重放原结果，同号异义拒绝。控制不可改变安装规格、库存或内能 |
 | 设备可见性 | [设备索引](crates/simulation/src/equipment_store.rs)按占用范围检查区块段。卸载一列后，只要还有一个相交段留在客户端，就保留该设备 | 卸载时只有实际移除设备才推进设备和几何修订。权威设备列表仍可在相同服务端修订下更新可见范围 |
+| 设备清单 | [客户端](crates/client-core/src/voxel/replication.rs)拒绝过期、超量、含重复编号或无效记录的整批更新。合法清单内容相同也接纳较新服务端修订 | 仅状态变化时只推进本地设备修订。设备编号集合或几何改变时，另推进几何修订，若客户端已就绪则立即重放输入 |
 | 铺管 | [Route::receive](crates/client/src/session/pipe.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](crates/server/src/voxel/pipe_laying.rs) 从最后回复取起点，[复核存续](crates/server/src/voxel/pipe_laying/anchors.rs)后再处理重放。成功、拒绝、重放和取消回执都须入队，失败则断开。断线后清除等待，已提交的扣料与设备保留，不自动重试 |
 | 铺管预览 | [缓存](crates/client/src/session/pipe/preview.rs)同时记录已确认起点、当前所见起点修订、终点、地形和设备几何版本。起点卸载或超过 32 米时取消 | 起点修订单独变化也会使旧路线失效。已入队的铺设保留提交时的预览，等候权威回复。[试算](crates/server/src/voxel/pipe_laying/plan.rs)要求能完整记下 6 步冷却，失败时不扣料 |
 | 结构检查 | [Assembly](crates/client/src/session/assembly.rs) 从 Idle → Checking → Report。[服务端](crates/server/src/voxel/assembly.rs)为完整或不完整的报告保留共同的[安装基线](crates/server/src/installation.rs)，结构或泵方向变化时发送 Stale，最后一份有效报告消失后停止追踪 | 同时核对主设备和请求号。报告只接受一次失效通知，迟到的同号回执不能恢复旧报告。诊断不改变设备运行许可 |

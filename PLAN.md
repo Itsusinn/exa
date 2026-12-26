@@ -92,7 +92,10 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 | [server](crates/server/) | `serve_world` 独占权威世界，处理命令、hecs 实体、战斗、制作计时与提交、生成、同步、工业调度、供电与库存记账和保存。单人通过回环 QUIC 使用同一服务端逻辑。 |
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
-| [render-replay](crates/render-replay/)、[render-capture](crates/render-capture/)、[render-scene](crates/render-scene/)、[render-wgpu](crates/render-wgpu/) | 回放与显示覆盖是共享逻辑，捕获、场景编译和对照工具独立于正式桌面入口。 |
+| [render-replay](crates/render-replay/) | [正式客户端](crates/native-client/src/terrain.rs)和离线回放共用 [coverage](crates/render-replay/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。离线回放另用 [Playback](crates/render-replay/src/playback.rs) 按步交付相机姿态和世界事件。 |
+| [render-capture](crates/render-capture/) | 启动隔离权威服，记录真实网络消息和采样时点，供多次回放共用。 |
+| [render-scene](crates/render-scene/) | 用可选的 [compiler](crates/render-scene/src/compiler/mod.rs) 将采集结果和画廊转换为场景包，默认库只读并校验网格与交接顺序。 |
+| [render-wgpu](crates/render-wgpu/) | 在独立进程里回放场景包，核对可见物体、深度和性能。正式桌面端调用 [native-renderer](crates/native-renderer/)。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。快照夹具只依赖协议，连接、时钟推进和断言由各层负责。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
 ### 依赖与单人服边界
@@ -131,7 +134,9 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [近区选择](crates/server/src/voxel/streaming/selection.rs)按当前位置先找应卸载的列，再查预排的距离顺序。[权威服](crates/server/src/voxel/streaming.rs)预留整列队列容量后才生成地形，发送成功后记入订阅。[远景视图](crates/server/src/voxel/distant/dispatch.rs)只用已入队的中心汇总需求。[预览批次](crates/server/src/voxel/distant/batch.rs)轮换玩家、排除重复列，完成缓存补齐后才复制已探索列。
 
-[客户端消息处理](crates/client-core/src/voxel/replication.rs)和[服务端读档](crates/server/src/chunk_data.rs)将已解码的区块段交给[网格](crates/simulation/src/grid.rs)，与借用输入共用校验，通过后复用已有缓冲区。整列卸载一次标记受影响的邻域。远景细瓦片只影响近区遮蔽，设备清单通过整批校验后才更新内容与碰撞几何。
+[客户端消息处理](crates/client-core/src/voxel/replication.rs)和[服务端读档](crates/server/src/chunk_data.rs)将已解码的区块段交给[网格](crates/simulation/src/grid.rs)，与借用输入共用校验，通过后复用已有缓冲区。整列卸载一次标记受影响的邻域。远景细瓦片只影响近区遮蔽。
+
+[设备清单](crates/client-core/src/voxel/replication.rs)整批核对编号和[设备事实](crates/model/src/equipment/validation.rs)，通过后才接纳服务端修订。[设备索引](crates/simulation/src/equipment_store.rs)按编号一次比较新旧记录。仅控制、库存或读数变化时保留预测状态。设备增删或几何变化时，已就绪的客户端重新执行待确认输入。只要编号和各设备覆盖的列不变，就能复用列索引。
 
 [近景任务](crates/client/src/presentation/near.rs)持有[本段和邻段共至多 27 段的共享引用](crates/client/src/presentation/neighborhood.rs)、缺段处可用的细瓦片，以及落在本段或周围一格内的设备占位。设备增删后，用同一[边界规则](crates/simulation/src/equipment/footprint.rs)反查需刷新植被的段。仅刷新植被时跳过实体面和水面生成。[原生上传](crates/native-client/src/terrain/upload.rs)在每帧内汇总成功回执，[显示层](crates/render-replay/src/coverage/sync.rs)负责票据、视图切换和暂留网格的交接。
 

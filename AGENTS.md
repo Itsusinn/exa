@@ -43,7 +43,8 @@
 | `crates/client-core/` | 状态、输入队列、预测、权威快照协调和未确认输入重放；不依赖窗口、GPU 或 Tokio。 |
 | `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期。只持有单人启动接口与非阻塞控制句柄。 |
 | `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
-| `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/render-*` | 原生 Rust + wgpu 桌面客户端、渲染器、UI 与离线回放/捕获验证。 |
+| `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/` | 正式桌面入口、控制器、wgpu 渲染器与 egui 界面。 |
+| [render-replay](crates/render-replay/)、`render-capture`、`render-scene`、`render-wgpu` | [正式地形显示](crates/native-client/src/terrain.rs)复用 `render-replay` 的覆盖与上传规则。采集、场景编译与独立回放工具不进入正式桌面依赖树。详见[模块职责](PLAN.md#当前架构)。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 只作开发依赖。分别提供工业布局和设计报告样本、客户端协议快照、原生回环服和隔离存档。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
 | `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
