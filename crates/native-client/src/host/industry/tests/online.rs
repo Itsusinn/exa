@@ -2,100 +2,15 @@
 use super::{Kind, PipeAnchor};
 use crate::{
     controller::{Effects, Ui},
+    host::sandbox::{advance, aim, capture, chat, click, exit, item_slot, key, start, wait},
     industry::Operation,
-    input::{Button, Capture, Edge, Event, Key, Mode, Panel},
-    settings::Startup,
-    Command, CommandError, Controller, Flow,
+    input::{Button, Event, Key, Panel},
+    Command, CommandError, Controller,
 };
-use exa_protocol::{GameMode, TankSize, AIR, PIPE_ITEM};
-use exa_simulation::EYE_HEIGHT;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use exa_protocol::{TankSize, AIR, PIPE_ITEM};
+use std::time::Duration;
 
-fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
-    let until = Instant::now() + Duration::from_secs(45);
-    loop {
-        let _ = g.tick(0.);
-        if ready(g) {
-            return;
-        }
-        let f = g.frame();
-        assert!(
-            Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "Session wait failed: {f:?}"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn game() -> Controller {
-    let dir = crate::host_dir::create("industry", true);
-    let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
-        (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
-    })
-    .unwrap();
-    let (mut g, _) =
-        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
-    assert!(g.set_identity_path(dir.join("id")));
-    let _ = g.focus(true);
-    let _ = g.menu_presented();
-    let _ = g.menu_presented();
-    wait(&mut g, |g| {
-        let f = g.frame();
-        f.flow == Flow::World && f.local_running && f.connected && f.world.body.grounded
-    });
-    assert_eq!(g.frame().world.calendar.unwrap().0, GameMode::Sandbox);
-    g
-}
-
-fn chat(g: &mut Controller, text: &str) {
-    assert_eq!(
-        g.dispatch(g.frame().scope, Command::Chat(text.into()))
-            .dispatch,
-        Some(Ok(()))
-    );
-}
-
-fn key(g: &mut Controller, k: Key) -> Effects<'static> {
-    let event = |edge| Event::Key {
-        physical: k,
-        logical: k,
-        edge,
-        modifiers: Default::default(),
-    };
-    let out = g.event(event(Edge::Press), false);
-    let _ = g.event(event(Edge::Release), false);
-    out
-}
-
-fn click(g: &mut Controller, b: Button) -> Effects<'static> {
-    let out = g.event(Event::Button(b, Edge::Press), false);
-    let _ = g.event(Event::Button(b, Edge::Release), false);
-    out
-}
-
-fn capture(g: &mut Controller) {
-    assert_eq!(click(g, Button::Left), Effects::default());
-    assert_eq!(g.capture(), Capture::Captured);
-}
-
-fn aim(g: &mut Controller, position: [f32; 3]) {
-    let mut eye = g.frame().world.body.position;
-    eye[1] += EYE_HEIGHT;
-    let [x, y, z]: [f32; 3] = std::array::from_fn(|i| position[i] - eye[i]);
-    let view = g.camera().unwrap().view;
-    let dx = f64::from(x.atan2(-z) - view.yaw) / 0.0025;
-    let dy = f64::from(view.pitch - y.atan2(x.hypot(z))) / 0.0025;
-    let _ = g.event(Event::Motion { dx, dy }, false);
-}
-
-fn wait_ticks(g: &mut Controller, steps: u64) {
-    let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
-    let next = tick(g) + steps;
-    wait(g, |g| tick(g) >= next);
-}
+const TIMEOUT: Duration = Duration::from_secs(45);
 
 type Cell = [i32; 3];
 
@@ -131,7 +46,7 @@ fn pipes(g: &Controller) -> u32 {
 }
 
 fn place(g: &mut Controller, p: Cell) -> PipeAnchor {
-    wait_ticks(g, 7);
+    advance(g, TIMEOUT, 7);
     aim(g, center(p, 0.));
     let before = pipes(g);
     let preview = g.industry().unwrap().preview.unwrap();
@@ -141,7 +56,7 @@ fn place(g: &mut Controller, p: Cell) -> PipeAnchor {
     );
     assert_eq!((preview.device.origin, preview.blocked), (p, None));
     assert_eq!(click(g, Button::Right).dispatch, Some(Ok(())));
-    wait(g, |g| {
+    wait(g, TIMEOUT, |g| {
         let m = g.frame().world;
         pipes(g) + 1 == before && m.terrain.equipment.values().any(|d| d.origin == p)
     });
@@ -171,7 +86,9 @@ fn begin(g: &mut Controller, p: Cell, expected: PipeAnchor) {
         click(g, Button::Right).dispatch,
         Some(Err(CommandError::Unavailable))
     );
-    wait(g, |g| g.industry().unwrap().route.pending.is_none());
+    wait(g, TIMEOUT, |g| {
+        g.industry().unwrap().route.pending.is_none()
+    });
     let route = g.industry().unwrap().route;
     let receipt = route.receipt.unwrap();
     assert_eq!(receipt.request, pending);
@@ -186,18 +103,12 @@ fn begin(g: &mut Controller, p: Cell, expected: PipeAnchor) {
 #[test]
 #[ignore = "isolated temporary directory, IPv4 loopback and live single-player sandbox"]
 fn sandbox_build_remove_and_pipe_route() {
-    let mut g = game();
+    let dir = crate::host_dir::create("industry", true);
+    let (mut g, _) = start(&dir, TIMEOUT);
     chat(&mut g, "/industry kit");
-    wait(&mut g, |g| pipes(g) == 16);
+    wait(&mut g, TIMEOUT, |g| pipes(g) == 16);
     capture(&mut g);
-    let slot = g
-        .frame()
-        .world
-        .inventory
-        .slots
-        .iter()
-        .position(|v| v.as_ref().is_some_and(|item| item.item_id == PIPE_ITEM))
-        .unwrap() as u8;
+    let slot = item_slot(&g, PIPE_ITEM);
     assert_eq!(g.industry().unwrap().selected, Some(Kind::Tank));
     let _ = g.set_ui(Ui {
         panel: Panel::Build,
@@ -231,19 +142,21 @@ fn sandbox_build_remove_and_pipe_route() {
         click(&mut g, Button::Right).dispatch,
         Some(Err(CommandError::Unavailable))
     );
-    wait(&mut g, |g| g.frame().world.inventory.selected == slot);
+    wait(&mut g, TIMEOUT, |g| {
+        g.frame().world.inventory.selected == slot
+    });
     assert_eq!(key(&mut g, Key::R).dispatch, Some(Ok(())));
     let [a, b] = pair(&mut g);
     let old = place(&mut g, a);
-    wait_ticks(&mut g, 7);
+    advance(&mut g, TIMEOUT, 7);
     assert_eq!(click(&mut g, Button::Left).dispatch, Some(Ok(())));
-    wait(&mut g, |g| {
+    wait(&mut g, TIMEOUT, |g| {
         !g.frame().world.terrain.equipment.contains_key(&old.id) && pipes(g) == 16
     });
     eprintln!("removed {} and recovered one pipe", old.id);
     let first = place(&mut g, a);
     let second = place(&mut g, b);
-    wait_ticks(&mut g, 7);
+    advance(&mut g, TIMEOUT, 7);
 
     // Cancel queued Begin before advancing. A late reply must not revive the start after reopening the tool.
     aim(&mut g, center(a, 1.));
@@ -253,7 +166,7 @@ fn sandbox_build_remove_and_pipe_route() {
     let cancel = g.industry().unwrap().route.pending.unwrap();
     assert_eq!(cancel.operation, Operation::Cancel);
     let _ = key(&mut g, Key::P);
-    wait_ticks(&mut g, 7);
+    advance(&mut g, TIMEOUT, 7);
     let route = g.industry().unwrap().route;
     assert!(route.active && route.start.is_none() && route.receipt.is_none());
     let _ = g.focus(false);
@@ -263,7 +176,9 @@ fn sandbox_build_remove_and_pipe_route() {
     capture(&mut g);
     begin(&mut g, a, first);
     assert!(key(&mut g, Key::Escape).cancel_route);
-    wait(&mut g, |g| g.industry().unwrap().route.pending.is_none());
+    wait(&mut g, TIMEOUT, |g| {
+        g.industry().unwrap().route.pending.is_none()
+    });
     let route = g.industry().unwrap().route;
     assert!(!route.active && route.start.is_none() && route.cells.is_empty());
     assert_eq!(route.receipt.unwrap().request.operation, Operation::Cancel);
@@ -272,18 +187,18 @@ fn sandbox_build_remove_and_pipe_route() {
     begin(&mut g, a, first);
     let y = g.frame().world.body.position[1];
     chat(&mut g, "/fly");
-    wait(&mut g, |g| g.frame().world.flying);
+    wait(&mut g, TIMEOUT, |g| g.frame().world.flying);
     // Separate sandbox commands by 15 authoritative steps and device edits by six.
-    wait_ticks(&mut g, 16);
+    advance(&mut g, TIMEOUT, 16);
     chat(&mut g, "/tp ~ ~36 ~");
-    wait(&mut g, |g| {
+    wait(&mut g, TIMEOUT, |g| {
         g.frame().world.body.position[1] > y + 34. && !g.industry().unwrap().route.active
     });
     assert!(g.industry().unwrap().route.start.is_none());
     eprintln!("route expired 36 metres from start");
-    wait_ticks(&mut g, 16);
+    advance(&mut g, TIMEOUT, 16);
     chat(&mut g, "/tp ~ ~-36 ~");
-    wait(&mut g, |g| {
+    wait(&mut g, TIMEOUT, |g| {
         (g.frame().world.body.position[1] - y).abs() < 0.1
     });
     begin(&mut g, a, first);
@@ -296,7 +211,7 @@ fn sandbox_build_remove_and_pipe_route() {
     assert_eq!(click(&mut g, Button::Right).dispatch, Some(Ok(())));
     let pending = g.industry().unwrap().route.pending.unwrap();
     assert_eq!(pending.operation, Operation::Lay);
-    wait(&mut g, |g| {
+    wait(&mut g, TIMEOUT, |g| {
         let route = g.industry().unwrap().route;
         route.pending.is_none()
             && route.held == left
@@ -317,10 +232,12 @@ fn sandbox_build_remove_and_pipe_route() {
         route.receipt.unwrap().request
     );
     assert!(key(&mut g, Key::Digit(1)).cancel_route);
-    wait(&mut g, |g| g.frame().world.inventory.selected == 0);
+    wait(&mut g, TIMEOUT, |g| g.frame().world.inventory.selected == 0);
     assert!(!g.industry().unwrap().route.active);
     let _ = key(&mut g, Key::Digit(slot + 1));
-    wait(&mut g, |g| g.frame().world.inventory.selected == slot);
+    wait(&mut g, TIMEOUT, |g| {
+        g.frame().world.inventory.selected == slot
+    });
     let _ = key(&mut g, Key::P);
     assert!(g.industry().unwrap().route.active);
     let _ = g.set_ui(Ui {
@@ -329,9 +246,6 @@ fn sandbox_build_remove_and_pipe_route() {
     });
     assert!(!g.industry().unwrap().route.active);
     assert_eq!(click(&mut g, Button::Right), Effects::default());
-    let _ = g.request_exit();
-    wait(&mut g, |g| {
-        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
-    });
+    exit(&mut g, TIMEOUT);
     assert!(!g.frame().local_error && g.industry().is_none());
 }

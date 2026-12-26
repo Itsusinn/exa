@@ -19,6 +19,8 @@ pub mod industry;
 pub mod inspection;
 pub mod inventory;
 #[cfg(test)]
+mod sandbox;
+#[cfg(test)]
 mod tests;
 pub mod utility;
 

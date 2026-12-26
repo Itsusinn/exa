@@ -1,51 +1,23 @@
 //! Live single-player sandbox. Session allocates loopback ports and verifies certificates. Virtual input only.
-use super::{directory, ColumnDesign, Phase, Startup};
+use super::{directory, ColumnDesign, Phase};
 use crate::{
     controller::Ui,
-    input::{Button, Capture, Edge, Event, Key, Mode},
-    Command, CommandError, Controller, Flow,
+    host::sandbox::{advance, click, exit, key_event, start, wait},
+    input::{Button, Capture, Edge, Key},
+    Command, CommandError, Controller,
 };
-use exa_protocol::GameMode;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::{thread, time::Duration};
 
-#[track_caller]
-fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
-    let until = Instant::now() + Duration::from_secs(60);
-    loop {
-        let _ = g.tick(0.);
-        if done(g) {
-            return;
-        }
-        let f = g.frame();
-        assert!(
-            Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "Session wait failed: {f:?}"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn advance(g: &mut Controller, steps: u64) {
-    let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
-    let until = tick(g) + steps;
-    wait(g, |g| tick(g) >= until);
-}
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 fn open(g: &mut Controller) {
-    let _ = g.event(Event::Button(Button::Left, Edge::Press), false);
-    let _ = g.event(Event::Button(Button::Left, Edge::Release), false);
+    let _ = click(g, Button::Left);
     assert_eq!(g.capture(), Capture::Captured);
-    let key = |edge| Event::Key {
-        physical: Key::J,
-        logical: Key::J,
-        edge,
-        modifiers: Default::default(),
-    };
-    let intent = g.event(key(Edge::Press), false).intent.unwrap();
-    let _ = g.event(key(Edge::Release), false);
+    let intent = g
+        .event(key_event(Key::J, Edge::Press), false)
+        .intent
+        .unwrap();
+    let _ = g.event(key_event(Key::J, Edge::Release), false);
     let _ = g.open_design(&intent).unwrap();
     assert_eq!(g.capture(), Capture::Free);
     assert!(g.open_design(&intent).is_err());
@@ -75,32 +47,20 @@ fn sandbox_design_cancel_recalculate_and_build() {
     assert!(std::env::var_os("EXA_HOST_TEST_DIR").is_some());
     let dir = directory();
     eprintln!("design sandbox directory {dir:?}");
-    let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |k| {
-        (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
-    })
-    .unwrap();
-    let (mut g, _) =
-        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
-    assert!(g.set_identity_path(dir.join("id")));
-    let _ = g.focus(true);
-    let _ = g.menu_presented();
-    let _ = g.menu_presented();
-    wait(&mut g, |g| {
-        let f = g.frame();
-        f.flow == Flow::World && f.local_running && f.connected && f.world.body.grounded
-    });
-    assert_eq!(g.frame().world.calendar.unwrap().0, GameMode::Sandbox);
+    let (mut g, paths) = start(&dir, TIMEOUT);
     eprintln!(
         "entered single-player sandbox {:?}",
         g.frame().world.body.position
     );
     let _ = g.dispatch(g.frame().scope, Command::Chat("/fly".into()));
-    wait(&mut g, |g| g.frame().world.flying);
+    wait(&mut g, TIMEOUT, |g| g.frame().world.flying);
     // Sandbox commands have a cooldown of 15 authoritative steps.
-    advance(&mut g, 16);
+    advance(&mut g, TIMEOUT, 16);
     let y = g.frame().world.body.position[1];
     let _ = g.dispatch(g.frame().scope, Command::Chat("/tp ~ ~36 ~".into()));
-    wait(&mut g, |g| g.frame().world.body.position[1] > y + 34.);
+    wait(&mut g, TIMEOUT, |g| {
+        g.frame().world.body.position[1] > y + 34.
+    });
     eprintln!("left ground {:?}", g.frame().world.body.position);
     let bag = g.frame().world.inventory.slots.clone();
     let equipment = g.frame().world.equipment_revision;
@@ -122,7 +82,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
         submit(&mut g);
         assert_eq!(g.apply_design(cancel.clone()), Err(CommandError::Stale));
         edit(&mut g, changed.clone());
-        wait(&mut g, |g| !g.design().unwrap().report.pending());
+        wait(&mut g, TIMEOUT, |g| !g.design().unwrap().report.pending());
         let page = g.design().unwrap();
         if page.report.phase != Phase::Rejected {
             break;
@@ -169,7 +129,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
     assert_eq!(g.apply_design(stale), Err(CommandError::Stale));
     assert_eq!(g.apply_build(unbound), Err(CommandError::Unavailable));
     submit(&mut g);
-    wait(&mut g, |g| !g.design().unwrap().report.pending());
+    wait(&mut g, TIMEOUT, |g| !g.design().unwrap().report.pending());
     let page = g.design().unwrap();
     eprintln!(
         "out-of-range request {:?}, phase {:?}",
@@ -177,7 +137,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
     );
     assert_eq!(page.report.phase, Phase::Failed);
     assert!(page.report.result.is_none() && page.report.explanation().is_some());
-    page.file(&start.paths).save().unwrap();
+    page.file(&paths).save().unwrap();
     let revision = page.revision();
     let apply = page.use_column(&g.industry().unwrap()).unwrap();
     g.apply_design(apply).unwrap();
@@ -185,7 +145,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
     edit(&mut g, ColumnDesign::default());
     assert_eq!(g.industry().unwrap().column, Some(&tower));
     assert_eq!(tower.size(), [4, 8, 4]);
-    let import = g.design().unwrap().file(&start.paths).import().unwrap();
+    let import = g.design().unwrap().file(&paths).import().unwrap();
     g.apply_design(import).unwrap();
     submit(&mut g);
     let old = g.design().unwrap().cancel().unwrap();
@@ -195,17 +155,14 @@ fn sandbox_design_cancel_recalculate_and_build() {
     open(&mut g);
     assert_eq!(g.design().unwrap().draft(), &tower);
     assert!(g.apply_design(old).is_err());
-    advance(&mut g, 24);
+    advance(&mut g, TIMEOUT, 24);
     assert_eq!(g.design().unwrap().report.phase, Phase::Ready);
     assert_eq!(g.frame().world.inventory.slots, bag);
     assert_eq!(g.frame().world.equipment_revision, equipment);
     submit(&mut g);
     let _ = g.focus(false);
     assert!(g.design().is_none());
-    let _ = g.request_exit();
-    wait(&mut g, |g| {
-        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
-    });
+    exit(&mut g, TIMEOUT);
     assert!(!g.frame().local_error && g.industry().is_none());
     assert!(dir.join("world.bin").is_file());
 }
