@@ -211,7 +211,7 @@ impl VoxelWorld {
                 (2.0..=3.0).contains(&d)
                     && (p[1] - spawn[1]).abs() <= 1.0
                     && clear_line(
-                        [spawn[0], spawn[1] + 1.58, spawn[2]],
+                        exa_simulation::targeting::eye(spawn),
                         [p[0], p[1] + 0.5, p[2]],
                         |p| world.terrain.solid(p),
                     )

@@ -1,4 +1,5 @@
 use super::*;
+use exa_simulation::targeting;
 
 const REACH: f32 = 2.8;
 
@@ -14,13 +15,8 @@ impl Player {
 
 impl ActionView<'_> {
     pub(super) fn melee(self, npcs: &npcs::Npcs, input: PlayerInput) -> Melee {
-        let [x, y, z] = self.position;
-        let eye = [x, y + exa_simulation::EYE_HEIGHT, z];
-        let direction = [
-            input.yaw.sin() * input.pitch.cos(),
-            input.pitch.sin(),
-            -input.yaw.cos() * input.pitch.cos(),
-        ];
+        let eye = targeting::eye(self.position);
+        let direction = targeting::view_direction(input.yaw, input.pitch);
         npcs.nearby(self.position, REACH)
             .filter_map(|(handle, n)| {
                 let [x, y, z] = n.body.position;

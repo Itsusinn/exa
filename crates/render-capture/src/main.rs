@@ -87,9 +87,9 @@ impl Link {
         Ok(())
     }
 }
-fn eye([x, y, z]: [f32; 3], yaw: f32, pitch: f32) -> Pose {
+fn eye(feet: [f32; 3], yaw: f32, pitch: f32) -> Pose {
     Pose {
-        eye: [x, y + exa_simulation::EYE_HEIGHT, z],
+        eye: exa_simulation::targeting::eye(feet),
         yaw,
         pitch,
         fov_y_deg: 72.,

@@ -9,7 +9,10 @@ pub use exa_simulation::equipment::{
     ports as equipment_ports, process_capacity_m3, routed_pipe, tank_capacity_for_size,
     tank_capacity_m3, tank_nozzle_length_m, WorldHit,
 };
-pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
+pub use exa_simulation::{
+    overlaps_block,
+    targeting::{eye as player_eye, frontier::Obstacles as InteractionObstacles},
+};
 
 /// A player can obscure a caption without exposing their identity or health.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -235,10 +235,8 @@ impl Controller {
 
     pub fn camera(&self) -> Option<Camera> {
         let frame = self.frame();
-        let [x, y, z] = frame.render_position;
         (frame.flow == Flow::World).then(|| Camera {
-            // Match shared EYE_HEIGHT and verify in integration tests.
-            eye: [x, y + 1.58, z],
+            eye: exa_client::presentation::player_eye(frame.render_position),
             view: self.input.view(),
             fov_degrees: self.fov,
         })

@@ -9,8 +9,18 @@ use exa_model::{player::PlayerInput, valid_position};
 pub mod frontier;
 pub mod resident;
 
-pub(crate) fn eye([x, y, z]: [f32; 3]) -> [f32; 3] {
+/// Transform feet to a viewpoint without imposing a target-specific bounds check.
+pub fn eye([x, y, z]: [f32; 3]) -> [f32; 3] {
     [x, y + EYE_HEIGHT, z]
+}
+
+/// Forward unit vector for a view in radians. Zero yaw faces negative Z.
+pub fn view_direction(yaw: f32, pitch: f32) -> [f32; 3] {
+    [
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        -yaw.cos() * pitch.cos(),
+    ]
 }
 
 /// One validated crosshair ray. Reach and occlusion belong to the target.
@@ -37,11 +47,7 @@ impl ViewRay {
         }
         Some(Self {
             eye,
-            direction: [
-                yaw.sin() * pitch.cos(),
-                pitch.sin(),
-                -yaw.cos() * pitch.cos(),
-            ],
+            direction: view_direction(yaw, pitch),
         })
     }
 

@@ -370,7 +370,7 @@ fn container_visible(
     target: [i32; 3],
     obstacles: targeting::frontier::Obstacles<'_>,
 ) -> bool {
-    let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
+    let eye = targeting::eye(feet);
     let center = target.map(|v| v as f32 + 0.5);
     let block = map.get(target);
     if !exa_model::valid_position(eye)

@@ -2,7 +2,10 @@
 //! may escape, never a view carried over to the next command or tick.
 use super::{GameMode, Grid, Restored};
 use exa_protocol::{column_at, valid_column, valid_position, CHUNK_EDGE};
-use exa_simulation::{equipment::CollisionBox, targeting::frontier::Obstacles, EYE_HEIGHT};
+use exa_simulation::{
+    equipment::CollisionBox,
+    targeting::{self, frontier::Obstacles},
+};
 
 #[cfg(test)]
 mod tests;
@@ -17,7 +20,7 @@ impl Restored {
         feet: [f32; 3],
         query: impl FnOnce(Obstacles<'_>) -> T,
     ) -> Option<T> {
-        let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
+        let eye = targeting::eye(feet);
         if !valid_position(feet) || !valid_position(eye) {
             return None;
         }
