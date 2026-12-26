@@ -5,6 +5,9 @@ use vstd::prelude::*;
 #[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(verus_keep_ghost))]
+mod validation;
+
 pub const COLUMN_THERMO_REVISION: &str = "butane-pentane-pr78-cp298-r1";
 
 /// Construction facts only. Validity does not certify a converged process design.
@@ -525,90 +528,6 @@ impl Equipment {
     pub fn size(&self) -> [i32; 3] {
         self.kind
             .configured_size(self.tank_size, self.column_design.as_ref())
-    }
-    #[cfg(not(verus_keep_ghost))]
-    pub fn valid(&self) -> bool {
-        let size = self.size();
-        self.id != 0
-            && self.id <= i64::MAX as u64
-            && self.revision <= i64::MAX as u64
-            && self.axis < self.kind.axis_count()
-            && UtilityInventory::valid_for(self.utility, self.kind)
-            && (!self.kind.is_utility()
-                || (self.contents.is_empty()
-                    && self.internal_energy_j == 0.0
-                    && self.opening == 1.0
-                    && !self.pump_reversed
-                    && (self.kind != EquipmentKind::Cable || !self.enabled)
-                    && self.reading.as_ref().is_none_or(|r| {
-                        r.thermal.is_none()
-                            && r.temperature_k.is_none()
-                            && r.pressure_pa.is_none()
-                            && r.volume_m3 == 0.0
-                            && r.capacity_m3 == 0.0
-                            && r.flow_m3_s == 0.0
-                    })))
-            && self.tank_size.is_none_or(|size| {
-                matches!(self.kind, EquipmentKind::Tank | EquipmentKind::Vessel) && size.valid()
-            })
-            && match (&self.column_design, self.kind) {
-                (Some(design), kind) if kind.is_column() => {
-                    design.valid()
-                        && self.axis == 0
-                        && self.contents.is_empty()
-                        && self.internal_energy_j == 0.0
-                }
-                (None, kind) => !kind.is_column(),
-                _ => false,
-            }
-            && (self.kind != EquipmentKind::PipeRack || self.axis != 1)
-            && (!(self.kind.is_planning()
-                || matches!(self.kind, EquipmentKind::Condenser | EquipmentKind::Tee))
-                || (self.contents.is_empty() && self.internal_energy_j == 0.0))
-            && (!self.unit_enabled || self.kind.is_process_unit())
-            && match (self.kind, self.pipe_ends) {
-                (EquipmentKind::Pipe, Some([a, b])) => a < b && b < 6,
-                (_, None) => true,
-                _ => false,
-            }
-            && (!matches!(
-                self.kind,
-                EquipmentKind::Tank | EquipmentKind::Vessel | EquipmentKind::HeatExchanger
-            ) || self.axis == 0)
-            && crate::valid_voxel(self.origin)
-            && self.origin[1] > 0
-            && (0..3).all(|i| {
-                self.origin[i].checked_add(size[i] - 1).is_some_and(|last| {
-                    let mut corner = self.origin;
-                    corner[i] = last;
-                    crate::valid_voxel(corner)
-                })
-            })
-            && self.internal_energy_j.is_finite()
-            && self.internal_energy_j.abs() <= 1e18
-            && self.opening.is_finite()
-            && (0.0..=1.0).contains(&self.opening)
-            && match (&self.thermal, self.kind) {
-                (Some(settings), kind) if kind.has_thermal_control() => settings.valid(),
-                (None, kind) => !kind.has_thermal_control(),
-                _ => false,
-            }
-            && self.reading.as_ref().is_none_or(EquipmentReading::valid)
-            && self.contents.len() <= MAX_MATERIAL_COMPONENTS
-            && self.contents.iter().enumerate().all(|(index, component)| {
-                !component.material.is_empty()
-                    && component.material.len() <= 64
-                    && component
-                        .material
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b":_./-".contains(&c))
-                    && component.moles.is_finite()
-                    && component.moles > 0.0
-                    && component.moles <= 1e12
-                    && !self.contents[..index]
-                        .iter()
-                        .any(|earlier| earlier.material == component.material)
-            })
     }
     pub fn is_empty(&self) -> bool {
         self.contents.is_empty() && self.utility.is_none_or(UtilityInventory::is_empty)
