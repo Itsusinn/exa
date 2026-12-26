@@ -78,6 +78,7 @@ impl Screen {
 
     fn tap(&mut self, key: Key) {
         let logical = match key {
+            Key::Digit(n) => Logical::Character(n.to_string().into()),
             Key::E => Logical::Character("e".into()),
             Key::Escape => Logical::Named(NamedKey::Escape),
             Key::PageUp => Logical::Named(NamedKey::PageUp),
@@ -152,7 +153,41 @@ impl Screen {
         let dy = f64::from(camera.view.pitch - y.atan2(x.hypot(z))) / 0.0025;
         c.translated(Event::Motion { dx, dy }, c.ui.consumes(), false, &Forbidden);
         assert_eq!(c.game.industry().unwrap().target.unwrap().id, id);
-        self.frame();
+        // The fixture starts with a cable. Verify construction wins, then inspect with an empty hand.
+        let (out, request) = self.layout();
+        assert!(label(&out, "E 查看").is_some() && label(&out, "Shift 详情").is_none());
+        self.finish(out, request);
+        self.tap(Key::Digit(2));
+        self.wait(|g| {
+            g.industry()
+                .is_some_and(|b| b.slot() == 1 && b.selected.is_none())
+        });
+        let (out, request) = self.layout();
+        let expected = match id {
+            1 => "燃料余量",
+            3 => "饮用水",
+            4 => "液位",
+            _ => unreachable!(),
+        };
+        let card = label(&out, expected).expect("Missing device card");
+        let action = label(&out, "E 查看设备").expect("Missing inspection shortcut");
+        assert!(card.y < action.y && label(&out, "Shift 详情").is_some());
+        assert_eq!(
+            out.full
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape,
+                    egui::Shape::Text(t) if t.galley.text().contains("E 查看")
+                ))
+                .count(),
+            1
+        );
+        self.finish(out, request);
+        self.tap(Key::Digit(9));
+        self.wait(|g| {
+            g.industry()
+                .is_some_and(|b| b.slot() == 8 && b.selected.is_some())
+        });
         self.tap(Key::E);
         assert_eq!(self.c.game.capture(), Capture::Free);
         assert_eq!(self.c.game.inspection_target().unwrap().id, id);

@@ -39,6 +39,7 @@ struct Driver {
     panel: Panel,
     block: Option<exa_native_client::industry::BlockHint>,
     actor: Option<ActorHint>,
+    target: Option<Target>,
     content: Option<Rect>,
     labels: String,
 }
@@ -137,6 +138,7 @@ impl Driver {
             panel: Panel::None,
             block: None,
             actor: None,
+            target: None,
             content: None,
             labels: String::new(),
         };
@@ -175,6 +177,7 @@ impl Driver {
         let f = frame(&self.game, &self.world, self.demo, self.generation);
         let mut view = View::new(&self.game, self.panel, &self.settings);
         view.actor = self.actor;
+        view.target = self.target;
         if let Some(block) = self.block {
             view.block = Some(block);
         }

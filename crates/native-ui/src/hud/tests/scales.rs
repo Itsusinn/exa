@@ -3,6 +3,8 @@ use super::*;
 use egui::{emath::GuiRounding, FullOutput, Shape};
 use theme::{ACCENT, DANGER, PAPER};
 
+mod equipment;
+
 fn visible(out: &FullOutput, needle: &str) -> Rect {
     for s in &out.shapes {
         let Shape::Text(t) = &s.shape else { continue };

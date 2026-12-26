@@ -3,6 +3,9 @@ use super::circuit::*;
 use super::*;
 use exa_protocol::{ControlState, ReadingQuality, ThermalReading};
 
+#[cfg(feature = "gpu")]
+mod target;
+
 fn reading(g: &Controller) -> Option<&ThermalReading> {
     Instruments::read(find(g, [0, 81, 16])).thermal
 }
@@ -176,7 +179,7 @@ fn vessel(d: &mut Driver) {
     close(d);
 }
 
-fn exercise(d: &mut Driver) {
+fn exercise(d: &mut Driver, observe: impl FnOnce(&mut Driver)) {
     open(d, Kind::HeatExchanger, [0, 81, 16]);
     assert_eq!(reading(&d.game).unwrap().quality, ReadingQuality::NoFlow);
     draft(d, false);
@@ -203,6 +206,7 @@ fn exercise(d: &mut Driver) {
     );
     streams(d, false);
     close(d);
+    observe(d);
     vessel(d);
     for z in [16, 18] {
         pump(d, z, false);
@@ -240,7 +244,7 @@ fn stopped(d: &mut Driver) -> [u64; 3] {
 fn heat_exchange() {
     run("EXA_THERMAL_FLOW_RUN", "thermal-flow", |d, restart, _| {
         if !restart {
-            exercise(d);
+            exercise(d, |_| {});
         }
         let revision = stopped(d);
         if restart {

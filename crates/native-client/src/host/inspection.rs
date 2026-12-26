@@ -12,7 +12,16 @@ mod instruments;
 mod tests;
 
 pub use control::{Change, Draft, Feedback};
+pub use exa_client::presentation::{pump_hydraulic_power_w, PUMP_PRESSURE_PA};
 pub use instruments::{Instruments, Port};
+
+pub fn supporting_pipe(m: &exa_client::session::Model, device: &Equipment) -> bool {
+    device.kind == Kind::PipeRack
+        && m.terrain
+            .equipment
+            .at_cell(device.origin)
+            .any(|other| other.kind == Kind::Pipe && other.origin == device.origin)
+}
 
 const WAIT: Duration = Duration::from_secs(2);
 
@@ -213,11 +222,7 @@ impl Host {
             },
             name: crate::item_name(m, device.kind.item_id()),
             device,
-            supporting_pipe: device.kind == Kind::PipeRack
-                && m.terrain
-                    .equipment
-                    .at_cell(device.origin)
-                    .any(|other| other.kind == Kind::Pipe && other.origin == device.origin),
+            supporting_pipe: supporting_pipe(m, device),
             draft: state.control.draft.as_ref(),
             feedback: &state.control.feedback,
             assembly: state.assembly(&self.session, device),

@@ -22,16 +22,19 @@ impl<'a> Meters<'a> {
             kind: d.kind,
             enabled: (!matches!(d.kind, Kind::Tank | Kind::Cable)).then_some(d.enabled),
             stock: d.utility,
-            wire_faces: wiring::faces(d.origin, d.kind, true, |p| {
-                s.model
-                    .terrain
-                    .equipment
-                    .at_cell(p)
-                    .find(|other| other.origin == p)
-                    .map(|other| other.kind)
-            }),
+            wire_faces: Self::wire_faces(&s.model, d),
             instruments: Instruments::read(d),
         }
+    }
+
+    pub fn wire_faces(m: &exa_client::session::Model, d: &Equipment) -> u8 {
+        wiring::faces(d.origin, d.kind, true, |p| {
+            m.terrain
+                .equipment
+                .at_cell(p)
+                .find(|other| other.origin == p)
+                .map(|other| other.kind)
+        })
     }
 }
 

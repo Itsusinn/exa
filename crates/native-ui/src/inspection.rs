@@ -13,10 +13,10 @@ use exa_protocol::{Equipment, EquipmentKind as Kind, HeatControlMode as Mode, Th
 mod controls;
 mod diagram;
 mod layout;
-mod readings;
+pub(crate) mod readings;
 mod report;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use controls::{Button, Controls, Drawing};
 

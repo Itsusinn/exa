@@ -309,6 +309,18 @@ impl Hud {
             view.hint = None;
             view.utility = None;
             view.block = None;
+            view.target = None;
+        }
+        if let Some(Target::Equipment { id, revision }) = view.target {
+            if !frame
+                .world
+                .terrain
+                .equipment
+                .get(&id)
+                .is_some_and(|d| d.id == id && d.revision == revision)
+            {
+                view.target = None;
+            }
         }
         // Reject stale surface data for both the card and the crosshair.
         view.block = view

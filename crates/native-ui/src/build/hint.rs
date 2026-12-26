@@ -132,6 +132,8 @@ fn reason(key: &str) -> &str {
 }
 
 fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
+    // Plain E inspection belongs to the HUD. Only construction can override the target card.
+    let kind = b.selected?;
     let world = game.frame().world;
     let inspect = b
         .target
@@ -143,9 +145,6 @@ fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
                 })
         })
         .map(|d| format!("E 查看{} #{}", item_name(world, d.kind.item_id()), d.id));
-    let Some(kind) = b.selected else {
-        return inspect.map(|text| (text, false));
-    };
     let mut parts = Vec::new();
     let mut invalid = false;
     if let Some(p) = &b.preview {
@@ -153,9 +152,7 @@ fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
         let action = p.blocked.unwrap_or("右键建造");
         parts.push(format!("{} · {action}", item_name(world, kind.item_id())));
     }
-    if let Some(target) = inspect {
-        parts.push(target);
-    }
+    let inspect_at = parts.len();
     if let Some(size) = b.tank {
         let liters = industry::capacity_m3(size)? * 1000.;
         parts.push(format!(
@@ -176,7 +173,13 @@ fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
     if kind == Kind::Pipe {
         parts.push("P 两点铺管".into());
     }
-    (!parts.is_empty()).then(|| (parts.join(" · "), invalid))
+    if parts.is_empty() {
+        return None;
+    }
+    if let Some(target) = inspect {
+        parts.insert(inspect_at, target);
+    }
+    Some((parts.join(" · "), invalid))
 }
 
 fn rotation(kind: Kind, axis: u8) -> String {

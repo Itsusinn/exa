@@ -108,6 +108,13 @@ fn actor_occlusion_hides_device_captions_without_changing_build_previews() {
         cached.preview.unwrap().device,
         original.preview.unwrap().device
     );
+    h.session.model.actors.clear();
+    h.session.model.terrain.set([5, 4, 7], exa_protocol::STONE);
+    assert_eq!(read(&h).target, None);
+    h.session.model.terrain.set([5, 4, 7], exa_protocol::AIR);
+    assert_eq!(read(&h).target, aim.target);
+    h.session.model.terrain.equipment.remove(&52);
+    assert_eq!(read(&h).target, None);
 }
 
 #[test]

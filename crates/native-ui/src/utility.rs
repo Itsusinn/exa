@@ -9,6 +9,7 @@ use exa_native_client::{
 use exa_protocol::EquipmentKind as Kind;
 
 mod rows;
+pub(crate) use rows::directions;
 #[cfg(test)]
 mod tests;
 

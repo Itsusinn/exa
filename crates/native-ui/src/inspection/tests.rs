@@ -114,7 +114,7 @@ impl<T: Clone + PartialEq> Pass<'_, T> {
     }
 }
 
-fn device(kind: Kind) -> Equipment {
+pub(crate) fn device(kind: Kind) -> Equipment {
     Equipment {
         kind,
         id: 5,

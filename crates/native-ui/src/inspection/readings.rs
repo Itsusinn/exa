@@ -7,7 +7,7 @@ pub(super) const COLD: Color32 = Color32::from_rgb(128, 189, 235);
 const MISSING: &str = "未测";
 
 /// Preserve small values and reverse flows. Check finiteness after conversion and omit units for missing readings.
-fn value(number: Option<f64>, unit: &str, signed: bool) -> String {
+pub(crate) fn value(number: Option<f64>, unit: &str, signed: bool) -> String {
     let Some(n) = number.filter(|n| n.is_finite()) else {
         return MISSING.into();
     };
@@ -28,16 +28,23 @@ fn value(number: Option<f64>, unit: &str, signed: bool) -> String {
     format!("{sign}{digits} {unit}")
 }
 
-pub(super) fn flow(n: Option<f64>) -> String {
+pub(crate) fn flow(n: Option<f64>) -> String {
     value(n.map(|v| v * 1000.), "L/s", true)
 }
 
-fn kelvin(n: Option<f64>) -> String {
+pub(crate) fn kelvin(n: Option<f64>) -> String {
     value(n.filter(|v| *v >= 0.), "K", false)
 }
 
+pub(crate) fn pressure(pa: Option<f64>) -> String {
+    value(pa.map(|p| p / 1000.), "kPa", false)
+}
+
+pub(crate) fn litres(m3: f64) -> String {
+    value(Some(m3 * 1000.), "L", false)
+}
+
 pub(super) fn liquid((n, capacity): (f64, f64)) -> String {
-    let litres = |v| value(Some(v * 1000.), "L", false);
     let percent = value(Some(n / capacity * 100.), "%", false);
     format!("{percent}　{} / {}", litres(n), litres(capacity))
 }
@@ -50,7 +57,7 @@ pub(super) fn setting(s: &ThermalSettings) -> String {
     }
 }
 
-fn switch(on: bool) -> &'static str {
+pub(crate) fn switch(on: bool) -> &'static str {
     if on {
         "开启"
     } else {
@@ -77,7 +84,11 @@ pub(super) fn feedback(f: &Feedback) -> Option<(Color32, String)> {
 }
 
 fn face(p: &Port) -> &'static str {
-    match p.normal {
+    direction(p.normal)
+}
+
+pub(crate) fn direction(normal: [i32; 3]) -> &'static str {
+    match normal {
         [-1, 0, 0] => "−X",
         [1, 0, 0] => "+X",
         [0, -1, 0] => "−Y",
@@ -117,6 +128,14 @@ fn summary(v: &View<'_>) -> String {
         Kind::PipeRack if v.supported => "正在承托管道，先拆管后拆架".into(),
         Kind::PipeRack => "管架空闲，可承托一根水平管".into(),
         Kind::Tee => format!("一入两出液体分流　姿态 {} / 12", d.axis + 1),
+        Kind::Cable | Kind::WaterIntake | Kind::Generator | Kind::WaterPurifier => {
+            utility_summary(d)
+        }
+    }
+}
+
+pub(crate) fn utility_summary(d: &exa_protocol::Equipment) -> String {
+    match d.kind {
         Kind::Cable => "电力线路".into(),
         Kind::WaterIntake => "原水采集".into(),
         Kind::Generator => match d.utility {
@@ -132,6 +151,7 @@ fn summary(v: &View<'_>) -> String {
             Some(UtilityInventory::DrinkingWater(n)) => format!("饮用水　可取 {n} 份"),
             _ => "饮用水份数未知".into(),
         },
+        _ => unreachable!(),
     }
 }
 
@@ -140,14 +160,11 @@ fn metrics(ui: &mut Ui, v: &View<'_>) {
     let m = &v.meters;
     ui.label(RichText::new(summary(v)).font(theme::display(18.)));
     if let Some(capacity) = m.design_capacity_m3 {
-        ui.label(format!(
-            "设计容量　{}",
-            value(Some(capacity * 1000.), "L", false)
-        ));
+        ui.label(format!("设计容量　{}", litres(capacity)));
         ui.label(format!("净流入　{}", flow(m.flow_m3_s)));
     }
     if m.design_capacity_m3.is_some() || matches!(d.kind, Kind::Pump | Kind::Valve | Kind::Pipe) {
-        let pressure = value(m.pressure_pa.map(|p| p / 1000.), "kPa", false);
+        let pressure = pressure(m.pressure_pa);
         ui.label(format!(
             "绝压　{pressure}　温度　{}",
             kelvin(m.temperature_k)
@@ -236,13 +253,12 @@ fn thermal(ui: &mut Ui, v: &View<'_>) {
     }
 }
 
-pub(super) fn dashboard(ui: &mut Ui, v: &View<'_>) {
-    let d = v.device;
-    let status = match v.meters.status {
-        "" if d.kind == Kind::PipeRack => "结构件，不参与输送",
-        "" if d.kind == Kind::Cable => "供电状态未测",
+pub(crate) fn status(kind: Kind, raw: &str) -> &str {
+    match raw {
+        "" if kind == Kind::PipeRack => "结构件，不参与输送",
+        "" if kind == Kind::Cable => "供电状态未测",
         "" => "暂无运行读数",
-        "flowing" | "idle" if matches!(d.kind, Kind::HeatExchanger | Kind::Condenser) => {
+        "flowing" | "idle" if matches!(kind, Kind::HeatExchanger | Kind::Condenser) => {
             "双流道独立计量"
         }
         "flowing" => "输送中",
@@ -250,7 +266,12 @@ pub(super) fn dashboard(ui: &mut Ui, v: &View<'_>) {
         "closed" => "已隔离",
         "disconnected" => "未连通",
         other => other,
-    };
+    }
+}
+
+pub(super) fn dashboard(ui: &mut Ui, v: &View<'_>) {
+    let d = v.device;
+    let status = status(d.kind, v.meters.status);
     if d.kind.is_column() {
         ui.colored_label(
             theme::ACCENT,
@@ -354,12 +375,9 @@ pub(super) fn details(ui: &mut Ui, v: &View<'_>) {
         });
     }
     for a in &d.contents {
-        let name = match a.material.as_str() {
-            "icheme:water" => "水".into(),
-            "icheme:n_butane" => "正丁烷".into(),
-            "icheme:n_pentane" => "正戊烷".into(),
-            other => format!("未知物料 {other}"),
-        };
+        let name = material(&a.material)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("未知物料 {}", a.material));
         ui.label(format!("{name}　{}", value(Some(a.moles), "mol", false)));
     }
     if !d.contents.is_empty() {
@@ -377,5 +395,14 @@ pub(super) fn details(ui: &mut Ui, v: &View<'_>) {
                 ui.label(format!("{name}　液相 {liquid}　气相 {gas}"));
             }
         }
+    }
+}
+
+pub(crate) fn material(key: &str) -> Option<&'static str> {
+    match key {
+        "icheme:water" => Some("水"),
+        "icheme:n_butane" => Some("正丁烷"),
+        "icheme:n_pentane" => Some("正戊烷"),
+        _ => None,
     }
 }

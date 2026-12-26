@@ -50,6 +50,8 @@ Linux 隔离实窗使用虚拟输入，覆盖首击控制、采放、开箱、�
 
 [容器预览](crates/native-client/src/host/inventory/preview.rs)在按住 Shift 持续瞄准同一可达容器 300 毫秒后申请临时访问，显示当前占用、首组物品与剩余项数。普通瞄准只展示总容量，飞行时保持下降。[双人回环](crates/native-ui/src/inventory/tests/online/target/preview.rs)检查在医疗柜与箱子之间切换、他人取物、正式开箱与争用。Linux Vulkan 回读覆盖空箱、非空箱、等待访问和松键。
 
+[设备卡](crates/native-ui/src/hud/target/device.rs)核对设备编号与修订后读取 [E 页仪表](crates/native-client/src/host/inspection/instruments.rs)。储罐显示物料、液位和净流入，管道和阀门按端口朝向与流量正负显示流向，三通只显示总流量。泵按同步流量和[模型压升](crates/process/src/process/pump_power.rs)推算液压功率。建造和铺管提示优先。[单人回环与 Vulkan 回读](crates/native-ui/src/inspection/tests/online/flow/target.rs)核对泵、管道与储罐的同帧流量，另用[桌面回环](crates/native-desktop/src/ui/world/inspection/tests/utility/screen.rs)检查电缆与空手切换。反流、弯管、缺电和并发警告由[可控场景](crates/native-ui/src/hud/tests/scales/equipment.rs)覆盖。
+
 Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/target.rs)检查瞄准、移开、失焦及两名玩家各自的按键。Vulkan 纯色背景回读覆盖 1280×800 原比例及 1.875 倍、430×370 的 1.25 倍，另以模拟伤势检查并发预警。未验证 Windows 或实体键鼠。
 
 ## 待验收

@@ -154,16 +154,7 @@ pub(super) fn hints<T>(
     if meters.kind == Kind::Tank {
         return;
     }
-    let faces: Vec<_> = ["−X", "+X", "−Y", "+Y", "−Z", "+Z"]
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, face)| (meters.wire_faces & (1 << i) != 0).then_some(face))
-        .collect();
-    let directions = if faces.is_empty() {
-        "未见连接".into()
-    } else {
-        faces.join("、")
-    };
+    let directions = directions(meters.wire_faces);
     let state = if meters.instruments.status.is_empty() {
         "供电未测"
     } else {
@@ -175,5 +166,18 @@ pub(super) fn hints<T>(
             rows.push(Row::Note(water.clone()));
         }
         rows.push(Row::Note(hints.power.clone()));
+    }
+}
+
+pub(crate) fn directions(wire_faces: u8) -> String {
+    let faces: Vec<_> = ["−X", "+X", "−Y", "+Y", "−Z", "+Z"]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, face)| (wire_faces & (1 << i) != 0).then_some(face))
+        .collect();
+    if faces.is_empty() {
+        "未见连接".into()
+    } else {
+        faces.join("、")
     }
 }

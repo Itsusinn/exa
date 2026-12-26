@@ -2,9 +2,29 @@
 use super::{FlowStep, MAX_FLOW, PUMP_PRESSURE_PA};
 use crate::power::Demand;
 use exa_model::{
-    utility::joules_to_millijoules_ceil, EquipmentKind, OperatingState, MAX_EQUIPMENT,
+    utility::joules_to_millijoules_ceil, Equipment, EquipmentKind, OperatingState, MAX_EQUIPMENT,
 };
 use std::collections::BTreeSet;
+
+/// Hydraulic output from the published mean rate, before rounding electrical demand.
+pub fn pump_hydraulic_power_w(device: &Equipment) -> Option<f64> {
+    let reading = device.reading.as_ref()?;
+    if device.kind != EquipmentKind::Pump || !reading.valid() {
+        return None;
+    }
+    let flow = reading.flow_m3_s;
+    if flow == 0.0 {
+        return matches!(reading.status.as_str(), "idle" | "closed" | "disconnected")
+            .then_some(0.0);
+    }
+    // A splitter sums both accepted outlet transfers on its inlet. Allow
+    // the branch solver's 1e-10 m³/s node balance threshold at the cap.
+    (device.enabled
+        && flow.is_sign_negative() == device.pump_reversed
+        && reading.status == OperatingState::Flowing.status()
+        && flow.abs() <= MAX_FLOW + 1e-10)
+        .then_some(flow.abs() * PUMP_PRESSURE_PA)
+}
 
 /// Pass one complete group and the original time step used by [super::Group::solve].
 /// Submit all returned loads together to [crate::power::PowerBudget::plan],
@@ -37,19 +57,11 @@ pub fn pump_demands(step: &FlowStep, dt_s: f64) -> Result<Vec<Demand>, String> {
         if device.kind != EquipmentKind::Pump || reading.flow_m3_s == 0.0 {
             continue;
         }
-        // A splitter sums both accepted outlet transfers on its inlet. Allow
-        // the branch solver's 1e-10 m³/s node balance threshold at the cap.
-        let rate = reading.flow_m3_s.abs();
-        if !device.enabled
-            || reading.flow_m3_s.is_sign_negative() != device.pump_reversed
-            || reading.status != OperatingState::Flowing.status()
-            || rate > MAX_FLOW + 1e-10
-        {
-            return Err(format!("inconsistent flow through pump {}", device.id));
-        }
+        let power = pump_hydraulic_power_w(device)
+            .ok_or_else(|| format!("inconsistent flow through pump {}", device.id))?;
         // Even after a shorter thermal retry the reported rate is averaged
         // over the original dt. Each series pump contributes its own head.
-        let work_j = rate * PUMP_PRESSURE_PA * dt_s;
+        let work_j = power * dt_s;
         let energy_mj = joules_to_millijoules_ceil(work_j)
             .filter(|&mj| mj > 0)
             .ok_or("unrepresentable pump work")?;

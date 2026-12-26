@@ -18,8 +18,11 @@ pub struct Instruments<'a> {
     pub status: &'a str,
     pub temperature_k: Option<f64>,
     pub pressure_pa: Option<f64>,
-    /// Storage uses net inflow. Read thermal streams separately so cancellation cannot look like stopped flow.
+    /// Storage uses net inflow. Two-port devices use the signed rate from port 0 to port 1.
+    /// Read thermal streams separately so cancellation cannot look like stopped flow.
     pub flow_m3_s: Option<f64>,
+    /// A tee reports total throughput without individual branch directions.
+    pub tee_throughput_m3_s: Option<f64>,
     pub design_capacity_m3: Option<f64>,
     /// Liquid volume and capacity in cubic metres. Display small residuals in litres.
     pub liquid_m3: Option<(f64, f64)>,
@@ -44,6 +47,9 @@ impl<'a> Instruments<'a> {
             temperature_k: live.and_then(|r| r.temperature_k),
             pressure_pa: live.and_then(|r| r.pressure_pa),
             flow_m3_s: live.filter(|_| storage || inline).map(|r| r.flow_m3_s),
+            tee_throughput_m3_s: live
+                .filter(|r| kind == Kind::Tee && r.flow_m3_s >= 0.)
+                .map(|r| r.flow_m3_s),
             design_capacity_m3: storage.then(|| presentation::process_capacity_m3(d)),
             liquid_m3: live
                 .filter(|r| storage && r.capacity_m3 > 0. && r.volume_m3 <= r.capacity_m3)

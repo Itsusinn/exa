@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod pump_power;
 mod thermal;
 mod water_exchange;
-pub use pump_power::pump_demands;
+pub use pump_power::{pump_demands, pump_hydraulic_power_w};
 pub use thermal::{charge, heat, solve, topology, Group};
 pub use water_exchange::{fill_water_up_to, withdraw_water_exact, WaterExchange};
 

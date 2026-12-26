@@ -1,6 +1,7 @@
 use crate::mesh::{Mesh, Vertex};
 pub use exa_client_core::frontier::preview::Target as FrontierTarget;
 use exa_client_core::voxel::Client3d;
+pub use exa_process::process::{pump_hydraulic_power_w, PUMP_PRESSURE_PA};
 use exa_protocol::*;
 pub use exa_simulation::equipment::ports as equipment_ports;
 pub use exa_simulation::equipment::{

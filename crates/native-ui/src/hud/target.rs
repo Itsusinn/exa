@@ -9,7 +9,10 @@ use egui::{pos2, vec2, Color32, Rect, Stroke, StrokeKind, Ui};
 use exa_native_client::{industry::Harvest, inventory::Preview};
 use exa_protocol::CONTAINER_SLOTS;
 
+mod device;
+
 enum Content<'a> {
+    Device(device::Readout<'a>),
     Block {
         icon: &'a str,
         summary: &'static str,
@@ -70,7 +73,6 @@ impl<'a> Card<'a> {
             || view.panel != Panel::None
             || view.hint.is_some()
             || vitals::driving(frame)
-            || matches!(view.target, Some(Target::Equipment { .. }))
         {
             return None;
         }
@@ -88,6 +90,17 @@ impl<'a> Card<'a> {
                 storage: None,
                 content: Content::Zombie { hp, max_hp },
                 detail: view.details.then(|| format!("距目标表面 {distance:.2} 米")),
+            });
+        }
+        if let Some(Target::Equipment { id, .. }) = view.target {
+            let m = frame.world;
+            let d = m.terrain.equipment.get(&id)?;
+            let icon = d.kind.item_id();
+            return Some(Self {
+                name: &m.item_registry.as_ref()?.get(icon)?.name,
+                content: Content::Device(device::Readout::new(frame, d, view.details)),
+                storage: None,
+                detail: None,
             });
         }
         let hit = view.block?;
@@ -129,20 +142,25 @@ impl<'a> Card<'a> {
         let rows = if compact { 1 } else { 2 }
             + usize::from(self.detail.is_some())
             + usize::from(self.storage.is_some());
-        let height = match rows {
-            1 => 30.,
-            2 if compact => 40.,
-            2 => 50.,
-            3 if compact => 58.,
-            4 => 90.,
-            _ => 70.,
-        };
-        let width = if compact {
-            320_f32.min(area.width())
-        } else if self.storage.is_some() {
-            282.
+        let (width, height) = if let Content::Device(data) = &self.content {
+            data.size(area, compact)
         } else {
-            240.
+            let height = match rows {
+                1 => 30.,
+                2 if compact => 40.,
+                2 => 50.,
+                3 if compact => 58.,
+                4 => 90.,
+                _ => 70.,
+            };
+            let width = if compact {
+                320_f32.min(area.width())
+            } else if self.storage.is_some() {
+                282.
+            } else {
+                240.
+            };
+            (width, height)
         };
         let rect = Rect::from_min_size(
             pos2(area.center().x - width * 0.5, area.top()),
@@ -161,37 +179,51 @@ impl<'a> Card<'a> {
             pos2(rect.left() + 6. + size * 0.5, rect.center().y),
             vec2(size, size),
         );
-        match self.content {
-            Content::Block { icon: id, .. } => icons::draw(&p, icon, id, false),
-            Content::Zombie { .. } => zombie(&p, icon),
-        }
         let mut text = rect.shrink2(vec2(6., 2.));
         text.min.x = icon.right() + 4.;
         let h = text.height() / rows as f32;
         let row = |i: usize| {
             Rect::from_min_size(text.min + vec2(0., i as f32 * h), vec2(text.width(), h))
         };
-        let mut title = row(0);
-        if self.detail.is_none() && self.storage.is_none() {
-            let mut hint = title;
-            hint.min.x = hint.right() - 70.;
-            title.max.x = hint.left();
-            reading(ui, hint, "Shift 详情", MUTED, 13.);
-        }
-        let (name, state) = if compact {
-            title.split_left_right_at_fraction(match self.content {
-                Content::Zombie { .. } => 0.25,
-                Content::Block { .. } => 0.38,
-            })
-        } else {
-            (title, row(1))
+        let caption = |fraction| {
+            let mut title = row(0);
+            if self.detail.is_none() && self.storage.is_none() {
+                let mut hint = title;
+                hint.min.x = hint.right() - 70.;
+                title.max.x = hint.left();
+                reading(ui, hint, "Shift 详情", MUTED, 13.);
+            }
+            let (name, state) = if compact {
+                title.split_left_right_at_fraction(fraction)
+            } else {
+                (title, row(1))
+            };
+            reading(ui, name, self.name, PAPER, if compact { 16. } else { 18. });
+            state
         };
-        reading(ui, name, self.name, PAPER, if compact { 16. } else { 18. });
         match self.content {
-            Content::Block { summary, tint, .. } => {
-                reading(ui, state, summary, tint, if compact { 14. } else { 15. })
+            Content::Device(ref data) => {
+                icons::draw(&p, icon, data.icon, false);
+                data.paint(ui, text, self.name);
+                return rect;
+            }
+            Content::Block {
+                icon: id,
+                summary,
+                tint,
+            } => {
+                icons::draw(&p, icon, id, false);
+                reading(
+                    ui,
+                    caption(0.38),
+                    summary,
+                    tint,
+                    if compact { 14. } else { 15. },
+                )
             }
             Content::Zombie { hp, max_hp } => {
+                zombie(&p, icon);
+                let state = caption(0.25);
                 let mut value = state;
                 value.min.x = state.right() - 60_f32.min(state.width() * 0.52);
                 let bar = Rect::from_center_size(

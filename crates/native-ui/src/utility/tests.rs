@@ -224,6 +224,7 @@ fn read_only_panel_keeps_nearby_wiring_separate_from_server_fault() {
                 temperature_k: None,
                 pressure_pa: None,
                 flow_m3_s: None,
+                tee_throughput_m3_s: None,
                 design_capacity_m3: None,
                 liquid_m3: None,
                 thermal: None,
