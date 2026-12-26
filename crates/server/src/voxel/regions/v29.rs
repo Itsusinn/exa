@@ -1,6 +1,7 @@
 //! Publication and rejection with real immutable files. Corruption cases
 //! always start from a readable checkpoint and assert the failing layer.
 use super::*;
+use crate::archive_io::snapshot_files;
 
 fn directory() -> tempfile::TempDir {
     crate::test_dir("r7-c1c2c-validation/worlds")
@@ -18,23 +19,9 @@ fn encode(save: &Save) -> Vec<u8> {
     bytes
 }
 
-// Only the isolated test's files, including sidecars, backups and temporaries.
-fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut out = BTreeMap::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            out.extend(files(&path));
-        } else {
-            out.insert(path.clone(), fs::read(path).unwrap());
-        }
-    }
-    out
-}
-
 fn rejected(path: &Path, reason: &str) {
     let root = path.parent().unwrap();
-    let before = files(root);
+    let before = snapshot_files(root);
     let err = VoxelWorld::open_or_create(path, GameMode::Sandbox)
         .err()
         .expect("bad world accepted");
@@ -42,7 +29,7 @@ fn rejected(path: &Path, reason: &str) {
         format!("{err:#}").contains(reason),
         "expected {reason}, got {err:#}"
     );
-    assert_eq!(files(root), before);
+    assert_eq!(snapshot_files(root), before);
 }
 
 #[test]
@@ -187,7 +174,7 @@ fn v29_failed_publication_cleans_only_new_files_and_stale_cross_path_is_rejected
     let alternate = dir.path().join("copy.bin");
     let mut w = VoxelWorld::fixture(37);
     w.save(&path).unwrap();
-    let old = files(dir.path());
+    let old = snapshot_files(dir.path());
     let stale = w.snapshot_for(&alternate).unwrap();
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, b"reserved").unwrap();
@@ -200,12 +187,12 @@ fn v29_failed_publication_cleans_only_new_files_and_stale_cross_path_is_rejected
     // Force the last directory creation to fail after the other four writes.
     let blocked = alternate.with_extension(FRONTIER);
     fs::write(&blocked, b"reserved").unwrap();
-    let before = files(dir.path());
+    let before = snapshot_files(dir.path());
     assert_eq!(
         w.save(&alternate).unwrap_err().to_string(),
         "create frontier directory"
     );
-    assert_eq!(files(dir.path()), before);
+    assert_eq!(snapshot_files(dir.path()), before);
     fs::remove_file(blocked).unwrap();
     // Rename onto a directory fails after the fifth immutable file was written.
     fs::create_dir(&alternate).unwrap();
@@ -214,13 +201,13 @@ fn v29_failed_publication_cleans_only_new_files_and_stale_cross_path_is_rejected
         .unwrap_err()
         .to_string()
         .contains("replace 3D save"));
-    assert_eq!(files(dir.path()), old);
+    assert_eq!(snapshot_files(dir.path()), old);
     fs::remove_dir(&alternate).unwrap();
     w.tick += 1;
     w.save(&path).unwrap();
     assert_eq!(stale.write().unwrap_err().to_string(), "stale checkpoint");
     assert!(!alternate.exists());
-    let committed = files(dir.path());
+    let committed = snapshot_files(dir.path());
     w.save(&alternate).unwrap();
     for (p, bytes) in committed {
         assert_eq!(fs::read(p).unwrap(), bytes);

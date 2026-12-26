@@ -1,17 +1,5 @@
 use super::*;
-
-fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut all = BTreeMap::new();
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            all.extend(files(&path));
-        } else {
-            all.insert(path.clone(), fs::read(path).unwrap());
-        }
-    }
-    all
-}
+use crate::archive_io::snapshot_files;
 
 fn rejected(w: &VoxelWorld, path: &Path, reason: &str) {
     let sequence = w.checkpoints.next.load(Ordering::Relaxed);
@@ -28,7 +16,7 @@ fn v29_missing_spawn_after_blocked_exits_preserves_all_references_then_recovers(
     w.set_save_path(path.clone());
     let original = exit(&w, 1).unwrap();
     w.checkpoint().unwrap();
-    let bytes = files(dir.path());
+    let bytes = snapshot_files(dir.path());
     block_exits(&mut w, 1);
     let before = w.frontier_snapshot().unwrap();
     let driver = profile(&w, 1);
@@ -38,7 +26,7 @@ fn v29_missing_spawn_after_blocked_exits_preserves_all_references_then_recovers(
     assert!(w.checkpoint_snapshot().is_err());
     w.spawn_sites.push(PARK);
     assert!(w.checkpoint().is_err());
-    assert_eq!(files(dir.path()), bytes);
+    assert_eq!(snapshot_files(dir.path()), bytes);
     assert_eq!(w.frontier_snapshot().unwrap(), before);
     assert_eq!(profile(&w, 1), driver);
     assert_eq!(w.frontier.fleet.driven_by(1).unwrap().revision, revision);
@@ -160,7 +148,7 @@ fn v29_projection_keeps_guest_tool_audit_and_writer_ordering() {
     board(&mut w, id, 1);
     let stale = w.snapshot_for(&path).unwrap();
     w.save(&path).unwrap();
-    let bytes = files(dir.path());
+    let bytes = snapshot_files(dir.path());
     assert_eq!(stale.write().unwrap_err().to_string(), "stale checkpoint");
     w.players.get_mut(&2).unwrap().character.inventory.slots[4] = Some(knife());
     assert!(w
@@ -168,7 +156,7 @@ fn v29_projection_keeps_guest_tool_audit_and_writer_ordering() {
         .unwrap_err()
         .to_string()
         .contains("DuplicateTool"));
-    assert_eq!(files(dir.path()), bytes);
+    assert_eq!(snapshot_files(dir.path()), bytes);
 }
 
 // A spawn at the far edge of the fixture is outside the vehicle query
@@ -195,7 +183,7 @@ fn vertical_fallback(blocker: Airborne, has_alternative: bool) {
     let mut w = seated();
     let original = exit(&w, 1).unwrap();
     w.save(&path).unwrap();
-    let bytes = files(dir.path());
+    let bytes = snapshot_files(dir.path());
     let _player = matches!(blocker, Airborne::Player).then(|| login(&mut w, 2, B));
     let [first, next, above] = vertical_sites(&mut w);
     match &blocker {
@@ -236,7 +224,7 @@ fn vertical_fallback(blocker: Airborne, has_alternative: bool) {
     assert_eq!(w.captured_entities().unwrap(), entities);
     assert_eq!(w.frontier_snapshot().unwrap(), frontier);
     assert_eq!(w.frontier.fleet.driven_by(1).unwrap().state, state);
-    assert_eq!(files(dir.path()), bytes);
+    assert_eq!(snapshot_files(dir.path()), bytes);
     let expected = if let Some(frame) = frame {
         frame.write().unwrap();
         next

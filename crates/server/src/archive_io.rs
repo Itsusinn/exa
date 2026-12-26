@@ -91,5 +91,26 @@ impl MappedArchive {
     }
 }
 
+/// Snapshot only the isolated test tree, including sidecars and temporary files.
+#[cfg(test)]
+pub(crate) fn snapshot_files(
+    root: &Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        let path = entry.path();
+        if kind.is_dir() {
+            files.extend(snapshot_files(&path));
+        } else {
+            assert!(kind.is_file(), "unexpected test entry: {}", path.display());
+            let contents = std::fs::read(&path).unwrap();
+            files.insert(path, contents);
+        }
+    }
+    files
+}
+
 #[cfg(test)]
 mod tests;

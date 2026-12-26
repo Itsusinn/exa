@@ -1,17 +1,5 @@
 use super::*;
-
-fn snapshot_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            files.extend(snapshot_files(&path));
-        } else {
-            files.insert(path.clone(), fs::read(path).unwrap());
-        }
-    }
-    files
-}
+use crate::archive_io::snapshot_files;
 
 #[test]
 fn exclusive_collisions_preserve_all_existing_bytes_and_allow_retry() {

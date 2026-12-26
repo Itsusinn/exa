@@ -1,5 +1,6 @@
 use super::*;
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use crate::archive_io::snapshot_files;
+use std::fs;
 
 fn checkpoint(path: &Path) -> Save {
     VoxelWorld::fixture(17).save(path).unwrap();
@@ -13,26 +14,13 @@ fn encode(save: &Save) -> Vec<u8> {
     bytes
 }
 
-fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files_by_path = BTreeMap::new();
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            files_by_path.extend(files(&path));
-        } else {
-            files_by_path.insert(path.clone(), fs::read(path).unwrap());
-        }
-    }
-    files_by_path
-}
-
 fn rejected(path: &Path, bytes: Vec<u8>, reason: &str) {
     fs::write(path, bytes).unwrap();
     let root = path.parent().unwrap();
-    let before = files(root);
+    let before = snapshot_files(root);
     let error = VoxelWorld::load(path).err().expect("invalid save accepted");
     assert_eq!(error.to_string(), reason);
-    assert_eq!(files(root), before);
+    assert_eq!(snapshot_files(root), before);
 }
 
 #[test]
