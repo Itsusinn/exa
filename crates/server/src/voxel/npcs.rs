@@ -169,27 +169,6 @@ impl Npcs {
             .any(|(_, n)| collides(n.body.position))
     }
 
-    pub(super) fn obstacles(
-        &self,
-        id: u32,
-        body: Body,
-        players: &[(u32, [f32; 3])],
-    ) -> Vec<[f32; 3]> {
-        // Rapier filters by desired.length() + 0.52 + two radii. Ordinary
-        // fall, jump and sprint fit 2 m. Include restored upward velocities too.
-        let range = 2. + exa_simulation::vehicle::pedestrian::rise_bound(&body);
-        players
-            .iter()
-            .filter(|a| a.0 != id)
-            .map(|a| a.1)
-            .chain(
-                self.nearby(body.position, range)
-                    .filter(|(_, n)| n.actor.id != id)
-                    .map(|(_, n)| n.body.position),
-            )
-            .collect()
-    }
-
     // Select once from pre-NPC positions. Union by stable network ID, never
     // by transient hecs allocation order. A near observer always wins.
     fn scheduled(&self, players: &HashMap<u32, Player>, tick: u64) -> BTreeMap<u32, Entity> {
@@ -291,7 +270,7 @@ fn chest([x, y, z]: [f32; 3]) -> [f32; 3] {
 }
 
 impl VoxelWorld {
-    pub(super) fn step_npcs(&mut self, occupants: &[(u32, [f32; 3])]) {
+    pub(super) fn step_npcs(&mut self, occupants: &mut pedestrians::Occupants) {
         self.npcs
             .listen(&mut self.players, &self.terrain, self.tick);
         let due = self.npcs.scheduled(&self.players, self.tick);
@@ -348,14 +327,14 @@ impl VoxelWorld {
         // Planning may rotate, actual motion and the live collision index never do.
         for (network_id, handle, input) in moves {
             let body = self.npcs.npc(handle).body;
-            let obstacles = self.npcs.obstacles(network_id, body, occupants);
+            let obstacles = occupants.obstacles_for(&self.npcs, network_id, &body);
             self.npcs.update(handle, |npc| {
                 pedestrians::step(
                     &mut npc.body,
                     input,
                     false,
                     &self.terrain,
-                    &obstacles,
+                    obstacles,
                     Default::default(),
                     &self.frontier,
                 );

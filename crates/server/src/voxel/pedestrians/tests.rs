@@ -29,6 +29,32 @@ fn world(mode: GameMode) -> (VoxelWorld, Receiver) {
     (w, rx)
 }
 
+#[test]
+fn each_sweep_sees_prior_moves_and_removals_without_stale_neighbors() {
+    let (mut w, _rx) = world(GameMode::Sandbox);
+    let body = w.players[&1].character.body;
+    let near = [30., 7., 32.5];
+    let moved = [27.5, 7., 32.5];
+    let h = w.spawn_test_npc(3, near);
+    let id = w.npcs.npc(h).actor.id;
+    let mut occupants = super::Occupants::capture(&w);
+    let first = occupants.obstacles_for(&w.npcs, 1, &body);
+    assert_eq!(first, [near]);
+    let storage = first.as_ptr();
+    occupants.move_player(1, [29., 7., 32.5]);
+    let npc_body = w.npcs.npc(h).body;
+    assert_eq!(
+        occupants.obstacles_for(&w.npcs, id, &npc_body),
+        [[29., 7., 32.5]]
+    );
+    w.npcs.update(h, |npc| npc.body.position = moved);
+    let updated = occupants.obstacles_for(&w.npcs, 1, &body);
+    assert_eq!(updated, [moved]);
+    assert_eq!(updated.as_ptr(), storage);
+    w.npcs.despawn(h);
+    assert!(occupants.obstacles_for(&w.npcs, 1, &body).is_empty());
+}
+
 fn right() -> PlayerInput {
     PlayerInput {
         strafe: 1.,

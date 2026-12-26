@@ -98,12 +98,7 @@ pub(super) fn settle(world: &mut VoxelWorld) -> Option<Vec<u32>> {
     world.broadcast_equipment();
 
     let mut actions = Vec::new();
-    let mut occupants: Vec<_> = world
-        .players
-        .iter()
-        .filter(|&(&id, p)| p.character.hp > 0 && world.frontier.fleet.driven_by(id).is_none())
-        .map(|(&id, p)| (id, p.character.body.position))
-        .collect();
+    let mut occupants = pedestrians::Occupants::capture(world);
     let mut ids: Vec<_> = world.players.keys().copied().collect();
     ids.sort_unstable();
 
@@ -123,11 +118,11 @@ pub(super) fn settle(world: &mut VoxelWorld) -> Option<Vec<u32>> {
             world.tick_driver(id, idle);
             continue;
         }
-        let obstacles = world.npcs.obstacles(id, p.character.body, &occupants);
+        let obstacles = occupants.obstacles_for(&world.npcs, id, &p.character.body);
         let result = advance_player_step(
             p,
             idle,
-            &obstacles,
+            obstacles,
             &world.terrain,
             &world.frontier,
             world.mode,
@@ -137,9 +132,7 @@ pub(super) fn settle(world: &mut VoxelWorld) -> Option<Vec<u32>> {
         if result.out_of_world {
             continue;
         }
-        if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
-            a.1 = p.character.body.position;
-        }
+        occupants.move_player(id, p.character.body.position);
         if p.character.hp > 0 && (result.input.attack || result.input.pickup) {
             actions.push((id, result.input));
         }
@@ -150,7 +143,7 @@ pub(super) fn settle(world: &mut VoxelWorld) -> Option<Vec<u32>> {
     for (id, input) in actions {
         world.action(id, input);
     }
-    world.step_npcs(&occupants);
+    world.step_npcs(&mut occupants);
 
     let mut dead: Vec<_> = world
         .players

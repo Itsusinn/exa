@@ -48,13 +48,8 @@ fn seen(w: &VoxelWorld, h: Entity) -> Option<(u32, [f32; 3], u64)> {
 // Match tick's walking-occupant list and leave the full driver box to Fleet.
 fn pass(w: &mut VoxelWorld) {
     w.advance_calendar().unwrap();
-    let walkers: Vec<_> = w
-        .players
-        .iter()
-        .filter(|&(&id, p)| p.character.hp > 0 && w.frontier.fleet.driven_by(id).is_none())
-        .map(|(&id, p)| (id, p.character.body.position))
-        .collect();
-    w.step_npcs(&walkers);
+    let mut occupants = pedestrians::Occupants::capture(w);
+    w.step_npcs(&mut occupants);
 }
 
 #[test]
@@ -218,7 +213,8 @@ fn missing_survival_roster_denies_close_hit_until_restored() {
     let _rx = player(&mut w, 1, to);
     w.advance_calendar().unwrap();
     let roster = w.frontier.roster.take().unwrap();
-    w.step_npcs(&[(1, to)]);
+    let mut occupants = pedestrians::Occupants::capture(&w);
+    w.step_npcs(&mut occupants);
     assert_eq!(seen(&w, h), None);
     assert_eq!(w.players[&1].character.hp, 100);
     assert_eq!(w.npcs.npc(h).attack_tick, 0);

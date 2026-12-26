@@ -110,8 +110,9 @@ fn settlement_load() {
     let visits = w.npcs.visits();
     let start = Instant::now();
     let mut neighbors = 0;
+    let mut occupants = pedestrians::Occupants::default();
     for &(id, body) in &bodies {
-        neighbors += w.npcs.obstacles(id, body, &[]).len();
+        neighbors += occupants.obstacles_for(&w.npcs, id, &body).len();
     }
     println!("occupancy_visits={occupancy_visits} obstacle_queries={} visits={} neighbors={neighbors} time={:?}",bodies.len(),w.npcs.visits()-visits,start.elapsed());
     let directory = dir();
