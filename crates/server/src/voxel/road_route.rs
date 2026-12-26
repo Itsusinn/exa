@@ -2,20 +2,18 @@
 //! Plan against the same immutable terrain and reservations for near and far
 //! generation. Clip only the finished footprint, never the search or its input.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, HashMap};
+
+mod search;
+pub(crate) use search::plan_road;
 
 type Xz = [i32; 2];
 type Point = [i32; 3];
-const DIRECTIONS: [Xz; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 pub(crate) const MAX_DISTANCE: u32 = 864;
 pub(crate) const MAX_DETOUR: u32 = 160;
-const MAX_NODES: usize = 24_576; // shared by both passes, including queued nodes
 const MAX_SAMPLES: usize = 16_384;
 const MAX_SPAN: u32 = 12;
 pub(crate) const EARTHWORK: u32 = 2;
-const TURN_STRIDE: i32 = 5;
-const EXIT_RADIUS: u32 = 8;
 
 /// Pass WORLD_LIMIT and WORLD_HEIGHT. X/Z are in [-limit, limit).
 #[derive(Clone, Copy)]
@@ -106,6 +104,23 @@ fn distance(a: Point, b: Point) -> u32 {
 }
 
 impl RoadBounds {
+    fn length_limit(self, a: Point, b: Point) -> Result<u32, RouteError> {
+        if self.limit <= 0
+            || self.height < 5
+            || xz(a) == xz(b)
+            || [a, b]
+                .iter()
+                .any(|&p| !self.contains(xz(p)) || !self.road_y(p[1]))
+        {
+            return Err(RouteError::InvalidEndpoint);
+        }
+        let direct = distance(a, b);
+        if direct > MAX_DISTANCE {
+            return Err(RouteError::TooFar);
+        }
+        Ok(direct + MAX_DETOUR)
+    }
+
     fn contains(self, [x, z]: Xz) -> bool {
         (-self.limit..self.limit).contains(&x) && (-self.limit..self.limit).contains(&z)
     }
@@ -129,6 +144,18 @@ struct Landing {
 }
 
 impl<F: FnMut(i32, i32) -> RoadSurface> Terrain<F> {
+    fn validate_exit(&mut self, p: Point) -> Result<(), RouteError> {
+        if !matches!(self.get(xz(p))?, RoadSurface::Land(h) if h.abs_diff(p[1]) <= EARTHWORK) {
+            return Err(RouteError::InvalidEndpoint);
+        }
+        if land_cost(self.strip(p, [1, 0])?, p[1]).is_none()
+            && land_cost(self.strip(p, [0, 1])?, p[1]).is_none()
+        {
+            return Err(RouteError::NoRoute);
+        }
+        Ok(())
+    }
+
     fn get(&mut self, p: Xz) -> Result<RoadSurface, RouteError> {
         if !self.bounds.contains(p) {
             return Ok(RoadSurface::Blocked);
@@ -332,162 +359,6 @@ struct Node {
     cost: u32,
 }
 
-#[derive(Default)]
-struct Frontier {
-    nodes: Vec<Node>,
-    // Membership only. Neither hash map determines traversal order.
-    seen: HashMap<(Xz, Xz), u16>,
-    queue: BinaryHeap<Reverse<(u32, u32, u64, usize)>>,
-}
-
-impl Frontier {
-    fn push(&mut self, node: Node, goal: Point, seed: u64) -> Result<(), RouteError> {
-        let state = node.state;
-        // Keep arrivals that add a new height or shorter cooldown. Never
-        // combine heights from different parents when extending a path.
-        let mask = state.grades.mask();
-        let seen = self.seen.entry((xz(state.pos), state.dir)).or_default();
-        if *seen & mask == mask {
-            return Ok(());
-        }
-        *seen |= mask;
-        let id = self.nodes.len();
-        if id == MAX_NODES {
-            return Err(RouteError::NodeBudget);
-        }
-        let remaining = distance(state.pos, goal);
-        // Favor progress on long connections. The seed only breaks equal scores.
-        let score = node.cost + 18 * remaining;
-        let tie = (seed ^ id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        self.queue.push(Reverse((score, remaining, tie, id)));
-        self.nodes.push(node);
-        Ok(())
-    }
-}
-
-/// Both endpoints are solid road centers. Reserve each town as Blocked except
-/// the three cells across its exit, supplied as Land at the town road height.
-/// Sample water at its top (currently Y=24). Use the same world-coordinate
-/// function regardless of which columns have been loaded.
-/// Returns the lexicographically smaller endpoint first. A bounded search can
-/// fail even when a longer or more expensive alternative exists.
-pub(crate) fn plan_road(
-    seed: u64,
-    a: Point,
-    b: Point,
-    bounds: RoadBounds,
-    sample: impl FnMut(i32, i32) -> RoadSurface,
-) -> Result<RoadRoute, RouteError> {
-    let (start, goal) = (a.min(b), a.max(b));
-    if bounds.limit <= 0
-        || bounds.height < 5
-        || xz(a) == xz(b)
-        || [a, b]
-            .iter()
-            .any(|&p| !bounds.contains(xz(p)) || !bounds.road_y(p[1]))
-    {
-        return Err(RouteError::InvalidEndpoint);
-    }
-    let direct = distance(start, goal);
-    if direct > MAX_DISTANCE {
-        return Err(RouteError::TooFar);
-    }
-    let mut terrain = Terrain {
-        bounds,
-        sample,
-        cache: HashMap::new(),
-    };
-    for p in [start, goal] {
-        if !matches!(terrain.get(xz(p))?, RoadSurface::Land(h) if h.abs_diff(p[1]) <= EARTHWORK) {
-            return Err(RouteError::InvalidEndpoint);
-        }
-        if land_cost(terrain.strip(p, [1, 0])?, p[1]).is_none()
-            && land_cost(terrain.strip(p, [0, 1])?, p[1]).is_none()
-        {
-            return Err(RouteError::NoRoute);
-        }
-    }
-    let mut open = Frontier::default();
-    // Thin out turn candidates on long runs, retaining full resolution
-    // near exits and along the target axes. Every step is still checked.
-    // Reserve half the nodes and roughly a third of the samples for a
-    // retry with unrestricted turns. Keep both node and sample counts.
-    for stride in [TURN_STRIDE, 1] {
-        open.seen.clear();
-        open.queue.clear();
-        for dir in DIRECTIONS {
-            if let Some(cost) = land_cost(terrain.strip(start, dir)?, start[1]) {
-                let state = State {
-                    pos: start,
-                    dir,
-                    grades: Grades::level(Band(start[1], start[1])),
-                };
-                open.push(
-                    Node {
-                        state,
-                        parent: None,
-                        length: 0,
-                        cost,
-                    },
-                    goal,
-                    seed,
-                )?;
-            }
-        }
-        while let Some(Reverse((_, _, _, id))) = open.queue.pop() {
-            if stride > 1
-                && (open.nodes.len() >= MAX_NODES / 2 || terrain.cache.len() >= MAX_SAMPLES * 2 / 3)
-            {
-                break;
-            }
-            let node = open.nodes[id];
-            let State { pos, dir, .. } = node.state;
-            if pos == goal {
-                if let Some(route) = reconstruct(&open.nodes, id) {
-                    return Ok(route);
-                }
-                continue;
-            }
-            let axis = if dir[0] != 0 { 0 } else { 2 };
-            let can_turn = stride == 1
-                || pos[axis].rem_euclid(stride) == 0
-                || pos[axis] == goal[axis]
-                || distance(pos, start).min(distance(pos, goal)) <= EXIT_RADIUS;
-            for next in DIRECTIONS {
-                let turn = next != dir;
-                if turn && (!can_turn || node.parent.is_none() || next == [-dir[0], -dir[1]]) {
-                    continue;
-                }
-                let Some(Landing {
-                    pos,
-                    steps,
-                    grades,
-                    cost,
-                }) = terrain.landing(node, next, start, goal, direct + MAX_DETOUR)?
-                else {
-                    continue;
-                };
-                let cost = node.cost + 10 * steps + 14 * (steps - 1) + 10 * u32::from(turn) + cost;
-                open.push(
-                    Node {
-                        state: State {
-                            pos,
-                            dir: next,
-                            grades,
-                        },
-                        parent: Some(id),
-                        length: node.length + steps,
-                        cost,
-                    },
-                    goal,
-                    seed,
-                )?;
-            }
-        }
-    }
-    Err(RouteError::NoRoute)
-}
-
 fn reconstruct(nodes: &[Node], mut id: usize) -> Option<RoadRoute> {
     let mut centerline = Vec::with_capacity(nodes[id].length as usize + 1);
     let mut y = nodes[id].state.pos[1];
@@ -572,315 +443,4 @@ fn reconstruct(nodes: &[Node], mut id: usize) -> Option<RoadRoute> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::RoadSurface::*;
-    use super::*;
-    use std::collections::BTreeSet;
-
-    const WORLD: RoadBounds = RoadBounds {
-        limit: 32_768,
-        height: 128,
-    };
-
-    fn flat(_: i32, _: i32) -> RoadSurface {
-        Land(30)
-    }
-
-    #[test]
-    fn canonical_long_route_and_negative_column_seams() {
-        let a = [-323, 30, -16];
-        let b = [269, 30, 83];
-        let mut sampled = BTreeSet::new();
-        let route = plan_road(987, a, b, WORLD, |x, z| {
-            assert!(sampled.insert([x, z]));
-            flat(x, z)
-        })
-        .unwrap();
-        assert_eq!(route, plan_road(987, b, a, WORLD, flat).unwrap());
-        assert!(sampled.len() <= MAX_SAMPLES);
-        assert_eq!(route.centerline.first().unwrap().center.pos, a);
-        assert_eq!(route.centerline.last().unwrap().center.pos, b);
-        assert_eq!(route.centerline.len(), 692);
-        for pair in route.centerline.windows(2) {
-            assert_eq!(distance(pair[0].center.pos, pair[1].center.pos), 1);
-        }
-        let seam = plan_road(0, [-18, 30, -16], [1, 30, -16], WORLD, flat).unwrap();
-        assert_eq!(seam.in_column([-2, -2]).count(), 2);
-        assert_eq!(seam.in_column([-1, -2]).count(), 16);
-        assert_eq!(seam.in_column([-1, -1]).count(), 32);
-        assert_eq!(seam.in_column([0, -1]).count(), 4);
-        assert_eq!(seam.tiles.len(), 60);
-    }
-
-    #[test]
-    fn town_reservations_force_outward_connections() {
-        let gates = |x: i32, z: i32| {
-            if (x == 0 && z.abs() <= 1) || (z == 40 && (x - 90).abs() <= 1) || (x > 0 && z < 40) {
-                Land(30)
-            } else {
-                Blocked
-            }
-        };
-        let route = plan_road(7, [90, 30, 40], [0, 30, 0], WORLD, gates).unwrap();
-        assert_eq!(route.centerline[1].center.pos, [1, 30, 0]);
-        assert_eq!(
-            route.centerline[route.centerline.len() - 2].center.pos,
-            [90, 30, 39]
-        );
-        for tile in route.tiles {
-            let [x, y, z] = tile.pos;
-            assert_eq!(gates(x, z), Land(y));
-        }
-    }
-
-    #[test]
-    fn climbs_with_level_runs_and_limited_cut_and_fill() {
-        let height = |x: i32, z: i32| 30 + x.div_euclid(4) + z.signum();
-        let route = plan_road(42, [0, 30, 0], [240, 90, 0], WORLD, |x, z| {
-            Land(height(x, z))
-        })
-        .unwrap();
-        let mut last = None;
-        let mut total = 0;
-        for (i, step) in route.centerline.iter().enumerate() {
-            if step.rise != 0 {
-                assert_eq!(step.rise.abs(), 1);
-                if let Some(j) = last {
-                    assert!(i - j >= 3);
-                }
-                last = Some(i);
-                total += step.rise;
-            }
-        }
-        assert_eq!(total, 60);
-        for tile in route.tiles {
-            let [x, y, z] = tile.pos;
-            assert!(y.abs_diff(height(x, z)) <= EARTHWORK);
-        }
-    }
-
-    #[test]
-    fn straight_level_bridge_with_dry_banks() {
-        let river = |x: i32, z: i32| {
-            if (-6..6).contains(&x) {
-                Water(24)
-            } else if z.abs() <= 1 {
-                Land(25)
-            } else {
-                Blocked
-            }
-        };
-        let a = [-20, 25, 0];
-        let b = [20, 25, 0];
-        let route = plan_road(73, a, b, WORLD, river).unwrap();
-        assert_eq!(route, plan_road(73, b, a, WORLD, river).unwrap());
-        assert_eq!(route.centerline.len(), 41);
-        assert_eq!(route.tiles.iter().filter(|t| t.bridge).count(), 36);
-        for (i, s) in route.centerline.iter().enumerate() {
-            assert_eq!(s.center.pos, [i as i32 - 20, 25, 0]);
-            assert_eq!(s.rise, 0);
-            assert_eq!(s.center.bridge, (14..26).contains(&i));
-        }
-        assert_eq!(route.in_column([-1, -1]).filter(|t| t.bridge).count(), 6);
-    }
-
-    #[test]
-    fn approaches_a_winding_river_from_higher_ground() {
-        let valley = |x: i32, z: i32| {
-            let shore = 4 + x.rem_euclid(2);
-            if z.abs() < shore {
-                Water(24)
-            } else {
-                Land(24 + (z.abs() - shore).min(48) / 4)
-            }
-        };
-        let route = plan_road(88, [-16, 36, -290], [-16, 36, 320], WORLD, valley).unwrap();
-        assert!(route.centerline.iter().any(|s| s.rise < 0));
-        assert!(route.centerline.iter().any(|s| s.rise > 0));
-        assert!(route.centerline.iter().any(|s| s.center.bridge));
-        for tile in route.tiles {
-            let [x, y, z] = tile.pos;
-            match valley(x, z) {
-                Water(h) => assert!(tile.bridge && y > h),
-                Land(h) => assert!(y.abs_diff(h) <= EARTHWORK),
-                Blocked => unreachable!(),
-            }
-        }
-    }
-
-    #[test]
-    fn rejects_wide_water_missing_bank_and_protected_bridge_shoulder() {
-        for (at, value) in [
-            ([6, 0], Water(24)),
-            ([6, 1], Blocked),
-            ([0, -1], Blocked),
-            ([0, 1], Water(32)),
-        ] {
-            let result = plan_road(1, [-9, 25, 0], [9, 25, 0], WORLD, |x, z| {
-                if [x, z] == at {
-                    value
-                } else if z.abs() > 1 || x.abs() > 9 {
-                    Blocked
-                } else if (-6..6).contains(&x) {
-                    Water(24)
-                } else {
-                    Land(25)
-                }
-            });
-            assert_eq!(result, Err(RouteError::NoRoute));
-        }
-    }
-
-    #[test]
-    fn detours_around_cliffs_and_protected_shoulders() {
-        let obstacle = |x: i32, z: i32| {
-            if (-5..=5).contains(&x) && (-4..=4).contains(&z) {
-                Land(50)
-            } else if z == 1 && x == -14 {
-                Blocked
-            } else {
-                Land(30)
-            }
-        };
-        let route = plan_road(22, [-25, 30, 0], [25, 30, 0], WORLD, obstacle).unwrap();
-        assert!(route.centerline.iter().any(|s| s.center.pos[2].abs() >= 6));
-        for t in route.tiles {
-            assert_eq!(obstacle(t.pos[0], t.pos[2]), Land(30));
-        }
-    }
-
-    #[test]
-    fn rejects_out_of_world_and_never_samples_outside() {
-        for p in [
-            [i32::MIN, 30, 0],
-            [0, 30, 32768],
-            [0, 125, 0],
-            [1, 0, 0],
-            [0, 30, 0],
-        ] {
-            assert_eq!(
-                plan_road(1, [0, 30, 0], p, WORLD, |_, _| unreachable!()),
-                Err(RouteError::InvalidEndpoint)
-            );
-        }
-        let checked = |x, z| {
-            assert!(WORLD.contains([x, z]));
-            Land(30)
-        };
-        // At a flat boundary the road can move inward first. At the exact
-        // corner neither possible starting strip fits.
-        let inward = plan_road(1, [-32768, 30, 0], [-32768, 30, 8], WORLD, checked).unwrap();
-        assert!(inward.tiles.iter().all(|t| WORLD.contains(xz(t.pos))));
-        assert!(inward.centerline.iter().any(|s| s.center.pos[0] > -32768));
-        assert_eq!(
-            plan_road(
-                1,
-                [-32768, 30, -32768],
-                [-32768, 30, -32760],
-                WORLD,
-                checked
-            ),
-            Err(RouteError::NoRoute)
-        );
-        let edge = plan_road(1, [32758, 30, 32766], [32767, 30, 32766], WORLD, checked).unwrap();
-        assert!(edge.tiles.iter().all(|t| WORLD.contains(xz(t.pos))));
-        assert_eq!(
-            plan_road(1, [0, 30, 0], [1, 30, 1], WORLD, |_, _| Water(24)),
-            Err(RouteError::InvalidEndpoint)
-        );
-    }
-
-    #[test]
-    fn fine_pass_recovers_a_narrow_off_grid_dogleg() {
-        let path = |x: i32, z: i32| {
-            if ((0..=24).contains(&x) && z.abs() <= 1)
-                || ((22..=24).contains(&x) && (-1..=19).contains(&z))
-                || ((22..=53).contains(&x) && (z - 18).abs() <= 1)
-            {
-                Land(30)
-            } else {
-                Blocked
-            }
-        };
-        let a = [0, 30, 0];
-        let b = [53, 30, 18];
-        let route = plan_road(42, a, b, WORLD, path).unwrap();
-        assert_eq!(route, plan_road(42, b, a, WORLD, path).unwrap());
-        assert_eq!(route.centerline.len(), 72);
-        assert_eq!(route.centerline[23].center.pos, [23, 30, 0]);
-        for tile in route.tiles {
-            let [x, y, z] = tile.pos;
-            assert_eq!(path(x, z), Land(y));
-        }
-    }
-
-    #[test]
-    fn profile_bands_match_explicit_grade_transitions() {
-        // Try every sequence of five small height windows, including
-        // sequences forcing successive rises, falls and empty cooldowns.
-        let windows = [
-            Band(27, 30),
-            Band(30, 30),
-            Band(31, 31),
-            Band(30, 33),
-            Band(28, 32),
-        ];
-        for mut pattern in 0..windows.len().pow(5) {
-            let mut states = BTreeSet::from([(30_i32, 0_u8)]);
-            let mut grades = Grades::level(Band(30, 30));
-            for _ in 0..5 {
-                let window = windows[pattern % windows.len()];
-                pattern /= windows.len();
-                let mut next = BTreeSet::new();
-                for (y, wait) in states {
-                    for h in window.0..=window.1 {
-                        if y == h {
-                            next.insert((h, wait.saturating_sub(1)));
-                        } else if wait == 0 && y.abs_diff(h) == 1 {
-                            next.insert((h, 2));
-                        }
-                    }
-                }
-                grades = grades.advance(window);
-                for (band, limit) in [(grades.all, 2), (grades.one, 1), (grades.two, 0)] {
-                    let explicit = next
-                        .iter()
-                        .filter(|(_, w)| *w <= limit)
-                        .map(|&(h, _)| h)
-                        .collect::<BTreeSet<_>>();
-                    assert_eq!((band.0..=band.1).collect::<BTreeSet<_>>(), explicit);
-                }
-                states = next;
-            }
-        }
-    }
-
-    #[test]
-    fn distance_search_and_sample_budgets() {
-        assert_eq!(
-            plan_road(5, [0, 30, 0], [865, 30, 0], WORLD, |_, _| unreachable!()),
-            Err(RouteError::TooFar)
-        );
-        let mut calls = 0;
-        let result = plan_road(5, [0, 30, 0], [700, 30, 0], WORLD, |x, _| {
-            calls += 1;
-            if x == 350 {
-                Blocked
-            } else {
-                Land(30)
-            }
-        });
-        assert_eq!(result, Err(RouteError::NodeBudget));
-        assert!(calls <= MAX_SAMPLES);
-        let mut terrain = Terrain {
-            bounds: WORLD,
-            sample: flat,
-            cache: HashMap::new(),
-        };
-        for x in 0..MAX_SAMPLES as i32 {
-            assert_eq!(terrain.get([x, 0]), Ok(Land(30)));
-        }
-        assert_eq!(terrain.get([0, 0]), Ok(Land(30)));
-        assert_eq!(terrain.get([0, 1]), Err(RouteError::SampleBudget));
-    }
-}
+mod tests;
