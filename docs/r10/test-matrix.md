@@ -28,7 +28,7 @@
 
 [清单](../../crates/server/src/voxel/manifest/tests.rs)和[归档发布](../../crates/server/src/voxel/regions/write/tests.rs)分别检查拒载顺序和失败回滚。存档测试共用[隔离目录文件快照](../../crates/server/src/archive_io.rs)比较每个文件的路径和字节。[区块](../../crates/server/src/chunk_data/capture_tests.rs)对照带负坐标、空列和乱序物品的归档字节，[设备](../../crates/server/src/industry_data/tests.rs)对照跨段角点、共格规则与工业 v8 往返。
 
-[工业夹具](../../crates/industry-fixtures/src/lib.rs)向求解器、权威服和 QUIC 测试提供相同的回流塔与工艺单元布局。设备编号、端口与偏移在夹具层验证，各调用方保留自己的求解、存档和网络断言。[原生夹具](../../crates/host-fixtures/src/lib.rs)负责为各测试创建独立目录，供双端测试共用回环服，并核对单次使用的供水存档。生产包通过开发依赖使用这两组夹具。
+[快照夹具](../../crates/snapshot-fixtures/src/lib.rs)向客户端各层提供区块、玩家、车辆与居民协议数据。各层自行驱动接收、输入和发布。[工业夹具](../../crates/industry-fixtures/src/lib.rs)向求解器、权威服和 QUIC 测试提供相同的回流塔与工艺单元布局。设备编号、端口与偏移在夹具层验证，各调用方保留自己的求解、存档和网络断言。[原生夹具](../../crates/host-fixtures/src/lib.rs)负责为各测试创建独立目录，供双端测试共用回环服，并核对单次使用的供水存档。生产包通过开发依赖使用这两组夹具。
 
 [村镇容器争用](../../crates/client/tests/multiplayer/storage.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
 
@@ -291,6 +291,12 @@ Linux 上 `87a79516` 的代码通过 20 包依赖基线、`just check` 和桌面
 [蒸馏连接测试](../../crates/client/tests/distillation.rs)在第一次工作区运行中有一次超时。权威服移除玩家后，客户端在 2 秒内没有收到 QUIC 关闭通知。沿用同一个测试二进制和原超时值，单跑该用例 6 次、并发跑同组全部 3 项 6 次均通过，未确定超时原因。
 
 Linux 上的 `45b815f6` 通过 20 包依赖基线、`just check` 和桌面 `window-check` 严格 Clippy。完整复跑通过 2,657 项，默认忽略 170 项。对照上一轮的测试名称和结果，原用例均保留，新增 26 项通过。脚本测试 21 项通过，独立多人 QUIC 通过 32 项、默认忽略 4 项。Verus 验证 167 项、零错误，Vest 使用缓存通过。前驱搜索、缓存和失效通知由原生测试覆盖。未测 Windows、实窗、GPU 或弱网。
+
+### 工业调度与守恒复核
+
+以 `45b815f6` 的求解器为参照，Linux Release 下对照水路、换热、工艺单元与三通的 300 组配置。1,500 次有效步长返回的泵功和设备快照、600 次无效步长的错误逐条按 MessagePack 比较，字节一致。另对照 660 组 32 至 1,024 个节点的电网，建网错误、接线、试算扣款及提交或丢弃后的后续结果一致。
+
+在 `7d721ac8` 上，阀门、换热、工艺单元各完成双端准备、原生界面操作与停服重开审计，源存档和审计对象的内容与修改时间均未变化。21 包依赖检查、`just check`、桌面 `window-check` 严格 Clippy 通过。工作区 2,664 项通过，逐项核对原有测试结果，新增 7 项，原有 170 项仍忽略。脚本通过 21 项，独立多人 QUIC 通过 32 项、忽略 4 项。Verus 通过 167 项，Vest 通过 119 项。未测 Windows 实机、实窗和 GPU。
 
 ## R7 行为验收矩阵
 

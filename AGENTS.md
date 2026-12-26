@@ -44,7 +44,7 @@
 | `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期。只持有单人启动接口与非阻塞控制句柄。 |
 | `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
 | `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/render-*` | 原生 Rust + wgpu 桌面客户端、渲染器、UI 与离线回放/捕获验证。 |
-| [industry-fixtures](crates/industry-fixtures/)、[host-fixtures](crates/host-fixtures/) | 只作开发依赖。前者只用模型构造工业布局和设计报告样本，后者管理原生测试的隔离目录、回环服和一次性供水存档。 |
+| [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 只作开发依赖。分别提供工业布局和设计报告样本、客户端协议快照、原生回环服和隔离存档。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
 | `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
 
@@ -159,7 +159,8 @@
 
 ### 测试分工
 
-- 按[当前回归分工](docs/r10/test-matrix.md#当前回归分工)在规则所属层枚举边界。双端、重开或窗口用例应指出只有跨层才能检测的故障。工业双端测试统一用 `cargo test --locked --jobs 2 -p exa-client --test industry`。单包测试夹具放在本包测试目录。跨包复用工业布局、设计报告样本或原生回环环境时，使用对应的测试包，避免通过 `#[path]` 引用其他包的私有测试文件。原生测试共用的 `EXA_HOST_TEST_DIR` 指向本树 `target/` 下的绝对路径。
+- 重构优先复用已有回归和数据表。单列新用例要能捕获独立故障。大批量新旧版本对照、临时计数和计时留在 `target/`。物品表从 `exa-catalog` 取得，按需覆盖场景特有的限制。
+- 按[当前回归分工](docs/r10/test-matrix.md#当前回归分工)在规则所属层枚举边界。双端、重开或窗口用例应指出只有跨层才能检测的故障。工业双端测试统一用 `cargo test --locked --jobs 2 -p exa-client --test industry`。单包测试夹具放在本包测试目录。跨包复用工业布局、设计报告样本、客户端快照或原生回环环境时，使用对应的测试包，避免通过 `#[path]` 引用其他包的私有测试文件。原生测试共用的 `EXA_HOST_TEST_DIR` 指向本树 `target/` 下的绝对路径。
 - Linux 构建与验证可用 `nix develop --command bash -lc 'just check && just test && just scripts-test && just test-multiplayer'`，包含 pkg-config 和 ALSA。桌面专项用 `cargo test --locked --jobs 2 -p exa-desktop --features window-check`，默认只跑无需窗口的用例。
 - 实窗只保留漫游输入、菜单、生存 UI 回环、工业、双窗口拾取和远景。真实 Vulkan、隔离双窗口和长时负载按场景单独启动。不要对全仓库批量使用 `--ignored`，需要分阶段运行的夹具必须按文档使用全新编号和隔离路径。
 

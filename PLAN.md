@@ -93,7 +93,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
 | [render-replay](crates/render-replay/)、[render-capture](crates/render-capture/)、[render-scene](crates/render-scene/)、[render-wgpu](crates/render-wgpu/) | 回放与显示覆盖是共享逻辑，捕获、场景编译和对照工具独立于正式桌面入口。 |
-| [industry-fixtures](crates/industry-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
+| [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 仅供测试。快照夹具只依赖协议，连接、时钟推进和断言由各层负责。工业布局和[设计报告样本](crates/industry-fixtures/src/design.rs)只依赖模型。报告样本用于回执和显示测试，物性与守恒测试使用真实求解结果。原生回环测试按需启动本地权威服，使用独立的测试目录、身份和证书。 |
 
 ### 依赖与单人服边界
 
@@ -208,11 +208,11 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [物性入口](crates/process/src/thermo.rs)分别提供[定温定压相平衡](crates/process/src/thermo/equilibrium.rs)与[逆算](crates/process/src/thermo/inverse.rs)，共用 [PR78 状态方程](crates/process/src/thermo/pr78.rs)。蒸馏设计用[泡点](crates/process/src/distillation/equilibrium.rs)和[塔方程](crates/process/src/distillation/column.rs)构造残差。[牛顿迭代](crates/process/src/distillation/iteration.rs)与[独立复算](crates/process/src/distillation/validation.rs)共享 8 秒预算，最后一次检查取消和超时后才写回三项残差。服务端将[连接回执](crates/server/src/network/distillation/session.rs)和[单槽后台任务](crates/server/src/network/distillation/worker.rs)分开管理。数值与联机证据见[物性与设计回归](docs/r10/test-matrix.md#2026-12-26-物性与蒸馏设计)。
 
-[换热试步](crates/process/src/process/thermal.rs)先[计算输送](crates/process/src/process/thermal/transport.rs)，再按设备索引[匹配流道并交换热量](crates/process/src/process/thermal/exchange.rs)，最后生成[读数](crates/process/src/process/thermal/readings.rs)。[后台结果](crates/server/src/voxel/industry/flow.rs)经[成员与守恒校验](crates/server/src/voxel/industry/flow/audit.rs)后才可使用权威预算。设备发布顺序、热量和存档互读见[工业回归](docs/r10/test-matrix.md#2026-12-26-工业事务与换热)。
+水路、[双流换热](crates/process/src/process/thermal.rs)和[工艺单元](crates/process/src/process/units.rs)共用[管阻与泵压升](crates/process/src/process/hydraulics.rs)。换热与工艺单元分别匹配流道，共用物料和能量转移。每次候选都须[核对守恒](crates/process/src/process/solver.rs)，[三通](crates/process/src/process/splitter.rs)同时平衡三个支路的压力与流量。服务端[核对组身份和输入](crates/server/src/voxel/industrial_runtime/dispatch.rs)，[按现有设备复算守恒](crates/server/src/voxel/industry/flow/audit.rs)后才可使用权威预算。见[工业回归](docs/r10/test-matrix.md#2026-12-26-工业事务与换热)。
 
 - **工业 1–4B** 已支持设备建拆、两点铺管、参数化罐体、泵阀输送、有限正丁烷/正戊烷物性和双流换热。服务端每 200 ms 检查活跃组，按组校验拓扑、库存和能量后提交，稳定组休眠。
 - **工业 5A–5D** 已支持二元稳态设计、塔体建造、接管检查及独立再沸、部分冷凝和单入口双出口液体分流。设计报告与接管检查不驱动运行。新单元默认停用，含塔管组仍暂停，整塔连续分离尚未实现。
-- **R6 生存供电**　用[设备配方](crates/server/assets/recipes/README.md#供电与供水配方)制作发电机、电缆、取水机、净水器和原有罐、管、泵、阀。发电机逐件装入原木、木板或煤矿石。电缆按六面相邻分网，机器不能跨网导电。每轮每台开启的发电机最多供 800 J，受燃料余额限制，无独立电池。先按组结算实际泵功，所需电网供电不足则整组暂停，再按设备 ID 依次为取水机和净水器分配余电。沙盒保留测试动力和工业指令，不运行取净水。
+- **R6 生存供电**　用[设备配方](crates/server/assets/recipes/README.md#供电与供水配方)制作发电机、电缆、取水机、净水器和原有罐、管、泵、阀。发电机逐件装入原木、木板或煤矿石。[电缆按六面相邻分网](crates/process/src/power/topology.rs)，机器不能跨网导电。每轮每台开启的发电机最多供 800 J，受燃料余额限制，无独立电池。先按组结算实际泵功，所需电网供电不足则整组暂停，再按设备 ID 依次为取水机和净水器分配余电。沙盒保留测试动力和工业指令，不运行取净水。
 - **取水与净水**　两类水机都须水平紧邻唯一一台常压罐底层。取水机从可达水源每步最多取 10 升，按实际入罐量每升耗 20 J，不消耗水方块。净水器每步用 0.5 升原水和 300 J 生产 1 份随身饮用水，最多存 64 份。一次领取 1–64 份，缺货或背包空间不足则整批拒绝。保留 H 直饮和 K 应急补给。见[生存供电与供水](STATE_MACHINES.md#生存供电与供水)。
 - **工业存档**　只接受 [v8](crates/server/src/industry_data.rs)（`DNGIND08`）。保留设备身份、控制、物料、内能、燃料余额、成品与[交换账目](crates/server/src/industry_data/ledger.rs)。全体设备的库存与账目必须相符，缺档、混版或不平衡拒载。接线、预算、仪表读数和操作回执不入档。
 - **写实化** 已完成阶段 1 材质校准、阶段 2 光照与反射、阶段 3A/B 微表面与风化细节，并补齐分层远景、水面与日光、近景植被、地表与树冠、工业模型与仪表、角色与持物反馈、昼夜天气与世界音频。几何风格和实体磨损仍待完善。阶段 4 聚焦上列性能与交付验收。

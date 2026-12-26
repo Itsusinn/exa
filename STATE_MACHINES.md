@@ -109,7 +109,7 @@
 | 沙盒物料与热量交换 | [Exchange](crates/server/src/voxel/industry/exchange.rs)区分注水、装料、加减热和排空。核验玩家和目标后在设备与账目副本上试算 | 提交时一起更新设备、账目和修订，清除旧读数。任何一步拒绝均保留原值 |
 | 管路求解 | [端口拓扑](crates/process/src/process/topology.rs)按设备编号分组，组内使用局部索引。[求解器](crates/process/src/process/solver.rs)按水路、热回路或工艺单元选择路径，完成守恒检查后返回结果 | 路径按几何缓存，每步重新读取库存和控制。成员或几何不匹配时拒绝求解。新增设备可能造成并组，由权威服重建拓扑 |
 | 双流换热 | 每次[试步](crates/process/src/process/thermal.rs)重算输送量，按设备索引登记[活跃流道](crates/process/src/process/thermal/exchange.rs)，按设备顺序换热，最后核对守恒 | 最多试算八次，失败后将步长减半。流量按原步长折算，失败试步不写入物料、热量或读数 |
-| 输送、稳态与暂停 | [Runtime](crates/server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | [提交前审计](crates/server/src/voxel/industry/flow/audit.rs)核对成员、安装规格、控制、库存与守恒。失败保留事实。[OperatingState、ControlState、ReadingQuality](crates/model/src/equipment.rs) 分别描述运行、调节和读数质量 |
+| 输送、稳态与暂停 | [调度器](crates/server/src/voxel/industrial_runtime.rs)按组提交，稳态记录输入后休眠。[拓扑刷新](crates/server/src/voxel/industrial_runtime/topology.rs)只给成员与几何不变的组保留令牌。[派发前](crates/server/src/voxel/industrial_runtime/dispatch.rs)复核设备，空服丢弃在途解 | [提交前审计](crates/server/src/voxel/industry/flow/audit.rs)核对成员、安装规格、控制、库存与守恒。失败保留事实。[OperatingState、ControlState、ReadingQuality](crates/model/src/equipment.rs) 分别描述运行、调节和读数质量 |
 | 设备读数 | [Instruments](crates/native-client/src/host/inspection/instruments.rs)按读数质量给出可用测量值、暂停和故障状态 | 零流量是有效读数。缺失时不补零，暂停或未知状态不得沿用旧液位 |
 
 ### 生存供电与供水
@@ -131,7 +131,7 @@
 
 | 阶段 | 结算顺序 | 失效或恢复 |
 | --- | --- | --- |
-| 分网 | [电缆](crates/process/src/power.rs)按六面相邻连通，网号取本组最小电缆 ID。发电机和负载只接邻线，不跨网导电。同网多接点可用，网内按发电机 ID 升序扣款，每台开启机组每步最多 800 J，受余量限制 | 无邻线为断开，同时贴多个独立网为歧义。歧义电源不供电，歧义负载不能取电。无独立电池，未用额度不结转 |
+| 分网 | [电缆](crates/process/src/power/topology.rs)按六面相邻连通，网号取本组最小电缆 ID。发电机和负载只接邻线，不跨网导电。同网多接点可用，[网内预算](crates/process/src/power.rs)按发电机 ID 升序扣款，每台开启机组每步最多 800 J，受余量限制 | 无邻线为断开，同时贴多个独立网为歧义。歧义电源不供电，歧义负载不能取电。无独立电池，未用额度不结转 |
 | 先结算管组 | 已完成组按最小设备 ID 升序，复核组身份、成员和输入事实。[泵功](crates/process/src/process/pump_power.rs)按实际非零流量逐泵核算，按未取整的焦耳数核对总功，逐泵向上取整到毫焦计费 | 任一所需电网断开、歧义、缺电或过载，整组暂停，不部分输送或扣费。无泵功的被动流动不需电。其他组继续用剩余额度 |
 | 再结算水机 | 开启的取水机和净水器混排，按设备 ID 升序共用余电。[接罐](crates/simulation/src/utility.rs)要求水平四邻只接一台常压罐底层。取水依次查正下方、同层四邻、无设备的空气邻格下方，不消耗水方块 | 同层邻区未知、缺罐或多罐不能确定连接。取水需可达水源，净水只取罐内原水。重查当前地形与设备，遮挡或改线后不能沿用旧判断 |
 | 逐机提交 | [取水](crates/server/src/voxel/industrial_runtime/water.rs)每步最多 10 升，按实际入罐量每升 20 J。净水每步精确取 0.5 升、耗 300 J、产 1 份，最多存 64 份。罐流量合计本轮管路和水机净变化 | 满罐、缺水、成品满、供电不足或账目异常只拒绝对应事务。[原子发布](crates/server/src/voxel/industry/power.rs)成功才扣预算，同时更新库存、燃料和交换账目。后续调度重新判断 |
