@@ -30,6 +30,7 @@ impl Driver {
             let text = match key {
                 Key::B => "b",
                 Key::C => "c",
+                Key::T => "t",
                 Key::E => "e",
                 Key::Slash => "/",
                 _ => "",
@@ -147,6 +148,30 @@ fn tab_blocks_the_same_batch_and_only_real_edges_change_pages() {
     d.batch();
     d.click();
     assert_eq!(d.controls.game.capture(), Capture::Captured);
+}
+
+#[test]
+fn tabs_switch_with_pointer_and_keyboard_without_world_input() {
+    let mut d = Driver::new(&["--demo"]);
+    d.click();
+    d.tap(Key::Tab);
+    d.choose("状态  B");
+    assert_eq!(d.panel(), Panel::Body);
+    d.choose("任务  T");
+    assert_eq!(d.panel(), Panel::Tasks);
+    let output = d.layout();
+    assert!(label(&output, "离线漫游仅供探索").is_some());
+    d.finish(output);
+    d.tap(Key::B);
+    assert_eq!(d.panel(), Panel::Body);
+    d.tap(Key::T);
+    assert_eq!(d.panel(), Panel::Tasks);
+    d.tap(Key::T);
+    assert_eq!(d.panel(), Panel::Inventory);
+    d.tap(Key::T);
+    d.tap(Key::Tab);
+    assert_eq!(d.panel(), Panel::None);
+    assert_eq!(d.controls.game.capture(), Capture::Free);
 }
 
 #[test]

@@ -365,23 +365,6 @@ fn parse_modifiers(value: &Value) -> Modifiers {
 
 fn parse_key(value: &str) -> Result<Key, String> {
     let key = match value.to_ascii_lowercase().as_str() {
-        "w" => Key::W,
-        "a" => Key::A,
-        "s" => Key::S,
-        "d" => Key::D,
-        "f" => Key::F,
-        "g" => Key::G,
-        "e" => Key::E,
-        "r" => Key::R,
-        "p" => Key::P,
-        "b" => Key::B,
-        "j" => Key::J,
-        "u" => Key::U,
-        "h" => Key::H,
-        "k" => Key::K,
-        "z" => Key::Z,
-        "v" => Key::V,
-        "c" => Key::C,
         "space" => Key::Space,
         "slash" | "/" => Key::Slash,
         "escape" | "esc" => Key::Escape,
@@ -401,7 +384,8 @@ fn parse_key(value: &str) -> Result<Key, String> {
         digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => {
             Key::Digit(digit.parse().unwrap())
         }
-        other => return Err(format!("unknown key {other}")),
+        other => Key::bind_key(&other.to_ascii_uppercase())
+            .ok_or_else(|| format!("unknown key {other}"))?,
     };
     Ok(key)
 }
@@ -577,6 +561,14 @@ mod tests {
     #[test]
     fn parse_keys_edges_and_text_without_leaking() {
         assert_eq!(parse_key("W").expect("w"), Key::W);
+        assert_eq!(parse_key("t").expect("tasks"), Key::T);
+        for letter in 'a'..='z' {
+            let name = letter.to_string();
+            assert_eq!(
+                parse_key(&name).unwrap().bind_name().unwrap(),
+                name.to_ascii_uppercase()
+            );
+        }
         assert_eq!(
             parse_key("arrowleft").expect("left"),
             Key::Arrow(Direction::Left)

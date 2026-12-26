@@ -229,6 +229,12 @@ fn offers(model: &Model, panel: &Quote, choices: &mut Choices) -> String {
     text
 }
 
+/// Reuse the character's published tracking page without requesting or changing pages.
+pub fn tracking_summary(frame: &Frame<'_>) -> Option<String> {
+    owner(frame)?;
+    Some(summary(frame.world.online()?.private()?))
+}
+
 fn summary(view: &PrivateSnapshot) -> String {
     let mut tracking = format!(
         "委托追踪  ·  共 {} 项    河谷声望 {}    道路声望 {}",

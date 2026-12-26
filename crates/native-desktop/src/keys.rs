@@ -7,12 +7,21 @@ use winit::{
     },
 };
 
-fn physical(key: PhysicalKey) -> Key {
+pub(crate) fn physical(key: PhysicalKey) -> Key {
     use Code::*;
     match key {
         PhysicalKey::Unidentified(NativeKeyCode::Windows(scan)) => Key::Other(scan | 0x8000),
         PhysicalKey::Unidentified(_) => Key::Other(u16::MAX),
         PhysicalKey::Code(code) => match code {
+            KeyI => Key::I,
+            KeyL => Key::L,
+            KeyM => Key::M,
+            KeyN => Key::N,
+            KeyO => Key::O,
+            KeyQ => Key::Q,
+            KeyT => Key::T,
+            KeyX => Key::X,
+            KeyY => Key::Y,
             KeyW => Key::W,
             KeyA => Key::A,
             KeyS => Key::S,
@@ -74,6 +83,15 @@ fn logical(key: &Logical, position: Key) -> Key {
             _ => Key::Other(0),
         },
         Logical::Character(ch) if ch.len() == 1 => match ch.as_bytes()[0].to_ascii_lowercase() {
+            b'i' => Key::I,
+            b'l' => Key::L,
+            b'm' => Key::M,
+            b'n' => Key::N,
+            b'o' => Key::O,
+            b'q' => Key::Q,
+            b't' => Key::T,
+            b'x' => Key::X,
+            b'y' => Key::Y,
             b'w' => Key::W,
             b'a' => Key::A,
             b's' => Key::S,

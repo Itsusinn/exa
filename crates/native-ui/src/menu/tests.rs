@@ -198,6 +198,86 @@ fn keys(key: Key) -> Vec<Event> {
 }
 
 #[test]
+fn binding_capture_handles_conflicts_cancel_focus_and_restore() {
+    let mut d = Driver::new();
+    let _ = d.controller.start(&d.menu.startup, Mode::Demo).unwrap();
+    d.idle();
+    let _ = d.controller.set_ui(d.menu.pause().unwrap());
+    d.idle();
+    d.open("按键绑定");
+    d.open("前进");
+    assert_eq!(d.key(Key::S), None);
+    assert!(d.menu.binding_notice.contains("后退"));
+    assert_eq!(d.key(Key::Escape), None);
+    assert_eq!(d.menu.panel(), Panel::Bindings);
+    d.open("前进");
+    let Some(Action::Settings(updated)) = d.key(Key::Q) else {
+        panic!("missing settings change")
+    };
+    assert_eq!(updated.bindings.key(input::Key::W), input::Key::Q);
+    d.open("后退");
+    d.focused = false;
+    d.idle();
+    d.focused = true;
+    d.idle();
+    assert_eq!(d.key(Key::X), None);
+    assert_eq!(d.menu.settings, updated);
+    assert_eq!(d.key(Key::PageDown), None);
+    d.idle();
+    assert!(d.menu.navigation.offset > 0.);
+    let Some(Action::Settings(defaults)) = d.click("恢复默认按键") else {
+        panic!("missing reset")
+    };
+    assert_eq!(defaults.bindings, input::Bindings::default());
+    assert_eq!(d.key(Key::Escape), None);
+    assert_eq!(d.menu.panel(), Panel::Pause);
+    d.idle();
+    assert_eq!(d.menu.focused_label(), Some("按键绑定"));
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "Requires Vulkan and a fresh EXA_HOST_TEST_DIR"]
+fn binding_pixels() -> anyhow::Result<()> {
+    let mut probe = pollster::block_on(crate::painter::Probe::isolated("bindings"))?;
+    let mut d = Driver::new();
+    let _ = d.controller.start(&d.menu.startup, Mode::Demo)?;
+    d.idle();
+    let _ = d.controller.set_ui(d.menu.pause().unwrap());
+    d.idle();
+    d.open("按键绑定");
+    d.open("前进");
+    assert_eq!(d.key(Key::S), None);
+    let ctx = Context::default();
+    theme::style(&ctx);
+    theme::fonts::install_for_test(&ctx)?;
+    for (size, scale, name) in [([1280, 800], 1.0, "conflict"), ([430, 370], 1.25, "narrow")] {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(size[0] as f32, size[1] as f32) / scale,
+            )),
+            focused: true,
+            time: Some(d.time + 0.5),
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&raw.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut output = d.menu.run(&ctx, raw, &d.controller.frame());
+        probe.capture(
+            &ctx,
+            &mut output.full,
+            name,
+            size,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_font_diagnostic() {
     let mut d = Driver::with_fonts(false);
     let error = theme::fonts::install(&d.ctx, &d.menu.startup.paths.settings).unwrap_err();

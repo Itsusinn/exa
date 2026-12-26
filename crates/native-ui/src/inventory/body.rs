@@ -124,15 +124,19 @@ impl Pass<'_> {
         }
         ui.separator();
         let treatment = if let Some(d) = n.dressing {
-            ui.label(format!(
-                "正在包扎{}    还需 {:.1} 秒",
-                name(d.part),
-                f32::from(d.remaining) / TICKS_PER_SECOND as f32
-            ));
-            ui.add(
-                ProgressBar::new(1. - f32::from(d.remaining) / f32::from(DRESSING_TICKS))
-                    .fill(GOOD),
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!(
+                    "正在包扎{}    还需 {:.1} 秒",
+                    name(d.part),
+                    f32::from(d.remaining) / TICKS_PER_SECOND as f32
+                ));
+                ui.add(
+                    ProgressBar::new(1. - f32::from(d.remaining) / f32::from(DRESSING_TICKS))
+                        .desired_width(110.)
+                        .desired_height(8.)
+                        .fill(GOOD),
+                );
+            });
             "取消包扎  Enter".into()
         } else {
             if let Some(slot) = body.first_bandage {
@@ -213,10 +217,13 @@ impl Pass<'_> {
                 if n.claim_in > 0 {
                     ui.colored_label(
                         MUTED,
-                        format!("出生区 K 应急补给还需 {}", vitals::duration(n.claim_in)),
+                        self.bindings.hint(&format!(
+                            "出生区 K 应急补给还需 {}",
+                            vitals::duration(n.claim_in)
+                        )),
                     );
                 } else if !n.near_spawn {
-                    ui.colored_label(MUTED, "K 应急补给仅限出生区。");
+                    ui.colored_label(MUTED, self.bindings.hint("K 应急补给仅限出生区。"));
                 }
             });
         }

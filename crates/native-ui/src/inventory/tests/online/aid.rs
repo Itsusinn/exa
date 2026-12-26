@@ -128,7 +128,9 @@ fn group<const N: usize>(d: &mut Driver, prefixes: [&str; N]) -> [Rect; N] {
     });
     d.apply(out);
     assert!(!duplicates.contains(&true), "Duplicate care label");
-    std::array::from_fn(|i| boxes[i].unwrap_or_else(|| panic!("Missing care label at index {i}")))
+    std::array::from_fn(|i| {
+        boxes[i].unwrap_or_else(|| panic!("Missing care label at index {i}: {:?}", prefixes[i]))
+    })
 }
 
 #[track_caller]
@@ -191,7 +193,7 @@ fn route(mut d: Driver) {
     assert_eq!(bag[8].as_ref().unwrap().quantity, 2);
     encounter(&mut d);
     d.key(Key::Tab);
-    click(&mut d, "身体  B");
+    click(&mut d, "状态  B");
     assert_eq!(d.panel, Panel::Body);
     visible(&mut d, "身体状况");
     visible(&mut d, "绷带 ×2");

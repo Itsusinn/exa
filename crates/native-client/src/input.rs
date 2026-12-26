@@ -13,8 +13,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+mod bindings;
 #[path = "input/shortcuts.rs"]
 mod shortcuts;
+pub use bindings::{Binding, Bindings, ACTIONS};
 pub use shortcuts::*;
 #[cfg(test)]
 #[path = "input/tests.rs"]
@@ -177,6 +179,7 @@ pub struct Input {
     ticket: u64,
     view: View,
     sensitivity: f64,
+    bindings: Bindings,
     slot: u8,
     wheel: f64,
     // Track physical keys and movement permission at press time. UI transitions cannot turn earlier presses into movement.
@@ -195,12 +198,26 @@ impl Input {
             ticket: 0,
             view: View::default(),
             sensitivity: 1.0,
+            bindings: Bindings::default(),
             slot: 0,
             wheel: 0.0,
             keys: HashMap::new(),
             buttons: HashSet::new(),
             attack: false,
             pickup: false,
+        }
+    }
+
+    pub fn bindings(&self) -> Bindings {
+        self.bindings
+    }
+
+    pub fn set_bindings(&mut self, bindings: Bindings) {
+        if self.bindings != bindings {
+            self.keys.clear();
+            self.attack = false;
+            self.pickup = false;
+            self.bindings = bindings;
         }
     }
 
@@ -391,7 +408,7 @@ impl Input {
         if self.capture == Capture::Captured {
             use Direction::*;
             use Key::*;
-            let down = |key| self.keys.get(&key) == Some(&true);
+            let down = |key| self.keys.get(&self.bindings.key(key)) == Some(&true);
             let held = |a, b| down(a) || down(b);
             let axis =
                 |positive: bool, negative: bool| (i8::from(positive) - i8::from(negative)) as f32;

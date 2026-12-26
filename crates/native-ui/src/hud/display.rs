@@ -193,7 +193,13 @@ impl Pass<'_, '_> {
             .into_iter()
             .enumerate()
             {
-                reading(ui, row(guide, i, 3), text, color, 16.);
+                reading(
+                    ui,
+                    row(guide, i, 3),
+                    &self.view.settings.bindings.hint(text),
+                    color,
+                    16.,
+                );
             }
         }
     }
@@ -246,7 +252,10 @@ impl Pass<'_, '_> {
         let hint = if self.frame.seat_pending {
             "等待服务器确认座位…".into()
         } else if captured {
-            readings::interaction(self.frame, &self.view)
+            self.view
+                .settings
+                .bindings
+                .hint(&readings::interaction(self.frame, &self.view))
         } else if self.view.capture != Capture::Free {
             String::new()
         } else {
@@ -337,15 +346,15 @@ impl Pass<'_, '_> {
                     && n.claim_in == 0
                     && alerts.is_empty()
                 {
-                    hp.push_str("    K 领食水与绷带");
+                    hp.push_str(&self.view.settings.bindings.hint("    K 领食水与绷带"));
                 } else if !self.hud.goals.daylight.seek_shelter(n)
                     && (self.hud.goals.folded || !self.hud.goals.complete)
                 {
-                    hp.push_str("    Z 短休");
+                    hp.push_str(&self.view.settings.bindings.hint("    Z 短休"));
                 }
             }
             if let Some(rest) = self.rest(n) {
-                status.push((rest, PAPER));
+                status.push((self.view.settings.bindings.hint(&rest), PAPER));
             }
             if n.thermal.cold != exa_protocol::Cold::Normal || n.thermal.change != 0 {
                 status.push((readings::thermal(n), PAPER));
@@ -395,7 +404,10 @@ impl Pass<'_, '_> {
         {
             self.hud.pit_until.get_or_insert(self.now + 8.);
             status.push((
-                "困在坑里？选方块，Space 跳起后右键垫脚，或挖台阶".into(),
+                self.view
+                    .settings
+                    .bindings
+                    .hint("困在坑里？选方块，Space 跳起后右键垫脚，或挖台阶"),
                 ACCENT,
             ));
         }
@@ -467,9 +479,9 @@ impl Pass<'_, '_> {
                     "WASD 移动 → 左键采木 → Tab 背包 → C 制板 → 石刀"
                 };
                 let (state, action) = self.survival_plan(n);
-                lines.push((steps.into(), GOOD));
+                lines.push((self.view.settings.bindings.hint(steps), GOOD));
                 lines.push((state, PAPER));
-                lines.push((action.into(), ACCENT));
+                lines.push((self.view.settings.bindings.hint(action), ACCENT));
             }
             return lines;
         }

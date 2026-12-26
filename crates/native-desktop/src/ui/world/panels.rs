@@ -265,7 +265,7 @@ impl Status {
                 .run_with_background(&self.context, raw, frame, background, |ui| {
                     if let Some(body) = hud.show(ui) {
                         if let Some(page) = &mut items {
-                            page.show(ui, body);
+                            page.show(ui, body, &hud);
                         } else if let Some(page) = &mut craft {
                             page.show(ui, body);
                         } else if let Some(page) = &mut frontier {

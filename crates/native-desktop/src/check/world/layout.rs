@@ -25,7 +25,7 @@ impl Target {
             Self::Single => "单人游戏",
             Self::Survival => "生存世界",
             Self::View => "视角",
-            Self::Body => "身体  B",
+            Self::Body => "状态  B",
             Self::Bag => "返回背包  B",
             Self::Craft => "随身制作  C",
             Self::Back => "返回背包",

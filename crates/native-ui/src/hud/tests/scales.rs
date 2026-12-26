@@ -328,12 +328,12 @@ fn check(d: &mut Driver, clock: WorldClock) {
         instance: None,
     });
     for (panel, step) in [
-        (Panel::Inventory, "B 身体 → 包扎"),
+        (Panel::Inventory, "B 状态 → 包扎"),
         (Panel::Body, "选伤处按 Enter 包扎"),
         (Panel::Craft, "C 返回背包 → B"),
-        (Panel::RequestingChest, "到身体页包扎"),
-        (Panel::Chest, "到身体页包扎"),
-        (Panel::Inspection, "到身体页包扎"),
+        (Panel::RequestingChest, "到状态页包扎"),
+        (Panel::Chest, "到状态页包扎"),
+        (Panel::Inspection, "到状态页包扎"),
     ] {
         d.panel = panel;
         let _ = d.layout(vec![], None, |out| {

@@ -6,6 +6,32 @@ use std::{
     time::SystemTime,
 };
 
+#[test]
+fn key_bindings_round_trip_and_collisions_do_not_break_preferences() {
+    use crate::input::{Bindings, Key, ACTIONS};
+    let source = "[bindings]\nforward=\"Q\"\nunknown=1\n[input]\nsensitivity=1.25\n";
+    let doc = config::Document::parse(source).unwrap();
+    let mut values = doc.settings().unwrap();
+    assert_eq!(values.bindings.key(Key::W), Key::Q);
+    assert!(values.bindings.assign(ACTIONS[1], Key::Q).is_err());
+    values.bindings.assign(ACTIONS[1], Key::W).unwrap();
+    let saved = doc.encode(&values);
+    assert!(saved.contains("unknown=1"));
+    assert_eq!(
+        config::Document::parse(&saved).unwrap().settings().unwrap(),
+        values
+    );
+    for bad in ["S", "Escape"] {
+        let broken = source.replace("Q", bad);
+        let restored = config::Document::parse(&broken)
+            .unwrap()
+            .settings()
+            .unwrap();
+        assert_eq!(restored.bindings, Bindings::default());
+        assert_eq!(restored.sensitivity(), values.sensitivity());
+    }
+}
+
 fn root() -> PathBuf {
     static ID: AtomicU64 = AtomicU64::new(0);
     let base = option_env!("CARGO_MANIFEST_DIR").map_or_else(

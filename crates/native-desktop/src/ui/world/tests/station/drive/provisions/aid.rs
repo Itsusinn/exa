@@ -100,7 +100,7 @@ fn bleeding(r: &Run, id: Option<u64>) -> Result<()> {
 fn treatment(r: &mut Run) -> Result<()> {
     let mut expected = r.c.game.frame().world.inventory.slots.clone();
     r.tap(Key::Tab)?;
-    click(r, "身体  B")?;
+    click(r, "状态  B")?;
     ensure!(r.c.ui.world.ui.panel == Panel::Body);
     let view = r.frame()?;
     ensure!(

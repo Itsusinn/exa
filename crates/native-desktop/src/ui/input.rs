@@ -68,14 +68,22 @@ impl Input {
                 event: key,
                 is_synthetic: false,
                 ..
-            } => self.key(
-                &key.logical_key,
-                key.text.as_deref(),
-                key.state.is_pressed(),
-                key.repeat,
-                editing,
-                platform,
-            ),
+            } => {
+                let start = self.events.len();
+                self.key(
+                    &key.logical_key,
+                    key.text.as_deref(),
+                    key.state.is_pressed(),
+                    key.repeat,
+                    editing,
+                    platform,
+                );
+                if let Some(Event::Key { physical_key, .. }) = self.events.get_mut(start) {
+                    *physical_key = crate::keys::physical(key.physical_key)
+                        .bind_name()
+                        .and_then(Key::from_name);
+                }
+            }
             WindowEvent::Ime(ime) if editing => {
                 if let Some(event) = self.composition.ime(ime) {
                     self.events.push(Event::Ime(event));

@@ -46,7 +46,7 @@ impl Pass<'_, '_> {
             .any(|s| s.item_id == BANDAGE && s.quantity > 0)
         {
             if !self.view.provision_pending && n.near_spawn && n.claim_in == 0 {
-                "身体页领补给"
+                "状态页领补给"
             } else {
                 "寻找绷带"
             }
@@ -55,10 +55,10 @@ impl Pass<'_, '_> {
         } else {
             match self.view.panel {
                 Panel::Body => "选伤处按 Enter 包扎",
-                Panel::Inventory => "B 身体 → 包扎",
+                Panel::Tasks | Panel::Inventory => "B 状态 → 包扎",
                 Panel::Craft => "C 返回背包 → B",
-                Panel::None => "Tab → 身体 B",
-                _ => "到身体页包扎",
+                Panel::None => "Tab → 状态 B",
+                _ => "到状态页包扎",
             }
         };
         format!("流血 · {step}")
@@ -72,7 +72,7 @@ impl Pass<'_, '_> {
         } else if self.controlling() {
             "站稳按 Z 短休"
         } else {
-            "身体页短休"
+            "状态页短休"
         }
     }
 
@@ -155,7 +155,7 @@ impl Pass<'_, '_> {
         let hp = self.frame.world.hp;
         let hurt = self.now < self.hud.feedback.hurt_until;
         let mut rows = Vec::with_capacity(2);
-        let mut push = |text, color| {
+        let mut push = |text: String, color| {
             if rows.len() < 2 {
                 rows.push(Alert { text, color });
             }
@@ -215,7 +215,7 @@ impl Pass<'_, '_> {
         let supply = || {
             let water = n.water <= n.food;
             let state = if water { "水分" } else { "饱食" };
-            let action = self.supply_step(n, water);
+            let action = self.view.settings.bindings.hint(self.supply_step(n, water));
             let (stage, color) = vitals::supply(lowest);
             (format!("{state}{stage} · {action}"), color)
         };
@@ -234,7 +234,13 @@ impl Pass<'_, '_> {
         }
         let can_treat = injured && n.rest.is_none() && vitals::healing(n).is_none();
         if can_treat {
-            push(format!("伤势 · {}", self.rest_step(n)), ACCENT);
+            push(
+                format!(
+                    "伤势 · {}",
+                    self.view.settings.bindings.hint(self.rest_step(n))
+                ),
+                ACCENT,
+            );
         } else if !bleeding && !injured && hurt {
             push("受伤".into(), DANGER);
         }
@@ -248,7 +254,13 @@ impl Pass<'_, '_> {
         }
         if n.fatigue >= 5500 && n.rest.is_none() && !bleeding && !can_treat {
             let (stage, color) = vitals::fatigue(n.fatigue);
-            push(format!("{stage} · {}", self.rest_step(n)), color);
+            push(
+                format!(
+                    "{stage} · {}",
+                    self.view.settings.bindings.hint(self.rest_step(n))
+                ),
+                color,
+            );
         }
         rows
     }

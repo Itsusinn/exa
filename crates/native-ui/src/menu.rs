@@ -8,6 +8,7 @@ use exa_native_client::{
     Flow, Frame,
 };
 
+mod bindings;
 mod layout;
 mod navigation;
 mod preferences;
@@ -74,6 +75,8 @@ pub struct Menu {
     page: Panel,
     flow: Flow,
     navigation: Navigation,
+    listening: Option<exa_native_client::input::Binding>,
+    binding_notice: String,
     feedback: String,
     save_error: Option<String>,
     cancelled: bool,
@@ -96,6 +99,8 @@ impl Menu {
             page: Panel::Home,
             flow: Flow::Home,
             navigation: Navigation::default(),
+            listening: None,
+            binding_notice: String::new(),
             feedback: String::new(),
             save_error: None,
             cancelled: false,
@@ -177,6 +182,7 @@ impl Menu {
 
     fn change(&mut self, page: Panel) {
         if self.page != page {
+            self.cancel_binding();
             self.page = page;
             self.navigation.enter(page);
             self.opened = None;
@@ -216,6 +222,13 @@ impl Menu {
         if !focused || previous && !visible {
             raw.events.clear();
         }
+        let before = self.settings.clone();
+        if !focused {
+            self.cancel_binding();
+        }
+        if let Some(binding) = self.listening {
+            self.capture_binding(binding, &mut raw);
+        }
         let mut click = None;
         if visible
             && self.navigation.keys(ctx, &mut raw)
@@ -224,7 +237,6 @@ impl Menu {
         {
             click = Some(Click::Back);
         }
-        let before = self.settings.clone();
         let full = ctx.run_ui(raw, |ui| {
             background(ui.ctx());
             if visible {
@@ -284,6 +296,7 @@ impl Menu {
                 return Some(Action::Start(startup));
             }
             Click::Back => match self.page {
+                Panel::Bindings => self.change(Panel::Pause),
                 Panel::Pause => self.change(Panel::None),
                 Panel::Busy if self.flow == Flow::Entering => {
                     return self.activate(Click::Disconnect)

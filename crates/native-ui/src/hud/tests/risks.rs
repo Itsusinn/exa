@@ -37,7 +37,7 @@ fn fatigue_warns_before_each_melee_penalty_and_stays_quiet_while_resting() {
         if state.is_empty() {
             assert!(warnings.is_empty());
         } else {
-            assert_eq!(warnings, [format!("{state} · 身体页短休")]);
+            assert_eq!(warnings, [format!("{state} · 状态页短休")]);
         }
     }
     d.needs().rest = Some(RestView {
@@ -132,7 +132,7 @@ fn thermal_and_injury_advice_respects_every_recovery_gate() {
     n.food = 6001;
     assert_eq!(vitals::healing(n), None);
     assert_eq!(vitals::injury(n), "1 处伤 · 最重 12/100");
-    assert_eq!(d.alerts(), ["饱食偏低 · 寻找食物", "伤势 · 身体页短休"]);
+    assert_eq!(d.alerts(), ["饱食偏低 · 寻找食物", "伤势 · 状态页短休"]);
     let n = d.needs();
     n.food = 6000;
     n.water = 6000;
@@ -150,7 +150,7 @@ fn thermal_and_injury_advice_respects_every_recovery_gate() {
         instance: None,
         quantity: 1,
     });
-    assert_eq!(d.alerts()[0], "流血 · Tab → 身体 B");
+    assert_eq!(d.alerts()[0], "流血 · Tab → 状态 B");
     d.needs().dressing = Some(DressingView {
         action_id: 9,
         part: BodyPart::Torso,

@@ -28,6 +28,8 @@ impl Menu {
         let hints = match self.page {
             Panel::Home => "↑ ↓ 选择     Enter 确认",
             Panel::Pause => "↑ ↓ 选择    Enter 确认    Esc 继续",
+            Panel::Bindings if self.listening.is_some() => "按下新键    Esc 取消",
+            Panel::Bindings => "↑ ↓ 选择    Enter 改键    Esc 返回",
             Panel::Settings if width >= 290. => "← → 调整    PgUp / PgDn 翻页    Esc 返回",
             Panel::Busy => "",
             _ => "Tab 切换     Esc 返回",
@@ -60,8 +62,8 @@ impl Menu {
             ui.set_width((ui.available_width() - 12.).max(1.));
             let height = match self.page {
                 Panel::Home => 334.,
-                Panel::Pause if frame.demo => 370.,
-                Panel::Pause => 316.,
+                Panel::Pause if frame.demo => 420.,
+                Panel::Pause => 366.,
                 Panel::Busy => 180.,
                 Panel::SinglePlayer | Panel::Multiplayer => 410.,
                 _ => column.height(),
@@ -84,6 +86,7 @@ impl Menu {
             Panel::SinglePlayer => "单人游戏",
             Panel::Multiplayer => "多人游戏",
             Panel::Settings => "设置",
+            Panel::Bindings => "按键绑定",
             Panel::Busy if self.flow == Flow::Stopping => "正在离开世界",
             Panel::Busy => "正在进入世界",
             _ => return None,
@@ -135,6 +138,7 @@ impl Menu {
                     button!("继续游戏", Primary, Click::Back);
                 }
                 button!("设置", Normal, Click::Open(Panel::Settings));
+                button!("按键绑定", Normal, Click::Open(Panel::Bindings));
                 button!("返回主菜单", Normal, Click::Disconnect);
                 if frame.demo {
                     note(
@@ -166,8 +170,18 @@ impl Menu {
                 button!("连接服务器", Primary, Click::Start(Mode::Multiplayer));
                 button!("返回", Quiet, Click::Back);
             }
-            Panel::Settings => {
-                nav.preferences(ui, &mut self.settings);
+            Panel::Settings | Panel::Bindings => {
+                if self.page == Panel::Bindings {
+                    super::bindings::rows(
+                        ui,
+                        nav,
+                        &mut self.settings.bindings,
+                        &mut self.listening,
+                        &mut self.binding_notice,
+                    );
+                } else {
+                    nav.preferences(ui, &mut self.settings);
+                }
                 if let Some(error) = &self.save_error {
                     note(ui, error, DANGER);
                     button!("重试保存", Normal, Click::Retry);

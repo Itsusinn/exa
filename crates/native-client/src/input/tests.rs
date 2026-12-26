@@ -73,6 +73,47 @@ fn playing() -> Input {
     input
 }
 
+#[test]
+fn custom_keys_move_and_act_only_in_the_world() {
+    use Key::*;
+    let mut input = playing();
+    let mut bindings = Bindings::default();
+    for (old, next) in [(W, Q), (F, X), (E, T), (Space, W)] {
+        let action = ACTIONS.into_iter().find(|a| a.default == old).unwrap();
+        bindings.assign(action, next).unwrap();
+    }
+    assert_eq!(
+        bindings.hint("WASD · E 查看设备 · F 近战，Space 跳跃"),
+        "QASD · T 查看设备 · X 近战，W 跳跃"
+    );
+    input.set_bindings(bindings);
+    assert_eq!(tap(&mut input, E), None);
+    assert_eq!(tap(&mut input, T), Some(Command::Interact));
+    assert_eq!(tap(&mut input, F), None);
+    neutral(&mut input);
+    let _ = press(&mut input, Q);
+    let _ = press(&mut input, W);
+    let _ = press(&mut input, X);
+    let step = input.take_frame().unwrap();
+    assert!(step.attack && step.jump && step.forward == 1.);
+    assert!(!input.take_frame().unwrap().attack);
+    input.set_bindings(Bindings::default());
+    neutral(&mut input);
+    let mut ctx = context();
+    ctx.panel = Panel::Inventory;
+    let _ = input.sync(ctx);
+    input.set_bindings(bindings);
+    assert_eq!(tap(&mut input, T), Some(Command::Open(Panel::Tasks)));
+    ctx.panel = Panel::Journal;
+    ctx.focus = Focus::Chat;
+    let _ = input.sync(ctx);
+    assert_eq!(tap(&mut input, T), None);
+    assert_eq!(
+        input.event(Event::Text("t"), false).command,
+        Some(Command::Text("t"))
+    );
+}
+
 fn neutral(input: &mut Input) {
     let View { yaw, pitch } = input.view();
     assert_eq!(
@@ -422,7 +463,8 @@ fn inventory_navigation_selection_body_craft_and_chat_are_exclusive() {
     ctx.panel = Panel::Body;
     ctx.focus = Focus::Control;
     let _ = input.sync(ctx);
-    assert_eq!(tap(&mut input, C), None);
+    assert_eq!(tap(&mut input, C), Some(Open(Panel::Craft)));
+    assert_eq!(tap(&mut input, T), Some(Open(Panel::Tasks)));
     assert_eq!(tap(&mut input, Arrow(Down)), Some(Navigate(Down)));
     assert_eq!(tap(&mut input, NumpadEnter), Some(Treat));
     assert_eq!(tap(&mut input, B), Some(Open(Panel::Inventory)));

@@ -22,6 +22,12 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 玩家操作见 [README](README.md)，构建、测试与协作约定见 [AGENTS.md](AGENTS.md)。历次实现细节和测试日志可查 [精简前的计划](https://github.com/Itsusinn/exa/blob/0d52dae735977d994f4d7b26c5d1539a49a37fa2/PLAN.md)。
 
+### 角色面板和按键绑定
+
+Tab 打开[角色面板](crates/native-ui/src/inventory/grid/board.rs)，默认保留背包。状态页显示生命、生存读数、六处伤势和护理操作。[任务页](crates/native-ui/src/hud/goals.rs)复用 F1 的教学进度与时段建议，读取本人的当前委托页，收起 F1 后仍可回顾。Linux 虚拟输入覆盖切页和失焦，Vulkan 回读检查了宽窄窗口的状态、任务、真实包扎进度与取消按钮。另在隔离 Xvfb 窗口进入单人生存新档，使用虚拟输入和 Vulkan 软件渲染核对 1280×800 的背包、任务、状态和 Esc 菜单，关闭后确认已停服并返回首页。
+
+Esc 菜单的[按键绑定](crates/native-ui/src/menu/bindings.rs)复用本机设置的保存与重试流程。17 项[世界操作](crates/native-client/src/input/bindings.rs)支持字母键和空格，面板快捷键和文字输入独立。[桌面测试](crates/native-desktop/src/ui/tests.rs)验证修改后立即应用和重启读回，另有按键冲突、失焦取消与恢复默认测试。尚未在 Windows 和实体键盘上验收。
+
 ### 开局引导与交互反馈（2026-12-26）
 
 生存模式的 [F1 开局目标](crates/native-ui/src/hud/goals.rs)依次引导移动、采木、打开背包、制板和制刀。随身材料允许跳步，持有石刀或收到对应制刀动作的成功完工回执后自动收起。临时进度按会话和角色世代隔离，仅将教学完成标记写入[本机设置](crates/native-client/src/settings/storage.rs)。[单人回环](crates/native-desktop/src/ui/world/tests/station/drive/practice.rs)验证自然采集、制刀、收纳和重开，Vulkan 回读另用持刀夹具检查 F1 回顾和窄屏布局。

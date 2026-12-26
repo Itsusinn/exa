@@ -95,6 +95,8 @@ impl<'a> Document<'a> {
         s.set_fov(number("video", "fov", s.fov)?)?;
         s.set_world_volume(number("audio", "world_volume", s.world_volume)?)?;
         s.set_sensitivity(number("input", "sensitivity", s.sensitivity)?)?;
+        s.bindings =
+            crate::input::Bindings::load(|id| self.get("bindings", id)).unwrap_or_default();
         let active = self.quality("video");
         let preset = match self.get("video", "quality") {
             Some("\"low\"") => Preset::Low,
@@ -165,6 +167,10 @@ impl<'a> Document<'a> {
             ("audio", "world_volume", format!("{:?}", s.world_volume)),
             ("audio", "world_muted", s.world_muted.to_string()),
         ];
+        for action in crate::input::ACTIONS {
+            let key = s.bindings.key(action.default).bind_name().unwrap();
+            fields.push(("bindings", action.id, format!("{key:?}")));
+        }
         let mut quality = |section, q: Quality| {
             let aa = ["off", "fxaa", "msaa2", "msaa4", "taa"][q.antialiasing as usize];
             fields.push((section, "antialiasing", format!("{aa:?}")));

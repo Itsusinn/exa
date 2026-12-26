@@ -31,6 +31,7 @@ impl Controller {
         };
         let mut input = Input::new(mode);
         input.set_sensitivity(settings.values.sensitivity());
+        input.set_bindings(settings.values.bindings);
         let mut game = Self {
             host,
             input,
@@ -49,8 +50,13 @@ impl Controller {
         Ok((game, settings))
     }
 
+    pub fn bindings(&self) -> input::Bindings {
+        self.input.bindings()
+    }
+
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.input.set_sensitivity(settings.sensitivity());
+        self.input.set_bindings(settings.bindings);
         self.fov = settings.fov() as f32;
     }
 

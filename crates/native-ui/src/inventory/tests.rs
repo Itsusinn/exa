@@ -129,7 +129,7 @@ impl Driver {
                 ui.painter().rect_filled(ui.max_rect(), 0, theme::SURFACE);
                 if let Some(mut area) = hud.show(ui) {
                     area.min.y = area.min.y.max(76.);
-                    pass.show(ui, area);
+                    pass.show(ui, area, &hud);
                 }
                 if repeat_layout && ui.ctx().current_pass_index() == 0 {
                     ui.ctx().request_discard("Check repeated layout");
@@ -254,9 +254,14 @@ fn demo_is_read_only_journal_close_and_no_click_through() {
             .count(),
         36
     );
-    for p in [Panel::Body, Panel::Craft] {
-        let disabled = d.click(Control::Page(p), PointerButton::Primary);
-        assert!(disabled.ui.is_none() && disabled.request.is_none() && disabled.cue.is_none());
+    let disabled = d.click(Control::Page(Panel::Craft), PointerButton::Primary);
+    assert!(disabled.ui.is_none() && disabled.request.is_none() && disabled.cue.is_none());
+    for page in [Panel::Body, Panel::Tasks, Panel::Inventory] {
+        let navigation = d.click(Control::Page(page), PointerButton::Primary);
+        assert_eq!(navigation.ui.unwrap().panel, page);
+        assert!(navigation.request.is_none());
+        d.apply(navigation);
+        d.idle();
     }
     let journal = d.click(Control::Page(Panel::Journal), PointerButton::Primary);
     assert_eq!(journal.ui.unwrap().panel, Panel::Journal);

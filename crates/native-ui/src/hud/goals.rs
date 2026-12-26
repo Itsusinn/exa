@@ -117,6 +117,105 @@ impl Goals {
 }
 
 impl Pass<'_, '_> {
+    /// Draw the same live checklist whether the compact HUD is folded or expanded.
+    pub(crate) fn tasks(&self, ui: &mut Ui) {
+        use crate::theme::MUTED;
+        if !utility::eligible(self.frame) {
+            ui.heading("任务");
+            ui.colored_label(
+                MUTED,
+                if self.frame.demo {
+                    "离线漫游仅供探索。进入生存世界后可以查看开局教学和居民委托。"
+                } else {
+                    "沙盒中可自由建造和探索。开局教学和居民委托仅在生存世界开放。"
+                },
+            );
+            return;
+        }
+        if ui.available_width() >= 790. {
+            ui.columns(2, |columns| {
+                self.checklist(&mut columns[0]);
+                self.plans(&mut columns[1]);
+            });
+        } else {
+            self.checklist(ui);
+            ui.separator();
+            self.plans(ui);
+        }
+    }
+
+    fn checklist(&self, ui: &mut Ui) {
+        use crate::theme::{ACCENT, GOOD, MUTED, PAPER};
+        use egui::{ProgressBar, RichText};
+        let goals = &self.hud.goals;
+        let steps = goals.steps();
+        let done = steps.iter().filter(|&&s| s).count();
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(format!("开局目标  {done}/5"));
+            ui.add(
+                ProgressBar::new(done as f32 / 5.)
+                    .desired_width(108.)
+                    .desired_height(8.)
+                    .fill(GOOD),
+            );
+        });
+        ui.add_space(6.);
+        if goals.complete {
+            ui.colored_label(GOOD, "已学会制作石刀");
+        } else if let Some(tip) = self.next_goal(Panel::Inventory) {
+            ui.colored_label(ACCENT, format!("下一步　{tip}"));
+        }
+        ui.add_space(8.);
+        for (index, (title, text)) in [
+            ("移动", "左击画面控制视角，用 WASD 走向树木。"),
+            ("采木", "靠近树干，瞄准原木后点左键。"),
+            ("查看背包", "按 Tab 查看随身物品和快捷栏。"),
+            ("制板", "按 C 进入制作，选对应木料的木板配方，准备后开始。"),
+            ("制作石刀", "采集石块，带上木板和石块各一块，制作石刀。"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mark, tint) = if steps[index] {
+                ("已完成", GOOD)
+            } else {
+                ("待完成", MUTED)
+            };
+            ui.horizontal(|ui| {
+                ui.colored_label(tint, mark);
+                ui.label(RichText::new(title).color(PAPER).strong());
+            });
+            ui.indent(index, |ui| {
+                ui.colored_label(MUTED, self.view.settings.bindings.hint(text));
+            });
+            ui.add_space(4.);
+        }
+        ui.colored_label(MUTED, "回到游戏按 F1 收起或回看提示。");
+    }
+
+    fn plans(&self, ui: &mut Ui) {
+        use crate::theme::{ACCENT, MUTED};
+        if let Some(n) = self.needs() {
+            let (state, action) = self.survival_plan(n);
+            ui.heading(self.hud.goals.daylight.phase());
+            ui.label(state);
+            ui.colored_label(ACCENT, self.view.settings.bindings.hint(action));
+        }
+        if let Some(summary) = exa_native_client::frontier::tracking_summary(self.frame) {
+            ui.add_space(12.);
+            ui.separator();
+            ui.heading("居民委托");
+            ui.label(summary);
+            ui.colored_label(
+                MUTED,
+                self.view
+                    .settings
+                    .bindings
+                    .hint("回到游戏按 V 刷新委托或翻页。"),
+            );
+        }
+    }
+
     pub(super) fn goal_tip(&self) -> Option<String> {
         let g = &self.hud.goals;
         let panel = self.view.panel;
@@ -132,6 +231,11 @@ impl Pass<'_, '_> {
         if g.folded {
             return (panel == Panel::None).then(|| "F1 开局目标".into());
         }
+        self.next_goal(panel)
+    }
+
+    fn next_goal(&self, panel: Panel) -> Option<String> {
+        let g = &self.hud.goals;
         let world = self.frame.world;
         let craft = world.craft_view();
         let tip = if self.view.craft_pending {
@@ -170,6 +274,6 @@ impl Pass<'_, '_> {
                 _ => format!("Tab → C 制木板 ×4 · {wood}"),
             }
         };
-        Some(tip)
+        Some(self.view.settings.bindings.hint(&tip))
     }
 }

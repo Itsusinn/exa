@@ -395,6 +395,30 @@ fn empty_certificate_stays_on_the_form_with_a_visible_error() {
 }
 
 #[test]
+fn pause_rebinding_updates_controller_and_survives_restart() {
+    let mut d = Driver::new(&["--demo"]);
+    d.open_pause();
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::Enter);
+    d.idle();
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("前进"));
+    d.key(NamedKey::Enter);
+    d.stroke(
+        Logical::Character("q".into()),
+        Some("q"),
+        ModifiersState::empty(),
+    );
+    let out = d.layout();
+    assert!(matches!(out.action, Some(Action::Settings(_))));
+    assert!(!d.finish(out));
+    assert_eq!(d.controls.game.bindings().key(Key::W), Key::Q);
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    let (reopened, _) = Controller::open(&d.start, Mode::Virtual).unwrap();
+    assert_eq!(reopened.bindings(), d.controls.game.bindings());
+}
+
+#[test]
 fn pause_and_refocus_consume_the_whole_batch_and_never_call_the_pointer() {
     let mut d = Driver::new(&["--demo"]);
     d.click();
@@ -418,6 +442,14 @@ fn pause_and_refocus_consume_the_whole_batch_and_never_call_the_pointer() {
     d.open_pause();
     d.key(NamedKey::ArrowDown);
     d.key(NamedKey::ArrowDown);
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("按键绑定"));
+    d.key(NamedKey::Enter);
+    assert_eq!(d.controls.ui.menu.panel(), Panel::Bindings);
+    d.idle();
+    d.key(NamedKey::Escape);
+    d.idle();
+    d.key(NamedKey::ArrowDown);
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("返回主菜单"));
     d.key(NamedKey::Enter);
     assert_eq!(d.controls.game.frame().flow, Flow::Home);
 }

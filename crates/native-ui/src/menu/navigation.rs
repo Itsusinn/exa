@@ -98,7 +98,12 @@ impl Navigation {
                     let visible = self
                         .viewport
                         .translate(egui::vec2(0., offset - self.offset));
-                    let fits = |row: &Row| visible.contains_rect(row.rect);
+                    // Paging is vertical. Pixel snapping can move a row's left edge
+                    // outside a fractional viewport and hide every paging target.
+                    let fits = |row: &Row| {
+                        row.rect.top() >= visible.top() - 0.5
+                            && row.rect.bottom() <= visible.bottom() + 0.5
+                    };
                     if up && offset > 0. {
                         self.rows.iter().rposition(fits)
                     } else {

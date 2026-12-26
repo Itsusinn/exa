@@ -135,7 +135,7 @@ impl Driver {
         let mut overlay = self.hud.begin(&self.ctx, &frame, &mut raw, view);
         let output = self.menu.run_with(&self.ctx, raw, &frame, |ui| {
             let area = overlay.show(ui).unwrap();
-            pass.show(ui, area);
+            pass.show(ui, area, &overlay);
         });
         output.full.drop_without_applying_deltas();
         assert!(!overlay.finish(&self.ctx).consumed);
@@ -507,7 +507,9 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
                        expected: &str,
                        fixture: Option<&Model>|
      -> anyhow::Result<()> {
-        let ratio = if panel == Panel::None {
+        let ratio = if panel == Panel::Tasks && size == [430, 370] {
+            1.25
+        } else if panel == Panel::None {
             let dpi = if size == [1280, 800] { 1.5 } else { 1.25 };
             theme::pixels_per_point(exa_native_client::settings::UiScale::Percent125, size, dpi)
         } else {
@@ -539,7 +541,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             frame.world = world;
         }
         let mut inventory = crate::inventory::State::default();
-        let mut bag = matches!(panel, Panel::Inventory | Panel::Body)
+        let mut bag = matches!(panel, Panel::Inventory | Panel::Body | Panel::Tasks)
             .then(|| inventory.begin(&d.game, panel, &mut raw, false));
         if name == "risk-craft" {
             d.page.reset();
@@ -565,7 +567,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
                     craft.show(ui, body);
                 }
                 if let Some(bag) = &mut bag {
-                    bag.show(ui, body);
+                    bag.show(ui, body, &pass);
                 }
             }
         });
@@ -594,6 +596,14 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
                 visible("水分 +") && !visible("U 饮水") && !visible("H 饮水")
             }
             "bottle" => visible("饮用一份") && visible("水分 +"),
+            "tasks" => {
+                visible("已完成")
+                    && visible("待完成")
+                    && visible("下一步")
+                    && visible("制作石刀")
+                    && visible("委托追踪")
+            }
+            "tasks-small" => visible("开局目标") && visible("下一步") && visible("状态"),
             "body" | "body-small" => {
                 visible("个人采果还需") && visible("快捷栏 饮用水") && visible("溢出")
             }
@@ -613,7 +623,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         if name.starts_with("risk-") {
             ok &= visible("失温 · 2 秒后扣血 · 找庇护") && visible("2 处流血 · 最高 3 级");
             ok &= match panel {
-                Panel::Inventory => !visible("开局") && visible("随身物品"),
+                Panel::Inventory => !visible("开局") && visible("背包") && visible("任务"),
                 Panel::Craft => !visible("开局") && visible("随身制作"),
                 _ => visible("开局") && visible("水分 <1%"),
             };
@@ -807,9 +817,9 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
     n.wounds[4].damage = 16;
     n.wounds[4].bleeding = 1;
     for (panel, name, expected) in [
-        (Panel::None, "risk-hud", "流血 · Tab → 身体 B"),
-        (Panel::None, "risk-scaled", "流血 · Tab → 身体 B"),
-        (Panel::Inventory, "risk-bag", "流血 · B 身体 → 包扎"),
+        (Panel::None, "risk-hud", "流血 · Tab → 状态 B"),
+        (Panel::None, "risk-scaled", "流血 · Tab → 状态 B"),
+        (Panel::Inventory, "risk-bag", "流血 · B 状态 → 包扎"),
         (Panel::Craft, "risk-craft", "流血 · C 返回背包 → B"),
     ] {
         let _ = d.game.set_ui(controller::Ui {
@@ -1008,6 +1018,8 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
     }
     for (panel, name, size, marker) in [
         (Panel::Inventory, "bottle", [1280, 800], "溢出"),
+        (Panel::Tasks, "tasks", [1280, 800], "任务"),
+        (Panel::Tasks, "tasks-small", [430, 370], "任务"),
         (Panel::Body, "body", [1280, 800], "出生区 K 应急补给还需"),
         (
             Panel::Body,

@@ -107,7 +107,9 @@ impl Status {
             self.world.inspection.reset();
             self.world.design.reset();
             // Keep inventory and body pages on focus loss but close them on identity or seat changes.
-            let keep = !invalid && !self.focused && matches!(panel, Panel::Inventory | Panel::Body);
+            let keep = !invalid
+                && !self.focused
+                && matches!(panel, Panel::Inventory | Panel::Body | Panel::Tasks);
             if scope.is_some() && panel != Panel::None && !keep {
                 close = Some(Ui::default());
             }

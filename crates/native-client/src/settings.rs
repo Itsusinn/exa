@@ -136,6 +136,7 @@ impl Preset {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub scale: UiScale,
+    pub bindings: crate::input::Bindings,
     pub motion: bool,
     pub survival_tutorial_complete: bool,
     pub ui_sound: bool,
@@ -152,6 +153,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             scale: UiScale::Auto,
+            bindings: Default::default(),
             motion: true,
             survival_tutorial_complete: false,
             ui_sound: true,

@@ -151,6 +151,7 @@ pub struct Output {
 pub struct Pass<'a> {
     state: &'a mut State,
     frame: Frame<'a>,
+    bindings: exa_native_client::input::Bindings,
     items: Option<Inventory<'a>>,
     active: bool,
     shown: bool,
@@ -162,7 +163,7 @@ pub struct Pass<'a> {
 pub fn owns(panel: Panel) -> bool {
     matches!(
         panel,
-        Panel::Inventory | Panel::Body | Panel::Chest | Panel::RequestingChest
+        Panel::Inventory | Panel::Body | Panel::Tasks | Panel::Chest | Panel::RequestingChest
     )
 }
 
@@ -194,7 +195,9 @@ impl State {
         let scope = intent.scope;
         let choice = match intent.command {
             Key::Open(Panel::Inventory) => Choice::Page(Panel::Inventory),
-            Key::Open(p @ (Panel::Body | Panel::Craft)) if panel == Panel::Inventory => {
+            Key::Open(p @ (Panel::Body | Panel::Tasks | Panel::Craft))
+                if matches!(panel, Panel::Inventory | Panel::Body | Panel::Tasks) =>
+            {
                 Choice::Page(p)
             }
             Key::Close(p) if p == panel && owns(p) && intent.inventory.is_none() => {
@@ -287,6 +290,7 @@ impl State {
             state: self,
             frame,
             items: game.inventory(),
+            bindings: game.bindings(),
             active,
             shown: false,
             sound: ui_sound,

@@ -90,7 +90,12 @@ impl Feedback {
             {
                 self.needs = Some((n.request_id, n.feedback.clone()));
                 if initialized && !n.feedback.is_empty() && !matches!(next, Some((_, DANGER))) {
-                    next = Some((vitals::receipt(remedy(&n.feedback)).into_owned(), PAPER));
+                    next = Some((
+                        view.settings
+                            .bindings
+                            .hint(&vitals::receipt(remedy(&n.feedback))),
+                        PAPER,
+                    ));
                 }
             }
         }

@@ -8,7 +8,7 @@ use exa_native_client::{input::Panel, inventory::Chest};
 
 impl Pass<'_> {
     /// Lay out each pass inside the HUD safe area without dispatching requests from this callback.
-    pub fn show(&mut self, root: &mut Ui, area: Rect) {
+    pub fn show(&mut self, root: &mut Ui, area: Rect, hud: &crate::hud::Pass<'_, '_>) {
         let panel = self.panel();
         let area = root.clip_rect().intersect(area);
         if !self.active || !owns(panel) || area.width() < 40. || area.height() < 40. {
@@ -20,10 +20,11 @@ impl Pass<'_> {
         let slots = matches!(panel, Panel::Chest | Panel::Inventory);
         let height = match panel {
             Panel::RequestingChest => 200.,
-            Panel::Chest | Panel::Inventory => 548.,
-            _ => 654.,
+            Panel::Chest => 548.,
+            _ => 692.,
         };
-        let tight = slots && (area.width() < 530. || area.height() < 390.);
+        let tight = (slots || matches!(panel, Panel::Body | Panel::Tasks))
+            && (area.width() < 530. || area.height() < 390.);
         let width = if panel == Panel::Chest { 1190. } else { 1016. };
         let size = area
             .shrink(if tight { 2. } else { 6. })
@@ -43,13 +44,32 @@ impl Pass<'_> {
         if slots {
             self.inventory(&mut child, inner);
         } else {
+            let inline_title = if matches!(panel, Panel::Body | Panel::Tasks) {
+                let (row, _) = child.allocate_exact_size(
+                    vec2(inner.width(), if inner.height() < 460. { 33. } else { 42. }),
+                    egui::Sense::hover(),
+                );
+                self.panel_tabs(&mut child, row)
+            } else {
+                false
+            };
             ScrollArea::vertical()
                 .min_scrolled_height(1.)
                 .auto_shrink([false, false])
                 .animated(false)
                 .show(&mut child, |ui| {
                     ui.set_width((ui.available_width() - 14.).max(1.));
-                    self.header(ui);
+                    if panel == Panel::Tasks {
+                        hud.tasks(ui);
+                        return;
+                    }
+                    if panel == Panel::Body && inner.height() < 600. {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                    }
+                    ui.add_space(1.);
+                    if !inline_title {
+                        self.header(ui);
+                    }
                     if let Some(message) = self.state.notice {
                         ui.colored_label(DANGER, message);
                     }
@@ -65,7 +85,7 @@ impl Pass<'_> {
                                 format!(
                                     "行动 #{}  {}",
                                     n.request_id,
-                                    crate::vitals::receipt(&n.feedback)
+                                    self.bindings.hint(&crate::vitals::receipt(&n.feedback))
                                 ),
                             );
                         }
@@ -111,13 +131,10 @@ impl Pass<'_> {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(title).font(display(24.)).color(PAPER));
             if panel == Panel::Body {
-                self.page_button(ui, "返回背包  B", Panel::Inventory, true);
-                let log = if self.frame.demo {
-                    "行动记录"
-                } else {
-                    "行动记录与聊天"
-                };
-                self.page_button(ui, log, Panel::Journal, true);
+                if !self.frame.demo {
+                    ui.colored_label(ACCENT, format!("生命  {} / 100", self.frame.world.hp));
+                }
+                return;
             }
             let close = if let Some(action) = self.items.as_ref().and_then(|v| v.close()) {
                 Choice::Submit(action)
@@ -131,16 +148,6 @@ impl Pass<'_> {
         {
             ui.colored_label(MUTED, format!("位置  {}，{}，{}", p[0], p[1], p[2]));
         }
-    }
-
-    fn page_button(&mut self, ui: &mut Ui, label: &str, panel: Panel, enabled: bool) {
-        self.button(
-            ui,
-            label,
-            Control::Page(panel),
-            enabled.then_some(Choice::Page(panel)),
-            false,
-        );
     }
 
     pub(super) fn button(

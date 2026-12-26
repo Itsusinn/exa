@@ -134,39 +134,79 @@ impl Pass<'_> {
                 line(ui, row, &format!("位置  {x}，{y}，{z}"), MUTED, 14.);
             }
         } else {
-            let title = row.split_left(if small { 74. } else { 116. });
-            line(ui, title, "随身物品", PAPER, if small { 16. } else { 21. });
-            let body = self.items.as_ref().is_some_and(|v| v.body().is_some());
-            let craft = self.frame.world.craft_view().is_some();
-            let journal = if self.frame.demo || small {
-                "行动记录"
-            } else {
-                "行动记录与聊天"
-            };
-            let small_width = (row.width() / 3.).min(90.);
-            for (label, page, enabled, width) in [
-                ("身体  B", Panel::Body, body, 82.),
-                (
-                    if small { "制作 C" } else { "随身制作  C" },
-                    Panel::Craft,
-                    craft,
-                    119.,
-                ),
-                (journal, Panel::Journal, true, 152.),
-            ] {
-                let r = row.split_left(if small { small_width } else { width });
-                self.tile(
-                    ui,
-                    r,
-                    label,
-                    Control::Page(page),
-                    enabled.then_some(Choice::Page(page)),
-                    false,
-                );
-            }
+            self.tabs(ui, &mut row);
             if row.width() >= 280. && self.feedback().is_some() {
                 line(ui, row, &self.load_text(), GOOD, 14.);
             }
+        }
+    }
+
+    pub(in crate::inventory) fn panel_tabs(&mut self, ui: &mut Ui, mut row: Rect) -> bool {
+        let close = row.split_right(52.);
+        self.tile(
+            ui,
+            close,
+            "关闭",
+            Control::Page(Panel::None),
+            Some(Choice::Page(Panel::None)),
+            false,
+        );
+        self.tabs(ui, &mut row);
+        if self.panel() == Panel::Body && row.width() >= 230. {
+            line(ui, row.split_left(118.), "身体状况", PAPER, 20.);
+            if !self.frame.demo {
+                line(
+                    ui,
+                    row,
+                    &format!("生命  {} / 100", self.frame.world.hp),
+                    ACCENT,
+                    16.,
+                );
+            }
+            return true;
+        }
+        false
+    }
+
+    fn tabs(&mut self, ui: &mut Ui, row: &mut Rect) {
+        let small = row.width() < 515.;
+        let current = self.panel();
+        let bag = match current {
+            Panel::Body => "返回背包  B",
+            Panel::Tasks => "返回背包  T",
+            _ => "随身物品",
+        };
+        let log = if self.frame.demo {
+            "行动记录"
+        } else {
+            "行动记录与聊天"
+        };
+        let short_width = row.width() / 5.;
+        for (page, wide, short, width) in [
+            (Panel::Inventory, bag, "背包", 108.),
+            (Panel::Body, "状态  B", "状态", 90.),
+            (Panel::Tasks, "任务  T", "任务", 90.),
+            (Panel::Craft, "随身制作  C", "制作", 114.),
+            (Panel::Journal, log, "记录", 136.),
+        ] {
+            let enabled = page != Panel::Craft || self.frame.world.craft_view().is_some();
+            let r = row.split_left(if small {
+                short_width
+            } else {
+                width * (short_width * 5. / 538.).min(1.)
+            });
+            self.tile(
+                ui,
+                r,
+                if small || page == current && matches!(page, Panel::Body | Panel::Tasks) {
+                    short
+                } else {
+                    wide
+                },
+                Control::Page(page),
+                enabled.then_some(Choice::Page(page)),
+                page == current,
+            );
         }
     }
 
@@ -197,7 +237,7 @@ impl Pass<'_> {
                 format!(
                     "行动 #{}  {}",
                     needs.request_id,
-                    vitals::receipt(&needs.feedback)
+                    self.bindings.hint(&vitals::receipt(&needs.feedback))
                 ),
             )
         })

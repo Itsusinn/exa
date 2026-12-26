@@ -11,6 +11,15 @@ pub enum Direction {
 /// Provide physical position and layout key from the same event. Other preserves distinct key codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
+    I,
+    L,
+    M,
+    N,
+    O,
+    Q,
+    T,
+    X,
+    Y,
     W,
     A,
     S,
@@ -54,6 +63,7 @@ pub enum Panel {
     SinglePlayer,
     Multiplayer,
     Settings,
+    Bindings,
     Pause,
     Busy,
     Inventory,
@@ -62,6 +72,7 @@ pub enum Panel {
     Journal,
     Craft,
     Body,
+    Tasks,
     Inspection,
     Build,
     Design,
@@ -81,7 +92,7 @@ impl Panel {
         use Panel::*;
         matches!(
             self,
-            Home | SinglePlayer | Multiplayer | Settings | Pause | Busy
+            Home | SinglePlayer | Multiplayer | Settings | Bindings | Pause | Busy
         )
     }
 }
@@ -154,7 +165,10 @@ impl Context {
         let panel = self.panel;
         let editing = matches!(self.focus, Focus::Text | Focus::Chat);
         let cycle = Cycle { backwards: shift };
-        let inventory = matches!(panel, P::Inventory | P::Body | P::Journal | P::Craft);
+        let inventory = matches!(
+            panel,
+            P::Inventory | P::Body | P::Tasks | P::Journal | P::Craft
+        );
         let slots = matches!(panel, P::Inventory | P::Chest);
         let command = match key {
             Escape if matches!(panel, P::Home | P::Busy) => return None,
@@ -165,7 +179,7 @@ impl Context {
             PageUp | PageDown
                 if matches!(
                     panel,
-                    P::Inspection | P::Design | P::Craft | P::Settings | P::Journal
+                    P::Inspection | P::Design | P::Craft | P::Settings | P::Bindings | P::Journal
                 ) =>
             {
                 Page {
@@ -180,15 +194,19 @@ impl Context {
             Enter | NumpadEnter if self.focus == Focus::Text => Activate,
             _ if editing => return None,
             Slash
-                if matches!(panel, P::Inventory | P::Craft | P::Body)
+                if matches!(panel, P::Inventory | P::Craft | P::Body | P::Tasks)
                     && self.world.is_some_and(|w| !w.demo) =>
             {
                 StartCommand
             }
             C if panel == P::Craft => Open(P::Inventory),
-            C if panel == P::Inventory && self.craft_available => Open(P::Craft),
+            C if matches!(panel, P::Inventory | P::Body | P::Tasks) && self.craft_available => {
+                Open(P::Craft)
+            }
             B if panel == P::Body => Open(P::Inventory),
-            B if panel == P::Inventory && self.body_available => Open(P::Body),
+            B if matches!(panel, P::Inventory | P::Tasks) => Open(P::Body),
+            T if panel == P::Tasks => Open(P::Inventory),
+            T if matches!(panel, P::Inventory | P::Body) => Open(P::Tasks),
             Arrow(_) if slots && self.focus == Focus::None => FocusHotbar,
             Arrow(direction) if panel != P::None => Navigate(direction),
             Enter | NumpadEnter if panel == P::Body => Treat,
@@ -245,6 +263,12 @@ impl Input {
             return out;
         }
         let Some(world) = ctx.world else { return out };
+        let key = if self.bindings != super::Bindings::default() && physical.bind_name().is_some() {
+            self.bindings.action(physical)
+        } else {
+            self.bindings.action(key)
+        };
+        let physical = self.bindings.action(physical);
         let survival = world.life_generation > 0 && !world.demo;
         out.command = Some(match key {
             V if ctx.frontier_available => {

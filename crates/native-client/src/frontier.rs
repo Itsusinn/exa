@@ -15,7 +15,7 @@ mod garage;
 #[cfg(test)]
 mod tests;
 mod view;
-pub use view::hint;
+pub use view::{hint, tracking_summary};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {

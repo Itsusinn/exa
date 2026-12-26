@@ -177,6 +177,7 @@ impl Status {
             Flow::World if self.world.ui.panel != Panel::None => match self.world.ui.panel {
                 Panel::Journal => "行动记录 · Esc 关闭",
                 Panel::Body => "身体状况 · B 返回背包",
+                Panel::Tasks => "任务 · T 返回背包",
                 Panel::Craft => "随身制作 · C 返回背包",
                 Panel::Frontier => "车辆与居民 · V 或 Esc 收起",
                 Panel::Build => "建造规格 · F6 切换 · Esc 取消",
@@ -200,6 +201,7 @@ impl Status {
 
     pub fn focus(&mut self, focused: bool) {
         if !focused {
+            self.menu.cancel_binding();
             self.sound.silence();
             self.input.reset(&self.context);
             self.input = Input::default();

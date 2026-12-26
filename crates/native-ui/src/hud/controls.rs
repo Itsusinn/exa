@@ -288,7 +288,7 @@ impl Pass<'_, '_> {
                 ));
                 ui.colored_label(
                     MUTED,
-                    "遗物包对所有人开放，靠近后按 G 拾取。\n下一代从出生区重新出发，世界进度保留。",
+                    self.view.settings.bindings.hint("遗物包对所有人开放，靠近后按 G 拾取。\n下一代从出生区重新出发，世界进度保留。"),
                 );
                 if !m.container_error.is_empty() {
                     ui.colored_label(DANGER, &m.container_error);
