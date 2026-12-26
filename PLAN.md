@@ -107,6 +107,10 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [权威车队](crates/server/src/voxel/fleet.rs)按车辆编号存储，列索引只记录与车身实际相交的列。[范围查询](crates/server/src/voxel/fleet/spatial.rs)在覆盖列数超过车辆数时直接按编号遍历车辆。两条路径都检查车身和驾驶员的包围盒。驾驶、下车、存档和死亡共用[身份与座位检查](crates/server/src/voxel/driving.rs)，各自保留生命状态、下车位置和提交要求。
 
+[准星射线](crates/simulation/src/targeting.rs)统一眼位、视角校验和方向计算。方块和设备允许脚在世界下方、眼睛仍在界内的查询，车辆要求两者都在界内。[客户端预览](crates/client-core/src/frontier/preview.rs)在同一次选择中复用射线，按水平距离先排除远车，再求旋转车身的交点。车库与驾驶预测按编号排除目标车，保留其他车辆的完整车身与驾驶员占位。重叠的同形车辆仍会互相阻挡。
+
+[车队试算](crates/server/src/voxel/fleet/replace.rs)先核验动作、修订和空间，准备成功才独占车辆与索引供一次提交。[车库事务](crates/server/src/voxel/garage/commit.rs)把燃料账变更限定在维护操作，把工具身份预约限定在存入货箱。车队拒绝操作时背包、燃料和冷却保持原值。[操作票据](crates/native-client/src/frontier/view.rs)由绘制时生成，观察和按键时只重算可选动作，逐项核对原票据。详见[车辆回归](docs/r10/test-matrix.md#车辆空间查询复核)。
+
 客户端状态、远程会话、原生控制器、UI 和渲染器的生产依赖树都不能到达权威服或单人适配层。桌面通过 [Controller::open_with_launcher](crates/native-client/src/controller/startup.rs) 注入启动函数，离线漫游直接加载演示数据。单人和多人使用同一 [QUIC 客户端](crates/client/src/network_client.rs)和权威模拟。单人取消启动后忽略迟到的 Ready，保存完成后才允许开启下个世界。电网提示和排罐预览使用 [process](crates/process/src/lib.rs) 的纯计算，实际库存和能量仍由权威服提交。
 
 [连接生命周期](crates/client/src/session/connection.rs)将本地权威服的保存与网络线程的退出分开。主动关闭后立即停止收发，旧线程结束前可重新连接远端。对端断开时按队列顺序交付至唯一的终止事件。服务端的[命令队列](crates/server/src/network/commands.rs)在登记登录前检查接收者，发布失败时清理已登记的连接。每个连接的握手、连续读帧和写入顺序由[连接任务](crates/server/src/network/peer.rs)维护，世界循环独占模拟和存档调度。边界用例见[联机回归](docs/r10/test-matrix.md#当前回归分工)。
