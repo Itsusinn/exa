@@ -110,67 +110,71 @@ impl IndustryState {
 
     fn validate_revision(&self, revision: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
-            revision
-                == self
-                    .revision
-                    .checked_add(1)
-                    .ok_or_else(|| anyhow::anyhow!("industrial revision exhausted"))?,
+            revision == inventory::next_revision(self.revision)?,
             "stale industrial revision"
         );
         Ok(())
     }
 
-    /// Validate every fallible condition before publishing any world fact.
-    pub(super) fn commit_equipment_set(
+    // Placement checks this before space conflicts. Publication derives it again
+    // from the current sequence, never from a caller-supplied counter.
+    pub(super) fn placement_successor(&self) -> Result<u64> {
+        self.next_equipment_id
+            .checked_add(1)
+            .filter(|id| *id <= i64::MAX as u64)
+            .context("设备标识已耗尽。")
+    }
+
+    pub(super) fn commit_placement(
         &mut self,
-        records: &mut std::collections::BTreeMap<u64, Equipment>,
-        add: Option<Equipment>,
-        remove: Option<u64>,
+        records: &mut BTreeMap<u64, Equipment>,
+        device: Equipment,
+    ) -> Result<()> {
+        self.validate_revision(device.revision)?;
+        let next_id = self.placement_successor()?;
+        anyhow::ensure!(
+            device.valid()
+                && device.id == self.next_equipment_id
+                && device.is_empty()
+                && device.internal_energy_j == 0.0
+                && records.len() < MAX_EQUIPMENT
+                && records
+                    .last_key_value()
+                    .is_none_or(|(&last, _)| last < device.id),
+            "invalid equipment candidate"
+        );
+        anyhow::ensure!(
+            self.ledger.valid_for(records.values().chain([&device])),
+            "industrial ledger does not match equipment"
+        );
+        self.revision = device.revision;
+        self.next_equipment_id = next_id;
+        records.insert(device.id, device);
+        Ok(())
+    }
+
+    pub(super) fn commit_removal(
+        &mut self,
+        records: &mut BTreeMap<u64, Equipment>,
+        id: u64,
         revision: u64,
-        next_id: u64,
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         self.validate_revision(revision)?;
+        let device = records.get(&id).context("equipment disappeared")?;
         anyhow::ensure!(
-            next_id >= self.next_equipment_id,
-            "invalid equipment sequence"
+            device.id == id && device.is_empty(),
+            "invalid equipment removal"
         );
-        anyhow::ensure!(
-            add.is_none() || remove.is_none(),
-            "conflicting equipment change"
-        );
-        if let Some(device) = &add {
-            anyhow::ensure!(
-                device.valid()
-                    && device.id == self.next_equipment_id
-                    && device.revision == revision
-                    && !records.contains_key(&device.id),
-                "invalid equipment candidate"
-            );
-            anyhow::ensure!(
-                device.id.checked_add(1) == Some(next_id),
-                "invalid equipment sequence"
-            );
-        }
-        if let Some(id) = remove {
-            anyhow::ensure!(records.contains_key(&id), "equipment disappeared");
-        }
         let after = records
-            .values()
-            .filter(|device| Some(device.id) != remove)
-            .chain(add.iter());
+            .iter()
+            .filter_map(|(&key, old)| (key != id).then_some(old));
         anyhow::ensure!(
             self.ledger.valid_for(after),
             "industrial ledger does not match equipment"
         );
 
-        if let Some(device) = add {
-            records.insert(device.id, device);
-        }
-        if let Some(id) = remove {
-            records.remove(&id);
-        }
+        records.remove(&id);
         self.revision = revision;
-        self.next_equipment_id = next_id;
         Ok(())
     }
 
@@ -192,7 +196,8 @@ impl IndustryState {
             .map(|(id, old)| if *id == device.id { &device } else { old });
         let old = &records[&device.id];
         anyhow::ensure!(
-            old.kind == device.kind
+            old.id == device.id
+                && old.kind == device.kind
                 && old.origin == device.origin
                 && old.axis == device.axis
                 && old.pipe_ends == device.pipe_ends
@@ -200,6 +205,14 @@ impl IndustryState {
                 && old.column_design == device.column_design,
             "equipment identity changed"
         );
+        if ledger.is_none() {
+            anyhow::ensure!(
+                old.utility == device.utility
+                    && old.contents == device.contents
+                    && old.internal_energy_j == device.internal_energy_j,
+                "equipment control changed inventory"
+            );
+        }
         anyhow::ensure!(
             ledger.as_ref().unwrap_or(&self.ledger).valid_for(after),
             "industrial ledger does not match equipment"
@@ -378,15 +391,20 @@ mod tests {
     fn equipment_set_rejects_before_touching_records_or_sequence() {
         let mut state = IndustryState::default();
         let mut records = std::collections::BTreeMap::new();
-        let candidate = pipe(1, 1, [2, 1, 0]);
-
-        assert!(state
-            .commit_equipment_set(&mut records, Some(candidate), None, 1, 3)
-            .is_err());
+        for candidate in [
+            pipe(2, 1, [2, 1, 0]),
+            pipe(1, 2, [2, 1, 0]),
+            pipe(1, 0, [2, 1, 0]),
+            pipe(1, 1, [2, 0, 0]),
+        ] {
+            assert!(state.commit_placement(&mut records, candidate).is_err());
+        }
+        assert!(state.commit_removal(&mut records, 1, 1).is_err());
 
         assert!(records.is_empty());
         assert_eq!(state.revision(), 0);
         assert_eq!(state.next_equipment_id(), 1);
+        assert_eq!(state.ledger(), ExchangeLedger::default());
     }
 
     #[test]
@@ -395,17 +413,72 @@ mod tests {
         let mut records = std::collections::BTreeMap::new();
         let candidate = pipe(1, 1, [0, 1, 0]);
         state
-            .commit_equipment_set(&mut records, Some(candidate.clone()), None, 1, 2)
+            .commit_placement(&mut records, candidate.clone())
             .unwrap();
         assert_eq!(records.get(&1), Some(&candidate));
         assert_eq!(state.revision(), 1);
         assert_eq!(state.next_equipment_id(), 2);
 
-        state
-            .commit_equipment_set(&mut records, None, Some(1), 2, 2)
-            .unwrap();
+        assert!(state.commit_removal(&mut records, 1, 3).is_err());
+        assert_eq!(records.get(&1), Some(&candidate));
+        assert_eq!(state.revision(), 1);
+        state.commit_removal(&mut records, 1, 2).unwrap();
         assert!(records.is_empty());
         assert_eq!(state.revision(), 2);
         assert_eq!(state.next_equipment_id(), 2);
+    }
+
+    #[test]
+    fn owner_rejects_exhausted_sequence_and_revision_even_without_world_preflight() {
+        let max = i64::MAX as u64;
+        let mut state = IndustryState {
+            next_equipment_id: max,
+            revision: max - 1,
+            ..Default::default()
+        };
+        let mut records = BTreeMap::from([(1, pipe(1, 0, [0, 1, 0]))]);
+        let before = records.clone();
+        assert!(state
+            .commit_placement(&mut records, pipe(max, max, [1, 1, 0]))
+            .is_err());
+        assert_eq!(records, before);
+        assert_eq!(state.revision(), max - 1);
+        assert_eq!(state.next_equipment_id(), max);
+        state.revision = max;
+        assert!(state.commit_removal(&mut records, 1, max + 1).is_err());
+        assert_eq!(records, before);
+        assert_eq!(state.revision(), max);
+        assert_eq!(state.next_equipment_id(), max);
+    }
+
+    #[test]
+    fn control_rejects_valid_but_changed_geometry_material_or_energy() {
+        let mut state = IndustryState::default();
+        let mut records = BTreeMap::new();
+        let original = pipe(1, 1, [2, 1, 0]);
+        state
+            .commit_placement(&mut records, original.clone())
+            .unwrap();
+        let mut candidate = original.clone();
+        candidate.revision = 2;
+        let mut rerouted = candidate.clone();
+        rerouted.pipe_ends = Some([0, 4]);
+        let mut charged = candidate.clone();
+        charged.contents.push(MaterialAmount {
+            material: "game:water".into(),
+            moles: 1.0,
+        });
+        let mut heated = candidate;
+        heated.internal_energy_j = 1.0;
+        for changed in [rerouted, charged, heated] {
+            assert!(changed.valid());
+            assert!(state
+                .commit_device_ledger(&mut records, changed, 2, None)
+                .is_err());
+            assert_eq!(records.get(&1), Some(&original));
+            assert_eq!(state.revision(), 1);
+            assert_eq!(state.next_equipment_id(), 2);
+            assert_eq!(state.ledger(), ExchangeLedger::default());
+        }
     }
 }

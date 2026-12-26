@@ -1,14 +1,12 @@
 //! Authoritative equipment transactions and atomic publication of background fluid results.
 use super::*;
+mod construction;
+mod control;
 mod exchange;
 mod flow;
 pub(super) mod power;
 mod subscription;
-use exa_simulation::{
-    actor_bounds,
-    equipment::{collision_boxes, Footprint, Placement, WorldHit},
-    inventory::insert,
-};
+use exa_simulation::{equipment::WorldHit, inventory::insert};
 pub(super) use exchange::Exchange;
 pub(super) use subscription::EquipmentSubscription;
 
@@ -18,22 +16,6 @@ pub(super) enum Construction {
 }
 
 impl VoxelWorld {
-    // Only after the live crosshair missed. The static comparison can
-    // explain a lost hit but never returns a surface or selects a port.
-    pub(super) fn construction_miss(
-        &self,
-        feet: [f32; 3],
-        yaw: f32,
-        pitch: f32,
-        fallback: &'static str,
-    ) -> anyhow::Error {
-        if exa_simulation::equipment::target(&self.terrain, feet, yaw, pitch).is_some() {
-            anyhow::anyhow!("视线被车辆、驾驶员或居民挡住。")
-        } else {
-            anyhow::Error::msg(fallback)
-        }
-    }
-
     pub(super) fn equipment_target(
         &self,
         viewer: u32,
@@ -116,267 +98,24 @@ impl VoxelWorld {
     }
 
     fn apply_equipment_command(&mut self, player: u32, command: EquipmentCommand) -> Result<()> {
-        if matches!(command, EquipmentCommand::SetUnitEnabled { .. }) {
-            return self.apply_unit_request(player, command);
-        }
-        if matches!(
-            command,
-            EquipmentCommand::Configure { .. } | EquipmentCommand::ConfigureThermal { .. }
-        ) {
-            return self.apply_control(player, &command);
-        }
-        self.require_external_access(player)?;
-        let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(
-            p.character.hp > 0 && p.actions.open_container.is_none(),
-            "当前无法操作设备。"
-        );
-        anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
-        let mut bag = p.character.inventory.clone();
-        let revision = inventory::next_revision(self.industry.revision())?;
-        let mut next_id = self.industry.next_equipment_id();
-        let (add, remove) = match command {
-            EquipmentCommand::Place {
-                target: expected,
-                yaw,
-                pitch,
-                kind,
-                axis,
-                tank_size,
-                column_design,
-                inventory_revision,
-                slot,
-            } => {
-                anyhow::ensure!(inventory_revision == bag.revision, "物品栏已变化，请重试。");
-                anyhow::ensure!(
-                    self.terrain.equipment.len() < MAX_EQUIPMENT,
-                    "世界设备数量已达到 {MAX_EQUIPMENT} 台上限。"
-                );
-                anyhow::ensure!(
-                    slot < HOTBAR_SLOTS as u8 && slot == bag.selected,
-                    "请选择当前快捷栏设备。"
-                );
-                let item = bag.slots[slot as usize]
-                    .as_mut()
-                    .context("当前快捷栏为空。")?;
-                anyhow::ensure!(
-                    item.item_id == kind.item_id() && item.quantity > 0,
-                    "当前物品与设备不符。"
-                );
-                let feet = p.character.body.position;
-                let hit = self
-                    .frontier
-                    .with_interaction(self.mode, player, feet, |view| {
-                        view.target(&self.terrain, feet, yaw, pitch).ok_or_else(|| {
-                            self.construction_miss(feet, yaw, pitch, "目标太远或被遮挡。")
-                        })
-                    })
-                    .context("目标太远或被遮挡。")??;
-                anyhow::ensure!(
-                    hit.position == expected && hit.normal != [0; 3],
-                    "目标已变化，请重新瞄准。"
-                );
-                let equipment = Placement {
-                    kind,
-                    axis,
-                    tank_size,
-                    column_design,
-                }
-                .at(hit, next_id, revision);
-                anyhow::ensure!(equipment.valid(), "设备方向或位置无效。");
-                next_id = next_id
-                    .checked_add(1)
-                    .filter(|id| *id <= i64::MAX as u64)
-                    .context("设备标识已耗尽。")?;
-                self.check_construction_space(&equipment, Construction::Place)?;
-                item.quantity -= 1;
-                if item.quantity == 0 {
-                    bag.slots[slot as usize] = None;
-                }
-                (Some(equipment), None)
+        match command {
+            EquipmentCommand::Place { .. } | EquipmentCommand::Remove { .. } => {
+                self.apply_construction(player, command)
             }
-            EquipmentCommand::Remove {
-                id,
-                revision,
-                yaw,
-                pitch,
-                inventory_revision,
-            } => {
-                anyhow::ensure!(inventory_revision == bag.revision, "物品栏已变化，请重试。");
-                let hit = self
-                    .equipment_target(player, p, yaw, pitch)
-                    .context("设备太远或被遮挡。")?;
-                anyhow::ensure!(hit.equipment == Some(id), "设备目标已变化或被遮挡。");
-                let equipment = self.terrain.equipment.get(&id).context("设备已被拆除。")?;
-                anyhow::ensure!(equipment.revision == revision, "设备已变化，请重试。");
-                anyhow::ensure!(equipment.is_empty(), "设备中仍有物料，不能拆除。");
-                anyhow::ensure!(
-                    equipment.kind != EquipmentKind::PipeRack
-                        || !self
-                            .terrain
-                            .equipment
-                            .at_cell(equipment.origin)
-                            .any(|above| above.kind == EquipmentKind::Pipe),
-                    "请先拆除管架承托的管道。"
-                );
-                anyhow::ensure!(
-                    insert(
-                        self.registry.stack_limit(equipment.kind.item_id()),
-                        &mut bag.slots,
-                        &InventoryEntry {
-                            instance: None,
-                            item_id: equipment.kind.item_id().into(),
-                            quantity: 1
-                        }
-                    ) == 1,
-                    "物品栏已满，无法收取设备。"
-                );
-                (None, Some(id))
+            EquipmentCommand::Configure { .. } | EquipmentCommand::ConfigureThermal { .. } => {
+                self.apply_control(player, &command)
             }
-            EquipmentCommand::Configure { .. }
-            | EquipmentCommand::ConfigureThermal { .. }
-            | EquipmentCommand::SetUnitEnabled { .. } => {
-                unreachable!()
-            }
+            EquipmentCommand::SetUnitEnabled { .. } => self.apply_unit_request(player, command),
             EquipmentCommand::BeginPipe { .. }
             | EquipmentCommand::LayPipe { .. }
             | EquipmentCommand::CancelPipe { .. }
             | EquipmentCommand::CheckAssembly { .. }
-            | EquipmentCommand::Utility(_) => unreachable!(),
-        };
-        bag.revision = inventory::next_revision(bag.revision)?;
-        self.industry.commit_equipment_set(
-            &mut self.terrain.equipment,
-            add,
-            remove,
-            revision,
-            next_id,
-        )?;
-        let p = self.players.get_mut(&player).unwrap();
-        p.character.inventory = bag;
-        p.actions.edit_after = self.tick + 6;
-        p.construction(self.tick);
-        Ok(())
+            | EquipmentCommand::Utility(_) => unreachable!("handled by equipment_command"),
+        }
     }
 
-    fn apply_control(&mut self, player: u32, command: &EquipmentCommand) -> Result<()> {
-        self.require_external_access(player)?;
-        let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(
-            p.character.hp > 0
-                && p.actions.open_container.is_none()
-                && self.tick >= p.actions.edit_after,
-            "当前无法操作设备。"
-        );
-        let control_target = |id, expected: u64, yaw, pitch| -> Result<Equipment> {
-            anyhow::ensure!(
-                self.equipment_target(player, p, yaw, pitch)
-                    .is_some_and(|hit| hit.equipment == Some(id)),
-                "设备太远或被遮挡。"
-            );
-            let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
-            anyhow::ensure!(old.revision == expected, "设备已变化，请重试。");
-            let mut changed = old.clone();
-            changed.reading = None;
-            Ok(changed)
-        };
-        let mut changed = match *command {
-            EquipmentCommand::Configure {
-                id,
-                revision,
-                yaw,
-                pitch,
-                enabled,
-                opening,
-                pump_reversed,
-            } => {
-                let mut changed = control_target(id, revision, yaw, pitch)?;
-                anyhow::ensure!(
-                    matches!(changed.kind, EquipmentKind::Pump | EquipmentKind::Valve),
-                    "此设备没有可调控制。"
-                );
-                changed.enabled = enabled;
-                changed.opening = opening;
-                changed.pump_reversed = pump_reversed;
-                anyhow::ensure!(changed.valid(), "无效设备设置。");
-                changed
-            }
-            EquipmentCommand::ConfigureThermal {
-                id,
-                revision,
-                yaw,
-                pitch,
-                ref settings,
-            } => {
-                let mut changed = control_target(id, revision, yaw, pitch)?;
-                anyhow::ensure!(
-                    changed.kind.has_thermal_control() && settings.valid(),
-                    "无效换热设置。"
-                );
-                changed.thermal = Some(settings.clone());
-                changed
-            }
-            EquipmentCommand::SetUnitEnabled {
-                id,
-                revision,
-                yaw,
-                pitch,
-                enabled,
-                ..
-            } => {
-                anyhow::ensure!(yaw.is_finite() && pitch.is_finite(), "无效视线参数。");
-                let mut changed = control_target(id, revision, yaw, pitch)?;
-                anyhow::ensure!(changed.kind.is_process_unit(), "此设备没有单元运行控制。");
-                changed.unit_enabled = enabled;
-                changed
-            }
-            _ => unreachable!("only control requests reach apply_control"),
-        };
-        let revision = inventory::next_revision(self.industry.revision())?;
-        changed.revision = revision;
-        if matches!(command, EquipmentCommand::SetUnitEnabled { .. }) {
-            anyhow::ensure!(changed.valid(), "无效设备事实。");
-        }
-        self.industry
-            .commit_device_ledger(&mut self.terrain.equipment, changed, revision, None)?;
-        self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
-        Ok(())
-    }
-
-    fn apply_unit_request(&mut self, player: u32, command: EquipmentCommand) -> Result<()> {
-        let EquipmentCommand::SetUnitEnabled { request_id, .. } = command else {
-            anyhow::bail!("无效单元控制请求。");
-        };
-        anyhow::ensure!(
-            request_id > 0 && request_id <= i64::MAX as u64,
-            "无效单元请求编号。"
-        );
-        let p = self.players.get(&player).context("玩家尚未连接。")?;
-        if let Some((previous, error)) = &p.connection.unit_request {
-            let EquipmentCommand::SetUnitEnabled {
-                request_id: old_request,
-                ..
-            } = previous
-            else {
-                unreachable!("unit request cache only stores unit commands");
-            };
-            if request_id == *old_request {
-                anyhow::ensure!(*previous == command, "单元请求编号重复且内容不同。");
-                return match error {
-                    Some(error) => Err(anyhow::anyhow!(error.clone())),
-                    None => Ok(()),
-                };
-            }
-            anyhow::ensure!(request_id > *old_request, "单元控制请求已过期。");
-        }
-        let result = self.apply_control(player, &command);
-        let error = result.as_ref().err().map(ToString::to_string);
-        self.players
-            .get_mut(&player)
-            .unwrap()
-            .connection
-            .unit_request = Some((command, error));
-        result
+    fn equipment_edit_after(&self) -> Result<u64> {
+        self.tick.checked_add(6).context("操作时间已耗尽。")
     }
 
     pub fn industry_ledger(&self) -> &crate::industry_data::ExchangeLedger {
@@ -385,53 +124,6 @@ impl VoxelWorld {
 
     pub(super) fn equipment_occupies(&self, cell: [i32; 3]) -> bool {
         self.terrain.equipment.at_cell(cell).next().is_some()
-    }
-
-    pub(super) fn check_construction_space(
-        &self,
-        device: &Equipment,
-        action: Construction,
-    ) -> Result<()> {
-        let footprint = match action {
-            Construction::Place => Footprint::of(device),
-            Construction::LayPipe => Footprint::cell(device.origin),
-        };
-        anyhow::ensure!(
-            footprint.cells().all(|cell| self.terrain.get(cell) == AIR)
-                && !self.terrain.equipment.conflicts(device),
-            match action {
-                Construction::Place => "设备占用范围与地形、其他设备或未加载区块冲突。",
-                Construction::LayPipe => "管路与设备、地形或未知区域冲突。",
-            }
-        );
-        anyhow::ensure!(
-            !self
-                .ground
-                .items()
-                .iter()
-                .any(|item| footprint.contains(item.position.map(|v| v.floor() as i32))),
-            match action {
-                Construction::Place => "请先拾取设备占用位置的物品。",
-                Construction::LayPipe => "请先拾取管路位置的物品。",
-            }
-        );
-        let boxes = collision_boxes(device);
-        let collides = |feet| {
-            let actor = actor_bounds(feet);
-            boxes.iter().any(|shape| shape.overlaps(&actor))
-        };
-        anyhow::ensure!(
-            !self
-                .players
-                .values()
-                .any(|p| p.character.hp > 0 && collides(p.character.body.position))
-                && !self.npcs.equipment_blocked(device, collides),
-            match action {
-                Construction::Place => "不能在角色身体内建造设备。",
-                Construction::LayPipe => "不能在角色身体内铺管。",
-            }
-        );
-        self.check_frontier_device(device, &boxes)
     }
 
     pub(super) fn broadcast_equipment(&mut self) {
@@ -474,6 +166,7 @@ impl VoxelWorld {
 
 #[cfg(test)]
 mod tests {
+    mod construction;
     mod exchanges;
     mod thermal_pair;
     use super::*;
