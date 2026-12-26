@@ -1,6 +1,6 @@
 //! Open-tank water circuits with sequential, bounded transfers.
-use super::topology::Links;
 use super::*;
+use super::{hydraulics::Resistance, topology::Links};
 
 #[derive(Clone, Debug)]
 pub(super) struct Path {
@@ -56,31 +56,14 @@ pub(super) fn solve(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<Fl
     for path in paths {
         connected[path.a] = true;
         connected[path.b] = true;
-        let mut head = 0.0;
-        let mut resistance = 1e6;
-        let mut closed = false;
-        let mut pump_direction = 0;
+        let mut line = Resistance::new();
         for &(i, direction) in &path.inline {
             connected[i] = true;
-            match devices[i].kind {
-                EquipmentKind::Valve => {
-                    closed |= devices[i].opening == 0.0;
-                    resistance += 1e6 / devices[i].opening.max(0.001).powi(2);
-                }
-                EquipmentKind::Pump => {
-                    closed |= !devices[i].enabled;
-                    let sign = direction * if devices[i].pump_reversed { -1 } else { 1 };
-                    if pump_direction != 0 && pump_direction != sign {
-                        closed = true;
-                    }
-                    pump_direction = sign;
-                    head += f64::from(sign) * PUMP_PRESSURE_PA;
-                    resistance += 1e6;
-                }
-                _ => resistance += 1e6,
+            if !line.blocked && line.include(&devices[i], direction).is_err() {
+                line.blocked = true;
             }
         }
-        if closed {
+        if line.blocked {
             for &(i, _) in &path.inline {
                 blocked[i] = true;
             }
@@ -89,11 +72,10 @@ pub(super) fn solve(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<Fl
         let surface = |d: &Equipment| f64::from(d.origin[1]) + volume(d) / tank_area_m2(d);
         let drive =
             WATER_DENSITY_KG_M3 * G * (surface(&devices[path.a]) - surface(&devices[path.b]))
-                + head;
-        let q = (drive / resistance).clamp(-MAX_FLOW, MAX_FLOW);
-        if q == 0.0 || (pump_direction != 0 && q.signum() != f64::from(pump_direction)) {
+                + line.head;
+        let Some(q) = line.flow(drive) else {
             continue;
-        }
+        };
         let (from, to) = if q > 0.0 {
             (path.a, path.b)
         } else {
@@ -124,7 +106,7 @@ pub(super) fn solve(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<Fl
             material: WATER_MATERIAL.into(),
             moles: to_n,
         }];
-        let pump_work = dv * head.abs();
+        let pump_work = dv * line.head.abs();
         let dissipated = old_pe - potential(&devices[from]) - potential(&devices[to]) + pump_work;
         devices[from].internal_energy_j -= transferred_u;
         devices[to].internal_energy_j += transferred_u + dissipated;

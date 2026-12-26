@@ -59,6 +59,24 @@ fn exchanger(step: &FlowStep) -> &ThermalReading {
 }
 
 #[test]
+fn opposing_pumps_stop_one_exchanger_channel_without_pausing_the_other() {
+    let mut ds = water_exchanger();
+    ds[2].kind = EquipmentKind::Pump;
+    ds[2].enabled = true;
+    ds[2].pump_reversed = true;
+    let group = topology(&ds).unwrap().pop().unwrap();
+    let stopped = group.solve(&ds, 0.2).unwrap();
+    let heat = exchanger(&stopped);
+    assert_eq!(heat.flow_m3_s[0], 0.0);
+    assert_ne!(heat.flow_m3_s[1], 0.0);
+    assert_eq!(heat.heat_w, 0.0);
+    assert!(stopped.pump_work_j > 0.0);
+    ds[2].pump_reversed = false;
+    let running = group.solve(&ds, 0.2).unwrap();
+    assert_ne!(exchanger(&running).heat_w, 0.0);
+}
+
+#[test]
 fn stopped_channels_do_not_retain_flow_or_temperature_from_the_previous_step() {
     let mut ds = water_exchanger();
     ds[3].thermal.as_mut().unwrap().mode = HeatControlMode::OutletTemperature;

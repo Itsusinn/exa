@@ -54,6 +54,39 @@ fn group(ds: &[Equipment], id: u64) -> Vec<Equipment> {
 }
 
 #[test]
+fn opposed_pumps_pause_a_unit_even_when_the_valve_between_them_is_closed() {
+    let mut ds = prepared();
+    get_mut(&mut ds, 13).opening = 0.0;
+    let extra = ds.iter_mut().find(|d| d.origin == [-1, 20, 0]).unwrap();
+    extra.kind = EquipmentKind::Pump;
+    extra.axis = 0;
+    extra.pipe_ends = None;
+    extra.pump_reversed = true;
+    extra.enabled = true;
+    let mut batch = group(&ds, 1);
+    let layout = topology(&batch).unwrap().pop().unwrap();
+    let stopped = layout.solve(&batch, 0.2).unwrap();
+    let reason = OperatingState::Paused("opposed pumps in unit line").status();
+    assert_eq!(stopped.pump_work_j, 0.0);
+    for (before, after) in batch.iter().zip(&stopped.devices) {
+        assert_eq!(after.contents, before.contents);
+        assert_eq!(after.internal_energy_j, before.internal_energy_j);
+        assert_eq!(after.reading.as_ref().unwrap().status, reason);
+    }
+    get_mut(&mut batch, 10).pump_reversed = true;
+    let resumed = layout.solve(&batch, 0.2).unwrap();
+    assert!(resumed.pump_work_j > 0.0);
+    assert_eq!(
+        get(&resumed.devices, 10)
+            .reading
+            .as_ref()
+            .unwrap()
+            .flow_m3_s,
+        0.0
+    );
+}
+
+#[test]
 fn reboiler_and_condenser_transfer_the_actual_phases_and_conserve_finite_utilities() {
     let before = prepared();
     let state = state(get(&before, 1)).unwrap().unwrap().hydro.unwrap();

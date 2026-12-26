@@ -6,6 +6,7 @@ use exa_model::geometry::{
 };
 use exa_model::{Equipment, EquipmentKind, EquipmentReading, MaterialAmount, OperatingState};
 use std::collections::{BTreeMap, BTreeSet};
+mod hydraulics;
 mod pump_power;
 mod solver;
 mod thermal;
@@ -347,6 +348,39 @@ mod tests {
     }
     fn solve_water(ds: &[Equipment], dt: f64) -> Result<FlowStep, String> {
         water::solve(ds, dt, &water::paths(ds, &topology::links(ds)?))
+    }
+
+    #[test]
+    fn opposed_pumps_close_the_whole_water_path_and_recover_without_retracing() {
+        let mut ds = circuit(true);
+        ds[3].origin[0] = 5;
+        ds[3].id = 5;
+        ds.insert(3, device(4, EquipmentKind::Pump, 4));
+        ds[3].enabled = true;
+        ds[3].pump_reversed = true;
+        let group = topology(&ds).unwrap().pop().unwrap();
+        for opening in [0.0, 1.0] {
+            ds[2].opening = opening;
+            let closed = group.solve(&ds, 0.2).unwrap();
+            assert_eq!(closed.pump_work_j, 0.0);
+            for (i, d) in closed.devices.iter().enumerate() {
+                assert_eq!(d.contents, ds[i].contents);
+                let reading = d.reading.as_ref().unwrap();
+                assert_eq!(reading.flow_m3_s, 0.0);
+                assert_eq!(
+                    reading.status,
+                    if (1..=3).contains(&i) {
+                        "closed"
+                    } else {
+                        "idle"
+                    }
+                );
+            }
+        }
+        ds[3].pump_reversed = false;
+        let flowing = group.solve(&ds, 0.2).unwrap();
+        assert!(flowing.pump_work_j > 0.0);
+        assert!(water_moles(&flowing.devices[0]) < water_moles(&ds[0]));
     }
 
     #[test]

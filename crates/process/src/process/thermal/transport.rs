@@ -1,5 +1,6 @@
 //! Hydraulic transport along reservoir-to-reservoir routes.
 use super::*;
+use crate::process::hydraulics::Resistance;
 
 pub(super) fn plan<'a>(
     ds: &[Equipment],
@@ -7,37 +8,16 @@ pub(super) fn plan<'a>(
     route: &'a Route,
     dt: f64,
 ) -> Result<Option<RoutedPacket<'a>>, String> {
-    let mut head = 0.0;
-    let mut resistance = 1e6;
-    let mut pump = 0;
+    let mut line = Resistance::new();
     for &(i, _, direction) in &route.inline {
-        match ds[i].kind {
-            EquipmentKind::Valve => {
-                if ds[i].opening == 0.0 {
-                    return Ok(None);
-                }
-                resistance += 1e6 / ds[i].opening.max(0.001).powi(2);
-            }
-            EquipmentKind::Pump => {
-                if !ds[i].enabled {
-                    return Ok(None);
-                }
-                let sign = direction * if ds[i].pump_reversed { -1 } else { 1 };
-                if pump != 0 && pump != sign {
-                    return Ok(None);
-                }
-                pump = sign;
-                head += f64::from(sign) * PUMP_PRESSURE_PA;
-                resistance += 1e6;
-            }
-            _ => resistance += 1e6,
+        if line.include(&ds[i], direction).is_err() || line.blocked {
+            return Ok(None);
         }
     }
-    let drive = driving_pressure(ds, states, route, head)?;
-    let q = (drive / resistance).clamp(-MAX_FLOW, MAX_FLOW);
-    if q == 0.0 || (pump != 0 && q.signum() != f64::from(pump)) {
+    let drive = driving_pressure(ds, states, route, line.head)?;
+    let Some(q) = line.flow(drive) else {
         return Ok(None);
-    }
+    };
     let (from, to) = if q > 0.0 {
         (route.a, route.b)
     } else {
@@ -49,7 +29,7 @@ pub(super) fn plan<'a>(
     let mut dv = q.abs() * dt;
     let (amounts, water, h) = if let Some(hydro) = &s.hydro {
         let liquid = hydro.liquid.as_ref();
-        if pump != 0 && liquid.is_none() {
+        if line.pump != 0 && liquid.is_none() {
             return Ok(None);
         }
         let phase = liquid
@@ -88,7 +68,7 @@ pub(super) fn plan<'a>(
         h,
         base_h: h,
         pressure: s.pressure,
-        work: dv * head.abs(),
+        work: dv * line.head.abs(),
         rate: dv / dt * q.signum(),
         inline: &route.inline,
     }))

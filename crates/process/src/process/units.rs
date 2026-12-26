@@ -2,7 +2,7 @@
 //! passages and the single liquid splitter have zero holdup. All proposals read
 //! one snapshot and are committed together after the ordinary conservation audit.
 use super::*;
-use super::{solver::audit, topology::Links};
+use super::{hydraulics::Resistance, solver::audit, topology::Links};
 use exa_model::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
 
 const UA_W_K: f64 = 1500.0;
@@ -142,41 +142,13 @@ fn lines(ds: &[Equipment], connections: &Links) -> Result<Vec<Line>, String> {
     Ok(result)
 }
 
-#[derive(Clone, Copy)]
-struct Resistance {
-    value: f64,
-    head: f64,
-    pump: i8,
-    blocked: bool,
-}
 fn resistance(ds: &[Equipment], ps: &[Passage]) -> Result<Resistance, String> {
-    let mut r = Resistance {
-        value: 1e6,
-        head: 0.0,
-        pump: 0,
-        blocked: false,
-    };
+    let mut line = Resistance::new();
     for p in ps {
-        let d = &ds[p.device];
-        match d.kind {
-            EquipmentKind::Valve => {
-                r.blocked |= d.opening == 0.0;
-                r.value += 1e6 / d.opening.max(0.001).powi(2);
-            }
-            EquipmentKind::Pump => {
-                r.blocked |= !d.enabled;
-                let sign = p.direction * if d.pump_reversed { -1 } else { 1 };
-                if r.pump != 0 && r.pump != sign {
-                    return Err("opposed pumps in unit line".into());
-                }
-                r.pump = sign;
-                r.head += f64::from(sign) * PUMP_PRESSURE_PA;
-                r.value += 1e6;
-            }
-            _ => r.value += 1e6,
-        }
+        line.include(&ds[p.device], p.direction)
+            .map_err(|_| "opposed pumps in unit line")?;
     }
-    Ok(r)
+    Ok(line)
 }
 
 fn selected_phase<'a>(
@@ -334,10 +306,9 @@ fn plan_line(
     let base = port_pressure(ds, states, line.a, rho_a) - port_pressure(ds, states, line.b, rho_b)
         + r.head;
     let drive = hydrostatic_drive(base, rho_a, rho_b, port_y(ds, line.a) - port_y(ds, line.b))?;
-    let q = (drive / r.value).clamp(-MAX_FLOW, MAX_FLOW);
-    if q == 0.0 || r.pump != 0 && q.signum() != f64::from(r.pump) {
+    let Some(q) = r.flow(drive) else {
         return Ok(None);
-    }
+    };
     let (from, to, ps) = if q > 0.0 {
         (line.a, line.b, line.passages.clone())
     } else {
