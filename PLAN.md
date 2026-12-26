@@ -171,6 +171,12 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [行动计划](crates/server/src/voxel/npcs/steering.rs)持有目标身份、计划位置、等待或重试状态及让行进度。[调度器](crates/server/src/voxel/npcs/steering/search.rs)按连续等待时间分配搜索额度。[半格站位](crates/server/src/voxel/navigation/stand.rs)、[地形通行](crates/server/src/voxel/navigation/terrain.rs)与[搜索和回溯](crates/server/src/voxel/navigation/search.rs)均不访问玩家或连接。详见[状态机](STATE_MACHINES.md)与[回归记录](docs/r10/test-matrix.md#丧尸感知与行动复核)。
 
+### 聚落角色身份与居民查询
+
+[角色编号](crates/model/src/population.rs)将合法的归属列编码为低 24 位。高 8 位的 `0x81`、`0x82`、`0x83` 分别留给首次探索生成的丧尸、河谷救援队和道路工程队居民。[生成器](crates/server/src/voxel/population.rs)结合世界种子、角色类别和网络编号产生持久 UUID。[协议](crates/protocol/src/community.rs)以相同规则校验阵营和居住列。合法编号只表明该列可以有此角色，实际存在与否由服务端决定。
+
+[居民名册](crates/server/src/voxel/survivors/roster.rs)按编号查询附近列，无需为每个候选创建 UUID。占位查询按阵营与 X 列检索有序区间，区间数超过居民数时直接核对全部已登记居民。两条路径均按身体实际交集判断，休眠居民仍占位。[公开场景](crates/server/src/voxel/frontier/scene.rs)从同一条记录取位置、朝向和本步问候，[公告](crates/server/src/voxel/survivors/roster/notice.rs)按同一规则复核。
+
 ### 权威世界与补给规则
 
 **P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore](crates/server/src/voxel/ground/store.rs)只在拾取成功后记录移除。[IndustryState](crates/server/src/voxel/industry/state.rs)管理设备编号、修订和账目。放置成功时分配下一个编号，拆除只推进修订。控制请求和后台结果共用设备身份与安装规格校验。运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::ground::store:: voxel::industry::state::` 复核两类事务。
