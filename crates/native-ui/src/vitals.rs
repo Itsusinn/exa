@@ -1,8 +1,69 @@
 //! Read-only presentation shared by the live HUD and body page.
 use crate::theme::{ACCENT, DANGER, PAPER};
 use egui::Color32;
-use exa_native_client::Frame;
-use exa_protocol::{Cold, NeedsView, Shelter, ThermalView};
+use exa_native_client::{inventory::Portion, Frame};
+use exa_protocol::{Cold, NeedsView, Shelter, ThermalView, UseEffect};
+use std::borrow::Cow;
+
+pub(crate) fn duration(seconds: u16) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("{s} 秒"),
+        (m, 0) => format!("{m} 分钟"),
+        (m, s) => format!("{m} 分 {s} 秒"),
+    }
+}
+
+pub(crate) fn forage(seconds: u16) -> String {
+    format!("个人采果还需 {}", duration(seconds))
+}
+
+// The server reports max(personal, patch) at the time of the attempt.
+// The receipt has no location or live deadline. Never carry it into target selection.
+pub(crate) fn receipt(text: &str) -> Cow<'_, str> {
+    if let Some(wait) = text
+        .strip_prefix("此处还需等待 ")
+        .and_then(|s| s.split_once(" 秒才能"))
+        .filter(|(_, action)| *action == "采果。" || action.starts_with("采集"))
+        .and_then(|(seconds, _)| seconds.parse::<u16>().ok())
+    {
+        return format!("上次采集点 · 当时需等 {}（含个人冷却）", duration(wait)).into();
+    }
+    if let Some(wait) = text
+        .strip_prefix("还需 ")
+        .and_then(|s| s.strip_suffix(" 秒才能领取。"))
+        .and_then(|s| s.parse::<u16>().ok())
+    {
+        return format!("出生区 K 补给 · 申请时还需 {}", duration(wait)).into();
+    }
+    text.into()
+}
+
+pub(crate) const NEAR_FULL: u16 = 9500;
+
+pub(crate) fn recommend(p: Portion) -> bool {
+    // Keep the last five percent quiet. Outside the healing warning range,
+    // suggest a whole portion only when none of it would be wasted.
+    p.gain > 0 && p.level <= NEAR_FULL && (p.overflow == 0 || p.level <= 6500)
+}
+
+pub(crate) fn preview(p: Portion) -> String {
+    let stat = match p.effect {
+        UseEffect::Food(_) => "饱食",
+        UseEffect::Water(_) => "水分",
+    };
+    if p.gain == 0 {
+        return format!("{stat}已满 · 不消耗");
+    }
+    format!("{stat} {}", gain(p))
+}
+
+pub(crate) fn gain(p: Portion) -> String {
+    let mut label = format!("+{}", percent(p.gain));
+    if p.overflow > 0 {
+        label.push_str(&format!(" · 溢出 {}", percent(p.overflow)));
+    }
+    label
+}
 
 pub(crate) fn driving(frame: &Frame<'_>) -> bool {
     let m = frame.world;

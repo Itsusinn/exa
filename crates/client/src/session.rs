@@ -45,6 +45,7 @@ pub struct Session {
     pub column_design: Option<ColumnDesign>,
     assembly: Assembly,
     needs_request: u64,
+    provision_request: Option<(u32, u64)>,
     craft: crafting::Requests,
     unit_request: u64,
     utility_request: u64,
@@ -86,6 +87,7 @@ impl Default for Session {
             column_design: None,
             assembly: Assembly::Idle,
             needs_request: 0,
+            provision_request: None,
             craft: Default::default(),
             unit_request: 0,
             utility_request: 0,
@@ -193,6 +195,7 @@ impl Session {
     // counters monotone until that transport is retired.
     fn reset_world(&mut self) {
         self.frontier_events = FrontierEvents::default();
+        self.provision_request = None;
         self.craft.reset_login();
         self.utility_login = Default::default();
         self.utility_status = UtilityStatus::Idle;
@@ -623,10 +626,26 @@ impl Session {
             .map_or(0, |s| s.life.generation)
     }
 
+    /// Only a matching life and a published owner receipt can settle a supply request.
+    /// A later rest or bandage response can supersede it in the same snapshot.
+    pub fn provision_pending(&self) -> bool {
+        self.provision_request.is_some_and(|(life, id)| {
+            self.model
+                .survival
+                .as_ref()
+                .is_some_and(|s| s.life.generation == life && s.needs.request_id < id)
+        })
+    }
+
     pub fn needs(&mut self, action: NeedsAction) -> bool {
+        let provision = matches!(
+            action,
+            NeedsAction::Claim | NeedsAction::Use { .. } | NeedsAction::Gather { .. }
+        );
         if !self.model.ready
             || self.model.dead()
             || self.life_generation() == 0
+            || provision && self.provision_pending()
             || self.needs_request >= i64::MAX as u64
         {
             return false;
@@ -645,6 +664,9 @@ impl Session {
         match transport.send(message) {
             Ok(()) => {
                 self.needs_request = request_id;
+                if provision {
+                    self.provision_request = Some((self.life_generation(), request_id));
+                }
                 true
             }
             Err(e) => {
@@ -1367,6 +1389,11 @@ mod tests {
         assert_eq!(session.needs_request, 0);
         assert!(session.needs(NeedsAction::Claim));
         assert_eq!(session.needs_request, 1);
+        assert!(session.provision_pending());
+        assert!(!session.needs(NeedsAction::Claim));
+        session.model.survival.as_mut().unwrap().life.generation += 1;
+        assert!(!session.provision_pending());
+        session.model.survival.as_mut().unwrap().life.generation -= 1;
         assert!(session.needs(NeedsAction::StartRest));
         session.model.survival.as_mut().unwrap().needs.rest = Some(RestView {
             action_id: 2,
@@ -1376,6 +1403,9 @@ mod tests {
         });
         session.edit_block(0., 1.4, false);
         assert_eq!(session.needs_request, 3);
+        assert!(session.provision_pending());
+        session.model.survival.as_mut().unwrap().needs.request_id = 2;
+        assert!(!session.provision_pending());
         assert_eq!(
             session
                 .model

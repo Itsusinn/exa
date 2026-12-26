@@ -119,6 +119,8 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
     let _ = game.event(Event::Button(Button::Left, Edge::Release), true);
 
     shortcut(&mut game, Key::K);
+    assert!(game.inventory().unwrap().provision_pending());
+    assert!(tap(&mut game, Key::K).intent.is_none());
     assert_eq!(game.inventory().unwrap().body().unwrap().bandages, 2);
     receipt(&mut game, 1);
     let inventory = game.inventory().unwrap();
@@ -187,7 +189,10 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
         .unwrap()
         .quantity;
     shortcut(&mut game, Key::U);
+    assert!(game.inventory().unwrap().use_stack(2).is_none());
+    assert!(tap(&mut game, Key::U).intent.is_none());
     receipt(&mut game, 6);
+    assert!(!game.inventory().unwrap().provision_pending());
     assert_eq!(
         game.frame().world.inventory.slots[2]
             .as_ref()
@@ -215,6 +220,7 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
         Some(Gather::Berries)
     );
     shortcut(&mut game, Key::H);
+    assert!(tap(&mut game, Key::H).intent.is_none());
     receipt(&mut game, 7);
     assert!(game
         .frame()
@@ -222,6 +228,10 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
         .inventory
         .iter()
         .any(|s| s.item_id == BERRIES && s.quantity == 1));
+    shortcut(&mut game, Key::H);
+    receipt(&mut game, 8);
+    let n = game.inventory().unwrap().body().unwrap().needs;
+    assert!(n.feedback.starts_with("此处还需等待 ") && n.forage_in > 0);
 
     let _ = tap(&mut game, Key::Tab);
     let _ = game.set_ui(Ui {
@@ -276,6 +286,11 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
     assert_eq!(fs::read(dir.join("id")).unwrap(), id);
     assert_eq!(game.frame().world.inventory.slots, slots);
     assert_eq!(game.frame().world.inventory.revision, 0);
+    let items = game.inventory().unwrap();
+    let n = items.body().unwrap().needs;
+    assert!(n.claim_in > 0 && n.forage_in > 0 && n.feedback.is_empty());
+    assert_eq!(n.request_id, 0);
+    assert!(!items.provision_pending());
     assert_eq!(submit(&mut game, old), Err(CommandError::Stale));
     eprintln!("same identity reopened with all 36 slots and tool instances preserved");
     let _ = game.request_exit();

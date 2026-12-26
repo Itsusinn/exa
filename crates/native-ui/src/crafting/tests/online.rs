@@ -539,8 +539,8 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             frame.world = world;
         }
         let mut inventory = crate::inventory::State::default();
-        let mut bag =
-            (panel == Panel::Inventory).then(|| inventory.begin(&d.game, panel, &mut raw, false));
+        let mut bag = matches!(panel, Panel::Inventory | Panel::Body)
+            .then(|| inventory.begin(&d.game, panel, &mut raw, false));
         if name == "risk-craft" {
             d.page.reset();
         }
@@ -585,6 +585,16 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         ok &= match name {
             "spawn" => visible("晴") && !visible("°C") && !visible("耐久"),
             "berries" | "berries-small" => visible("采果还需") && !visible("H 采野果"),
+            "wait" | "wait-small" => {
+                visible("个人采果还需") && visible("含个人冷却") && !visible("H 采野果")
+            }
+            "water" | "water-small" => {
+                visible("水分 +") && !visible("U 饮水") && !visible("H 饮水")
+            }
+            "bottle" => visible("饮用一份") && visible("水分 +"),
+            "body" | "body-small" => {
+                visible("个人采果还需") && visible("快捷栏 饮用水") && visible("溢出")
+            }
             "pine" => visible("采集 · 背包 松木 +1"),
             "pending" => visible("制作请求已提交") && !visible("已完成"),
             "working" => visible("制作中 · 剩余") && !visible("已完成"),
@@ -897,6 +907,55 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
     wait(&mut d.game, |g| count(g, "exa:berries") == 1);
     for (name, size) in [("berries", [1280, 800]), ("berries-small", [430, 370])] {
         capture(&mut d, Panel::None, name, size, "采得一份野果", None)?;
+    }
+    let again = d.game.inventory().unwrap().gather().unwrap();
+    assert_eq!(
+        d.game.dispatch(scope, Command::Inventory(again)).dispatch,
+        Some(Ok(()))
+    );
+    wait(&mut d.game, |g| {
+        g.inventory()
+            .unwrap()
+            .body()
+            .unwrap()
+            .needs
+            .feedback
+            .starts_with("此处还需等待")
+    });
+    for (name, size) in [("wait", [1280, 800]), ("wait-small", [430, 370])] {
+        capture(&mut d, Panel::None, name, size, "上次采集点", None)?;
+    }
+    let claim = d.game.inventory().unwrap().claim().unwrap();
+    assert_eq!(
+        d.game.dispatch(scope, Command::Inventory(claim)).dispatch,
+        Some(Ok(()))
+    );
+    wait(&mut d.game, |g| {
+        g.inventory().unwrap().body().unwrap().needs.claim_in > 0
+    });
+    assert_eq!(
+        d.game.dispatch(scope, Command::SelectSlot(2)).dispatch,
+        Some(Ok(()))
+    );
+    wait(&mut d.game, |g| g.frame().world.inventory.selected == 2);
+    for (name, size) in [("water", [1280, 800]), ("water-small", [430, 370])] {
+        capture(&mut d, Panel::None, name, size, "溢出", None)?;
+    }
+    for (panel, name, size, marker) in [
+        (Panel::Inventory, "bottle", [1280, 800], "溢出"),
+        (Panel::Body, "body", [1280, 800], "出生区 K 应急补给还需"),
+        (
+            Panel::Body,
+            "body-small",
+            [430, 370],
+            "出生区 K 应急补给还需",
+        ),
+    ] {
+        let _ = d.game.set_ui(controller::Ui {
+            panel,
+            ..Default::default()
+        });
+        capture(&mut d, panel, name, size, marker, None)?;
     }
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {

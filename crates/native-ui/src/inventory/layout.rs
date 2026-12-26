@@ -48,8 +48,17 @@ impl Pass<'_> {
                     ui.colored_label(DANGER, &self.frame.world.container_error);
                 }
                 if let Some(n) = self.items.as_ref().and_then(|v| v.body()).map(|b| b.needs) {
-                    if !n.feedback.is_empty() {
-                        ui.colored_label(ACCENT, format!("行动 #{}  {}", n.request_id, n.feedback));
+                    if self.items.as_ref().is_some_and(|v| v.provision_pending()) {
+                        ui.colored_label(ACCENT, "等待补给确认…");
+                    } else if !n.feedback.is_empty() {
+                        ui.colored_label(
+                            ACCENT,
+                            format!(
+                                "行动 #{}  {}",
+                                n.request_id,
+                                crate::vitals::receipt(&n.feedback)
+                            ),
+                        );
                     }
                 }
                 ui.separator();

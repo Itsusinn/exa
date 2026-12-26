@@ -48,7 +48,7 @@ fn fatigue_warns_before_each_melee_penalty_and_stays_quiet_while_resting() {
     });
     assert!(d.alerts().is_empty());
     d.idle();
-    assert!(d.labels.contains("短休 100 秒") && !d.labels.contains("秒后回血"));
+    assert!(d.labels.contains("短休 1 分 40 秒") && !d.labels.contains("秒后回血"));
     d.world.hp = 95;
     d.idle();
     assert!(d.labels.contains("5 秒后回血"));

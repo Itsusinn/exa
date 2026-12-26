@@ -45,7 +45,7 @@ impl Pass<'_, '_> {
             .iter()
             .any(|s| s.item_id == BANDAGE && s.quantity > 0)
         {
-            if n.near_spawn && n.claim_in == 0 {
+            if !self.view.provision_pending && n.near_spawn && n.claim_in == 0 {
                 "身体页领补给"
             } else {
                 "寻找绷带"
@@ -76,7 +76,7 @@ impl Pass<'_, '_> {
 
     pub(super) fn rest(&self, n: &NeedsView) -> Option<String> {
         let r = n.rest?;
-        let mut text = format!("短休 {} 秒", r.remaining_seconds);
+        let mut text = format!("短休 {}", vitals::duration(r.remaining_seconds));
         if self.controlling() {
             text.push_str("   Z 结束");
         }
@@ -108,6 +108,9 @@ impl Pass<'_, '_> {
         if n.dressing.is_some() {
             return "包扎后补充";
         }
+        if self.view.provision_pending {
+            return "等待补给确认";
+        }
         if self.controlling()
             && m.inventory
                 .slots
@@ -116,6 +119,9 @@ impl Pass<'_, '_> {
                 .and_then(available)
                 .is_some()
         {
+            if water && self.view.gather == Some(exa_native_client::inventory::Gather::Drink) {
+                return "H 水面直饮";
+            }
             return if water { "U 饮水" } else { "U 进食" };
         }
         if m.inventory.iter().any(|s| available(s).is_some()) {

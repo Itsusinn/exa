@@ -12,7 +12,7 @@ mod body;
 mod slots;
 #[cfg(test)]
 mod tests;
-pub use body::{Body, Gather, Target};
+pub use body::{Body, Gather, Portion, Target};
 pub use slots::{Click, Drag, Slot, Stack};
 
 type Position = [i32; 3];

@@ -28,6 +28,8 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 [游戏画面](crates/native-ui/src/hud/display.rs)左上角显示生命、食水、疲劳与短暂反馈，右上角显示时刻、同帧天气与目标。玩家编号和世代移到行动记录，身体页保留精确读数。[准星提示](crates/native-ui/src/hud/readings.rs)优先显示当前目标的操作与放置成本。[生存预警](crates/native-ui/src/hud/alerts.rs)在流血与两项伤害倒计时并发时合并倒计时，保留包扎建议。以上状态不写入世界存档。
 
+[食水预览](crates/native-client/src/host/inventory/body.rs)按登录物品表和本人状态计算一份的实得与溢出。超过 95% 时收起对应饮食建议，超过 65% 时不推荐会溢出的随身食水。两项阈值只影响提示。[身体页与 HUD](crates/native-ui/src/vitals.rs)分别显示个人采果倒计时、上次采集点在尝试时的综合等待和出生区补给冷却。Linux 单人重开与双人 QUIC 验证食水操作，满值和更换采集点用夹具覆盖，Vulkan 回读检查了 430×370 下的预览与倒计时。
+
 [制作页](crates/native-ui/README.md#随身制作与职业)优先列出可准备配方，支持教学定位、分类、中文搜索和同角色浏览恢复。[连续制作](crates/native-ui/src/crafting/batch.rs)逐件等待完工并重新预检。Linux 单人回环验证了两份松木做三次时产出八块木板后停止，以及主动停止、离页、换页和失焦。Vulkan 回读检查了松木定位、窄屏列表和连续制作确认页。
 
 [方块反馈](crates/native-client/src/controller/feedback.rs)在提交后最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。

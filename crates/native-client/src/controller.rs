@@ -571,6 +571,19 @@ impl Controller {
                     if inventory == Some(Shortcut::Unavailable) && self.context.panel == Panel::None
                     {
                         let reason = match command {
+                            Key::Gather | Key::ClaimProvisions | Key::UseSlot(_)
+                                if self.inventory().is_some_and(|v| v.provision_pending()) =>
+                            {
+                                return effects;
+                            }
+                            Key::UseSlot(i)
+                                if self
+                                    .inventory()
+                                    .and_then(|v| v.portion(i))
+                                    .is_some_and(|p| p.gain == 0) =>
+                            {
+                                "已经满了，无需使用。"
+                            }
                             Key::Interact => "未找到目标 · 靠近并瞄准容器或设备再按 E",
                             Key::Gather => "未找到采集点 · 瞄准近处水面、草地或树叶再按 H",
                             Key::UseSlot(_) => "快捷栏为空 · 选中食物或饮用水再按 U",

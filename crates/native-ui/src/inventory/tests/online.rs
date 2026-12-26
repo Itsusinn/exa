@@ -158,6 +158,9 @@ fn survival_pointer_transfer_and_publication() {
     let bottles = slot.entry.quantity;
     d.choose(Control::Cell(Player(2)), Primary);
     d.choose(Control::Use(2), Primary);
+    assert!(d.game.inventory().unwrap().provision_pending());
+    let duplicate = d.click(Control::Use(2), Primary);
+    assert!(duplicate.request.is_none() && duplicate.cue.is_none());
     d.wait(|f| {
         let needs = &f.world.survival.as_ref().unwrap().needs;
         needs.request_id == 1
@@ -235,6 +238,16 @@ fn survival_pointer_transfer_and_publication() {
     );
     d.idle();
     assert_eq!(d.panel, Panel::None);
+    d.key(Key::Tab);
+    d.key(Key::B);
+    d.choose(Control::Claim, Primary);
+    assert!(d.game.inventory().unwrap().provision_pending());
+    assert!(d.click(Control::Claim, Primary).request.is_none());
+    d.wait(|f| f.world.survival.as_ref().unwrap().needs.claim_in > 0);
+    d.idle();
+    assert!(!d.game.inventory().unwrap().provision_pending());
+    let cooling = d.click(Control::Claim, Primary);
+    assert!(cooling.request.is_none() && cooling.cue.is_none());
     let _ = d.game.request_exit();
     d.wait(|f| f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending);
 }

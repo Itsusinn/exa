@@ -60,7 +60,7 @@
 | 背包、聊天和箱子 | [世界面板](crates/native-desktop/src/ui/world.rs)与控制器同步当前界面。[背包](crates/native-client/src/host/inventory.rs)区分等待箱子和已打开箱子 | 只接受请求位置的新快照。等候超过 3 秒、访问丢失或位置变化时关闭。旧快照不能重开 |
 | 随身制作 | 生存背包按 C 进入[制作页](crates/native-ui/src/crafting.rs)，选择配方、修理或拆解目标格后确认。[控制器](crates/native-client/src/host/crafting.rs)校验本次选择并提交 | 重选、离开或失焦清除未提交操作。收起界面后已开始的动作继续，死亡或切换会话时清理界面 |
 | [连续制作](crates/native-ui/src/crafting/batch.rs) | 普通制作一次确认 1–10 次。只有当前请求成功完工、没有其他待确认或活动请求时，才用最新目录重新准备并提交下一次 | 材料不足、拒绝、中断、切换配方、停止后续、失焦或离页均停止续做。当前提交仍由服务端结算。[浏览状态](crates/native-ui/src/crafting/browser.rs)只在同一会话和角色内恢复，不恢复操作或确认 |
-| 食用、饮用、领取与采果 | [会话](crates/client/src/session.rs)成功入队才推进独立请求号。[权威处理](crates/server/src/voxel/needs.rs)核对连接 ID、存活世代、请求号、库存版本和物品或射线目标，先在副本试算，再整体提交。快照携带本人最近一次处理结果 | 相同或更早的请求号不重复处理。失败也占用请求号，断线不重发。换代清理回复，背包、箱子、编辑与设备命令也检查世代。运动确认序号不参与物品操作 |
+| 食用、饮用、领取与采果 | [会话](crates/client/src/session.rs)成功入队才推进独立请求号。同一世代只允许一项食水请求等待回执，期间仍可休息或包扎。本人快照的回执号达到或超过该请求号时解除等待，换代或重置世界时等待失效。[权威处理](crates/server/src/voxel/needs.rs)核对连接 ID、存活世代、请求号、库存版本和物品或射线目标，先在副本试算，再整体提交。快照携带本人最近一次处理结果 | 相同或更早的请求号不重复处理。失败也占用请求号，断线不重发。换代清理回复，背包、箱子、编辑与设备命令也检查世代。运动确认序号不参与物品操作 |
 | 物品显示 | 联网时[背包槽位](crates/native-client/src/host/inventory/slots.rs)用本次登录定义计算分类、数量上限、耐久与重量。离线演示从[共享物品表](crates/catalog/src/lib.rs)初始化 | 已知 ID 保留[中文名称](crates/client/src/presentation.rs)，陌生 ID 归入“其他”。断线清除登录定义，重连重新接收 |
 | 选取、分堆、拖放 | [背包槽位](crates/native-client/src/host/inventory/slots.rs) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[服务端](crates/server/src/voxel/containers.rs) 重验位置、版本、可达性和容量 |
 | 采掘、放置、拾取反馈 | [Observer](crates/native-client/src/controller/feedback.rs)比对原目标、背包版本和权威变化，连续操作使归因不明确时等待 850 ms | 换人、掉线、拒绝、地形丢失或版本跳变会撤销观察。[手部动作](crates/native-renderer/src/actors/hand.rs)只表示意图 |

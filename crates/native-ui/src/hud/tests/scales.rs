@@ -114,7 +114,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
             "生命垂危",
             "失温 · 5 秒后扣血",
             "32°C ↓ 严重失温",
-            "短休 158 秒 · 暂停回血",
+            "短休 2 分 38 秒 · 暂停回血",
             "撬棍  ·  耐久 1/60",
         ] {
             visible(out, text);
@@ -344,7 +344,7 @@ fn narrow_warnings_fit_before_goals_and_panels() {
                     let result = visible(out, "靠近后重新瞄准");
                     assert!(result.top() > visible(out, "生命垂危").bottom());
                     assert!(result.bottom() < visible(out, "左键开始控制视角").top());
-                    visible(out, "短休 158 秒 · 暂停回血");
+                    visible(out, "短休 2 分 38 秒 · 暂停回血");
                     visible(out, "饱食 0%");
                     visible(out, "水分 0%");
                     visible(out, "32°C ↓ 严重失温");

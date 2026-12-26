@@ -308,13 +308,108 @@ fn container_and_supplies_use_actual_names_and_survival_state() {
         instance: None,
         quantity: 1,
     });
-    assert_eq!(hint(&d), "E 打开箱子    U 进食（口粮）");
+    assert_eq!(hint(&d), "E 打开箱子");
+    d.world.survival.as_mut().unwrap().needs.food = 5500;
+    assert_eq!(hint(&d), "E 打开箱子    U 进食（口粮）+45.00%");
     d.world.survival.as_mut().unwrap().needs.food = 10_000;
     assert_eq!(hint(&d), "E 打开箱子");
     d.world.inventory.slots[0].as_mut().unwrap().item_id = "exa:drinking_water".into();
-    assert_eq!(hint(&d), "E 打开箱子    U 饮水（饮用水）");
+    d.world.survival.as_mut().unwrap().needs.water = 9997;
+    assert_eq!(hint(&d), "E 打开箱子");
+    d.world.survival.as_mut().unwrap().needs.water = 6000;
+    assert_eq!(
+        hint(&d),
+        "E 打开箱子    U 饮水（饮用水）+40.00% · 溢出 10.00%"
+    );
     d.world.calendar.as_mut().unwrap().0 = GameMode::Sandbox;
     assert_eq!(hint(&d), "E 打开箱子");
+}
+
+#[test]
+fn portion_uses_login_effect_and_distinguishes_a_single_unit_from_full() {
+    use crate::vitals::{preview, recommend};
+    let mut d = Driver::new();
+    let mut rows: Vec<_> = d
+        .world
+        .item_registry
+        .take()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    rows.iter_mut().find(|i| i.id == RATION).unwrap().effect =
+        Some(exa_protocol::UseEffect::Food(1234));
+    d.world.item_registry = Some(rows.try_into().unwrap());
+    d.world.inventory.slots[0] = Some(InventoryEntry {
+        item_id: RATION.into(),
+        quantity: 1,
+        instance: None,
+    });
+    let f = frame(&d.game, &d.world, false, 1);
+    let s = readings::stack(&f, 0).unwrap();
+    for (food, label, show) in [
+        (10000, "饱食已满 · 不消耗", false),
+        (9999, "饱食 +0.01% · 溢出 12.33%", false),
+        (8767, "饱食 +12.33% · 溢出 0.01%", false),
+        (8766, "饱食 +12.34%", true),
+        (0, "饱食 +12.34%", true),
+    ] {
+        let p = s
+            .portion(&NeedsView {
+                food,
+                water: 10000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(preview(p), label);
+        assert_eq!(recommend(p), show);
+    }
+}
+
+#[test]
+fn cooldown_receipts_are_historical_and_never_rearm_on_repeated_snapshots() {
+    use crate::vitals::{duration, receipt};
+    for (s, label) in [
+        (1, "1 秒"),
+        (59, "59 秒"),
+        (60, "1 分钟"),
+        (61, "1 分 1 秒"),
+        (1800, "30 分钟"),
+    ] {
+        assert_eq!(duration(s), label);
+    }
+    assert_eq!(
+        receipt("还需 1799 秒才能领取。"),
+        "出生区 K 补给 · 申请时还需 29 分 59 秒"
+    );
+    assert_eq!(
+        receipt("此处还需等待 ? 秒才能采果。"),
+        "此处还需等待 ? 秒才能采果。"
+    );
+    let mut d = Driver::new();
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.request_id = 1;
+    n.feedback = "此处还需等待 600 秒才能采果。".into();
+    n.forage_in = 299;
+    d.idle();
+    assert!(d
+        .labels
+        .contains("上次采集点 · 当时需等 10 分钟（含个人冷却）"));
+    d.world.body.position[0] += 16.;
+    let mut view = View::new(&d.game, d.panel, &d.settings);
+    view.gather = Some(Gather::Berries);
+    for (left, expected) in [
+        (299, "个人采果还需 4 分 59 秒"),
+        (1, "个人采果还需 1 秒"),
+        (0, "H 采野果"),
+    ] {
+        d.world.survival.as_mut().unwrap().needs.forage_in = left;
+        let f = frame(&d.game, &d.world, false, 1);
+        assert_eq!(readings::interaction(&f, &view), expected);
+    }
+    d.time += 3.;
+    d.idle();
+    assert!(!d.labels.contains("上次采集点"));
 }
 
 #[test]
@@ -329,6 +424,11 @@ fn gathering_distinguishes_surface_targets_and_personal_cooldown() {
     };
     let water = Some(Gather::Drink);
     let berries = Some(Gather::Berries);
+    for level in [10_000, 9997, 9501] {
+        d.world.survival.as_mut().unwrap().needs.water = level;
+        assert!(!hint(&d, water, None).contains("H 饮水"));
+    }
+    d.world.survival.as_mut().unwrap().needs.water = 9500;
     assert!(
         hint(&d, water, None).contains("水面 · H 饮水"),
         "Missing surface target"
@@ -908,6 +1008,9 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     assert!(d.hud.feedback.held_until < d.time && d.hud.feedback.hurt_until < d.time);
     d.world.inventory.selected = 8;
     d.idle();
+    assert!(d.labels.contains("饱食 +2.00% · 溢出 43.00%"));
+    assert!(!d.labels.contains("U 进食"));
+    d.world.survival.as_mut().unwrap().needs.food = 4000;
     d.time += 2.;
     d.idle();
     assert!(!d.hud.consumes(warning));

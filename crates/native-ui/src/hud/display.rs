@@ -116,7 +116,10 @@ impl Pass<'_, '_> {
         let mut hp = self.hp();
         let alerts = self.alerts();
         if let Some(r) = self.needs().and_then(|n| n.rest) {
-            hp.push_str(&format!("    短休 {} 秒", r.remaining_seconds));
+            hp.push_str(&format!(
+                "    短休 {}",
+                vitals::duration(r.remaining_seconds)
+            ));
         }
         // Measure the actual font. Reserve distinct rows before laying out any panel.
         let mut lines = vec![(
@@ -328,7 +331,12 @@ impl Pass<'_, '_> {
                 && self.frame.world.hp > 30
                 && n.wounds.iter().all(|w| w.damage == 0)
             {
-                if idle_aim && n.near_spawn && n.claim_in == 0 && alerts.is_empty() {
+                if idle_aim
+                    && !self.view.provision_pending
+                    && n.near_spawn
+                    && n.claim_in == 0
+                    && alerts.is_empty()
+                {
                     hp.push_str("    K 领食水与绷带");
                 } else {
                     hp.push_str("    Z 短休");
@@ -546,21 +554,29 @@ impl Pass<'_, '_> {
             }
             .paint(ui.painter(), rect, stack.as_ref());
             let worn = stack.as_ref().is_some_and(|s| s.worn());
+            let portion = stack.as_ref().and_then(|s| s.portion(self.needs()?));
             let repeated = chosen
                 && stack.as_ref().is_some_and(|s| {
                     hint.contains(s.name.as_ref())
-                        || self
-                            .hud
-                            .feedback
-                            .message(self.now)
-                            .is_some_and(|(text, _, _)| text.contains(s.name.as_ref()))
+                        || portion.is_none()
+                            && self
+                                .hud
+                                .feedback
+                                .message(self.now)
+                                .is_some_and(|(text, _, _)| text.contains(s.name.as_ref()))
                 });
             let showing = chosen && (worn || !repeated && self.now < self.hud.feedback.held_until);
             let hover = self.view.capture == Capture::Free && ui.rect_contains_pointer(rect);
             if showing || hover {
                 let text = stack.map_or_else(
                     || "空手".into(),
-                    |s| format!("{}  ·  {}", s.name, icons::detail(&s)),
+                    |s| {
+                        let mut text = format!("{}  ·  {}", s.name, icons::detail(&s));
+                        if let Some(p) = portion {
+                            text.push_str(&format!("   {}", vitals::preview(p)));
+                        }
+                        text
+                    },
                 );
                 if showing {
                     caption = true;
@@ -580,7 +596,7 @@ impl Pass<'_, '_> {
                 pitch - 4.,
             );
             ui.painter().rect_filled(r, 5, INK);
-            line(ui, r, &text, if worn { DANGER } else { PAPER }, 16.);
+            reading(ui, r, &text, if worn { DANGER } else { PAPER }, 16.);
         }
         caption
     }

@@ -85,6 +85,15 @@ impl Pass<'_> {
                 f32::from(n.melee_ticks) / TICKS_PER_SECOND as f32
             ));
         });
+        let items = self.items.as_ref().unwrap();
+        let can_claim = !items.provision_pending()
+            && n.near_spawn
+            && n.claim_in == 0
+            && !vitals::driving(&self.frame);
+        let urgent = n.dressing.is_some() || n.wounds.iter().any(|w| w.bleeding > 0);
+        if !urgent {
+            self.supplies(ui, n);
+        }
         ui.label(climate(n));
         if let Some(reason) = vitals::care_blocker(&self.frame) {
             ui.colored_label(ACCENT, format!("包扎或短休前，请{reason}。"));
@@ -133,7 +142,7 @@ impl Pass<'_> {
                     slot + 1
                 ));
             } else {
-                let source = if n.near_spawn && n.claim_in == 0 && !vitals::driving(&self.frame) {
+                let source = if can_claim {
                     "没有绷带，点「领取应急补给」。"
                 } else {
                     "没有绷带，可用石刀和布料制作，或寻找诊所药箱。"
@@ -156,13 +165,16 @@ impl Pass<'_> {
             };
             ui.colored_label(
                 GOOD,
-                format!("短休剩余 {} 秒    {healing}", r.remaining_seconds),
+                format!(
+                    "短休剩余 {}    {healing}",
+                    vitals::duration(r.remaining_seconds)
+                ),
             );
         }
         let items = self.items.as_ref().unwrap();
         let treat = items.treat().map(Choice::Submit);
         let rest = items.rest().map(Choice::Submit);
-        let claim = items.claim().map(Choice::Submit);
+        let claim = items.claim().filter(|_| can_claim).map(Choice::Submit);
         ui.horizontal_wrapped(|ui| {
             self.button(ui, &treatment, Control::Treat, treat, true);
             let label = if n.rest.is_some() {
@@ -173,14 +185,8 @@ impl Pass<'_> {
             self.button(ui, label, Control::Rest, rest, false);
             self.button(ui, "领取应急补给", Control::Claim, claim, false);
         });
-        if !n.near_spawn {
-            ui.colored_label(MUTED, "应急补给仅限出生区。");
-        }
-        if n.claim_in > 0 {
-            ui.colored_label(MUTED, format!("应急补给还需 {} 秒。", n.claim_in));
-        }
-        if n.forage_in > 0 {
-            ui.colored_label(MUTED, format!("再次采集还需 {} 秒。", n.forage_in));
+        if urgent {
+            self.supplies(ui, n);
         }
         ui.colored_label(
             MUTED,
@@ -190,6 +196,30 @@ impl Pass<'_> {
             MUTED,
             "止血后短休恢复伤势。食水均需超过 60%，体温至少 35°C。疲劳达 60% 和 90% 时近战变慢。",
         );
+    }
+
+    fn supplies(&self, ui: &mut Ui, n: &NeedsView) {
+        let items = self.items.as_ref().unwrap();
+        if let Some(held) = items.stack(super::Slot::Player(items.selected())) {
+            if let Some(p) = held.portion(n) {
+                ui.label(format!("快捷栏 {} · {}", held.name, vitals::preview(p)));
+            }
+        }
+        if n.forage_in > 0 || n.claim_in > 0 || !n.near_spawn {
+            ui.horizontal_wrapped(|ui| {
+                if n.forage_in > 0 {
+                    ui.colored_label(MUTED, vitals::forage(n.forage_in));
+                }
+                if n.claim_in > 0 {
+                    ui.colored_label(
+                        MUTED,
+                        format!("出生区 K 应急补给还需 {}", vitals::duration(n.claim_in)),
+                    );
+                } else if !n.near_spawn {
+                    ui.colored_label(MUTED, "K 应急补给仅限出生区。");
+                }
+            });
+        }
     }
 
     fn part(&mut self, ui: &mut Ui, part: BodyPart, w: Wound, selected: BodyPart) {

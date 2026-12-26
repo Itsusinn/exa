@@ -1,6 +1,6 @@
 use super::{Choice, Control, Pass};
-use crate::icons;
 use crate::theme::{display, ACCENT, BORDER, GOOD, HOVER, INK, MUTED, PAPER, SURFACE};
+use crate::{icons, vitals};
 use egui::{vec2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui};
 use exa_native_client::inventory::{Drag, Slot, Stack};
 use exa_protocol::{ItemKind, UseEffect, CONTAINER_SLOTS, HOTBAR_SLOTS, INVENTORY_SLOTS};
@@ -346,21 +346,26 @@ impl<'a> Pass<'a> {
                 );
             }
         }
-        if let (Slot::Player(index), Some(effect)) = (slot, s.definition.and_then(|d| d.effect)) {
-            let (verb, stat, value) = match effect {
-                UseEffect::Food(n) => ("食用", "饱食", n),
-                UseEffect::Water(n) => ("饮用", "水分", n),
+        let portion = self
+            .frame
+            .world
+            .survival
+            .as_ref()
+            .and_then(|owner| s.portion(&owner.needs));
+        if let (Slot::Player(index), Some(p)) = (slot, portion) {
+            let verb = match p.effect {
+                UseEffect::Food(_) => "食用一份",
+                UseEffect::Water(_) => "饮用一份",
             };
-            let action = self.items.as_ref().and_then(|v| v.use_stack(index));
-            if let Some(action) = action {
-                self.button(
-                    ui,
-                    &format!("{verb}一份  ·  {stat} +{:.1}%", f32::from(value) / 100.),
-                    Control::Use(index),
-                    Some(Choice::Submit(action)),
-                    true,
-                );
-            }
+            let action = self
+                .items
+                .as_ref()
+                .and_then(|v| v.use_stack(index))
+                .map(Choice::Submit);
+            let tint = if p.overflow > 0 { ACCENT } else { GOOD };
+            ui.colored_label(tint, vitals::preview(p));
+            // Keep the hit target stable as the hundredths change.
+            self.button(ui, verb, Control::Use(index), action, p.overflow == 0);
         }
         ui.label(format!("整组重量    {}", measure(s.mass_g, "kg")));
         ui.label(format!("整组体积    {}", measure(s.volume_ml, "L")));

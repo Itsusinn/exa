@@ -41,12 +41,11 @@ fn receipt(r: &mut Run, id: u64, revision: u64, prefix: &str) -> Result<()> {
     Ok(())
 }
 
-fn aim(r: &mut Run, action: Gather, label: &str) -> Result<()> {
+fn aim(r: &mut Run, action: Gather) -> Result<()> {
     for pitch in [-1.4, -1., -0.8, -0.6] {
         for i in 0..16 {
             r.look(std::f32::consts::TAU * i as f32 / 16., pitch)?;
             if r.c.game.inventory().and_then(|v| v.gather_hint()) == Some(action) {
-                ensure!(r.frame()?.has(label), "Missing HUD action for {action:?}");
                 return Ok(());
             }
         }
@@ -115,7 +114,7 @@ fn supplies(r: &mut Run) -> Result<()> {
     })?;
     let hud = r.frame()?;
     ensure!(
-        hud.has("U 饮水") && !hud.has("K 领食水与绷带"),
+        !hud.has("U 饮水") && !hud.has("K 领食水与绷带") && hud.has("溢出"),
         "Wrong water or claim shortcut"
     );
     r.tap(Key::U)?;
@@ -138,7 +137,8 @@ fn supplies(r: &mut Run) -> Result<()> {
     r.tap(Key::U)?;
     r.drain()?;
     ensure!(body(r)?.needs.request_id == 2 && r.c.game.frame().world.inventory.slots == expected);
-    click(r, "食用一份  ·  饱食 +45.0%")?;
+    ensure!(r.frame()?.has("溢出"));
+    click(r, "食用一份")?;
     receipt(r, 3, 3, "已使用 口粮")?;
     expected[1].as_mut().unwrap().quantity -= 1;
     ensure!(r.c.game.frame().world.inventory.slots == expected && body(r)?.needs.food >= 9998);
@@ -151,13 +151,15 @@ fn supplies(r: &mut Run) -> Result<()> {
                 .and_then(|v| v.body())
                 .is_some_and(|b| b.needs.water < 10000)
     })?;
-    aim(r, Gather::Drink, "水面 · H 饮水")?;
+    aim(r, Gather::Drink)?;
+    ensure!(!r.frame()?.has("H 饮水"));
     let before = r.c.game.frame().world.inventory.clone();
     r.tap(Key::H)?;
     receipt(r, 4, 3, "已从水面饮水")?;
     ensure!(r.c.game.frame().world.inventory == before && body(r)?.needs.water >= 9998);
 
-    aim(r, Gather::Berries, "H 采野果")?;
+    aim(r, Gather::Berries)?;
+    ensure!(r.frame()?.has("H 采野果"));
     r.tap(Key::H)?;
     receipt(r, 5, 4, "采得一份野果")?;
     let slots = &r.c.game.frame().world.inventory.slots;
@@ -167,7 +169,7 @@ fn supplies(r: &mut Run) -> Result<()> {
     ensure!(slots == &expected && body(r)?.needs.forage_in > 0);
     let hud = r.frame()?;
     ensure!(
-        hud.has("采果还需") && !hud.has("H 采野果"),
+        hud.has("个人采果还需") && !hud.has("H 采野果"),
         "Missing harvest cooldown"
     );
     r.look(0., -0.1)?;

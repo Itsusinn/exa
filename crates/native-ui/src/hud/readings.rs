@@ -1,5 +1,6 @@
 use super::View;
 use crate::theme::{ACCENT, DANGER, GOOD, PAPER};
+use crate::vitals;
 use egui::Color32;
 use exa_native_client::{
     controller::ActionNotice,
@@ -89,7 +90,7 @@ impl Feedback {
             {
                 self.needs = Some((n.request_id, n.feedback.clone()));
                 if initialized && !n.feedback.is_empty() && !matches!(next, Some((_, DANGER))) {
-                    next = Some((remedy(&n.feedback).into(), PAPER));
+                    next = Some((vitals::receipt(remedy(&n.feedback)).into_owned(), PAPER));
                 }
             }
         }
@@ -286,28 +287,26 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     let remains = survival
         .and_then(|s| s.remains.iter().find(|bag| bag.reachable))
         .map(|bag| format!("G 拾取遗物包 · {} 格", bag.stacks));
-    let gather = survival.and_then(|s| {
+    let supplies = survival.filter(|_| !view.provision_pending);
+    let gather = supplies.and_then(|s| {
         let n = &s.needs;
         match view.gather? {
-            Gather::Drink if n.water >= 10_000 => None,
+            Gather::Drink if n.water > vitals::NEAR_FULL => None,
             Gather::Drink if target.is_none() => Some("水面 · H 饮水".into()),
             Gather::Drink => Some("H 饮水".into()),
             Gather::Berries if n.forage_in == 0 => Some("H 采野果".into()),
-            Gather::Berries => Some(format!("采果还需 {} 秒", n.forage_in)),
+            Gather::Berries => Some(vitals::forage(n.forage_in)),
         }
     });
-    let consume = survival.and_then(|s| {
+    let consume = supplies.and_then(|s| {
         let held = stack(frame, m.inventory.selected)?;
-        if held.entry.quantity == 0 || held.entry.instance.is_some() {
-            return None;
-        }
-        match held.definition?.effect? {
-            UseEffect::Food(_) if s.needs.food < 10_000 => Some(format!("U 进食（{}）", held.name)),
-            UseEffect::Water(_) if s.needs.water < 10_000 => {
-                Some(format!("U 饮水（{}）", held.name))
-            }
-            _ => None,
-        }
+        let p = held.portion(&s.needs)?;
+        let verb = match p.effect {
+            UseEffect::Food(_) => "进食",
+            UseEffect::Water(_) if view.gather == Some(Gather::Drink) => return None,
+            UseEffect::Water(_) => "饮水",
+        };
+        vitals::recommend(p).then(|| format!("U {verb}（{}）{}", held.name, vitals::gain(p)))
     });
     // Keep the cost next to the target, even on a surface that also offers gathering.
     // Personal shortcuts yield to the two most relevant actions at the point of aim.

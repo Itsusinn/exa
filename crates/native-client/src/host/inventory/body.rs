@@ -1,6 +1,36 @@
-use super::{Action, BodyPart, Inventory, NeedsAction, NeedsView, Operation, Position, Slot};
+use super::{
+    Action, BodyPart, Inventory, NeedsAction, NeedsView, Operation, Position, Slot, Stack,
+};
 use crate::input::Direction;
-use exa_protocol::{BANDAGE, WATER};
+use exa_protocol::{UseEffect, BANDAGE, WATER};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Portion {
+    pub effect: UseEffect,
+    pub level: u16,
+    pub gain: u16,
+    pub overflow: u16,
+}
+
+impl Stack<'_> {
+    pub fn portion(&self, needs: &NeedsView) -> Option<Portion> {
+        if self.entry.quantity == 0 || self.entry.instance.is_some() {
+            return None;
+        }
+        let effect = self.definition?.effect?;
+        let (level, amount) = match effect {
+            UseEffect::Food(amount) => (needs.food, amount),
+            UseEffect::Water(amount) => (needs.water, amount),
+        };
+        let gain = amount.min(10_000u16.saturating_sub(level));
+        Some(Portion {
+            effect,
+            level,
+            gain,
+            overflow: amount - gain,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -32,6 +62,15 @@ pub struct Body<'a> {
 }
 
 impl<'a> Inventory<'a> {
+    pub fn provision_pending(&self) -> bool {
+        self.session.provision_pending()
+    }
+
+    pub fn portion(&self, slot: u8) -> Option<Portion> {
+        self.stack(Slot::Player(slot))?
+            .portion(&self.session.model.survival.as_ref()?.needs)
+    }
+
     pub fn body(&self) -> Option<Body<'a>> {
         let m = &self.session.model;
         let needs = &m.survival.as_ref()?.needs;
@@ -71,12 +110,25 @@ impl<'a> Inventory<'a> {
 
     fn needs(&self, action: NeedsAction) -> Option<Action> {
         self.session.model.survival.as_ref()?;
+        if matches!(
+            action,
+            NeedsAction::Claim | NeedsAction::Use { .. } | NeedsAction::Gather { .. }
+        ) && self.provision_pending()
+        {
+            return None;
+        }
         Some(self.action(Operation::Needs(action)))
     }
 
     pub fn use_stack(&self, slot: u8) -> Option<Action> {
-        let item_id = self.stack(Slot::Player(slot))?.entry.item_id.clone();
+        let item_id = self.usable_stack(slot)?.entry.item_id.clone();
         self.needs(NeedsAction::Use { slot, item_id })
+    }
+
+    fn usable_stack(&self, slot: u8) -> Option<Stack<'a>> {
+        let needs = &self.session.model.survival.as_ref()?.needs;
+        self.stack(Slot::Player(slot))
+            .filter(|s| !s.portion(needs).is_some_and(|p| p.gain == 0))
     }
 
     pub fn treat(&self) -> Option<Action> {
@@ -164,7 +216,7 @@ impl<'a> Inventory<'a> {
         };
         match request {
             NeedsAction::Use { slot, item_id } => self
-                .stack(Slot::Player(*slot))
+                .usable_stack(*slot)
                 .is_some_and(|s| &s.entry.item_id == item_id),
             NeedsAction::Gather { yaw, pitch, .. } => {
                 self.session.gather_target(*yaw, *pitch).as_ref() == Some(request)

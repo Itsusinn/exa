@@ -172,6 +172,19 @@ fn open_waits_for_new_matching_snapshot_and_expires_by_wall_clock() {
 }
 
 #[test]
+fn full_portions_cannot_be_submitted_from_an_old_button() {
+    let mut h = host();
+    h.session.load_demo();
+    h.session.model.survival = host().session.model.survival;
+    h.session.model.inventory.slots[5] = Some(stack(RATION, 1));
+    h.session.model.survival.as_mut().unwrap().needs.food = 9999;
+    let old = view(&h).use_stack(5).unwrap();
+    h.session.model.survival.as_mut().unwrap().needs.food = 10000;
+    assert!(view(&h).use_stack(5).is_none());
+    assert_eq!(h.submit_inventory(old), Err(CommandError::Stale));
+}
+
+#[test]
 fn identity_life_scope_and_same_revision_item_substitution_invalidate_clicks() {
     let mut h = host();
     let m = &mut h.session.model;
