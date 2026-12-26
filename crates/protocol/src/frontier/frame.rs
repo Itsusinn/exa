@@ -112,9 +112,9 @@ impl FrontierSnapshot {
         // Sandbox keeps its actor even at zero HP until respawn.
         let expected = mode == GameMode::Sandbox || generation.is_some();
         check_actor(snapshot, player_id, expected)?;
-        let position = snapshot.body.position;
-        self.scene
-            .validate_for(position, &snapshot.actors)
+        let near = self
+            .scene
+            .validate_view(snapshot.body.position, &snapshot.actors)
             .map_err(Error::Scene)?;
         let now = self.clock.elapsed_ticks();
         let private = self.private.as_deref();
@@ -126,8 +126,12 @@ impl FrontierSnapshot {
             (None, Some(_)) => return Err(Error::UnexpectedPrivate),
             (None, None) => {}
         }
+        // validate_for above already checked the private page and panel.
         self.notices
-            .validate_for(&self.scene, position, now, private)
+            .check_header(&self.scene, now, private)
+            .map_err(Error::Notices)?;
+        self.notices
+            .merge(&self.scene, near, now, private)
             .map_err(Error::Notices)
     }
 

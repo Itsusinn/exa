@@ -310,7 +310,7 @@ impl PrivateSnapshot {
 // Catalog-independent bounds only. The same-frame check also enforces the
 // actual installed box, per-item stack limits and tool definitions.
 fn check_cargo(cargo: &VehicleCargo) -> Result<(), Error> {
-    if !(1..=MAX).contains(&cargo.target.id) || !(1..=MAX).contains(&cargo.target.revision) {
+    if !cargo.target.valid() {
         return Err(Error::Cargo);
     }
     let Some(slots) = &cargo.slots else {

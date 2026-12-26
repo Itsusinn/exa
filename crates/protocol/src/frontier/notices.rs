@@ -84,6 +84,20 @@ impl Notices {
         private: Option<&PrivateSnapshot>,
     ) -> Result<(), Error> {
         let view = NearColumns::at(position).ok_or(Error::InvalidReceiver)?;
+        self.check_header(scene, elapsed_ticks, private)?;
+        // Standalone callers can mutate private fields between checks.
+        if let Some(snapshot) = private {
+            snapshot.validate().map_err(Error::Private)?;
+        }
+        self.merge(scene, view, elapsed_ticks, private)
+    }
+
+    pub(super) fn check_header(
+        &self,
+        scene: &PublicScene,
+        elapsed_ticks: u64,
+        private: Option<&PrivateSnapshot>,
+    ) -> Result<(), Error> {
         if elapsed_ticks > i64::MAX as u64
             || private.is_some_and(|p| p.elapsed_ticks != elapsed_ticks)
             || self
@@ -96,11 +110,19 @@ impl Notices {
         if self.rows.len() != scene.residents().len() {
             return Err(Error::ResidentMismatch);
         }
+        Ok(())
+    }
 
-        // Private fields are mutable. Check page order, coverage, generation
-        // and panel consistency once before merging the two sorted sequences.
+    /// Requires matching headers and a validated private page. Both entry
+    /// points borrow the same immutable snapshot through the entire merge.
+    pub(super) fn merge(
+        &self,
+        scene: &PublicScene,
+        view: NearColumns,
+        elapsed_ticks: u64,
+        private: Option<&PrivateSnapshot>,
+    ) -> Result<(), Error> {
         let (panel, tracking) = if let Some(snapshot) = private {
-            snapshot.validate().map_err(Error::Private)?;
             let panel = match &snapshot.selection {
                 Some(Selection::Resident(panel)) => {
                     if scene.resident(panel.key.id).is_none() {

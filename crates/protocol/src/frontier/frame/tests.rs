@@ -218,11 +218,55 @@ fn two_recipients_share_public_bytes_but_cannot_swap_streams() {
 }
 
 #[test]
+fn full_frames_and_standalone_notices_keep_their_validation_order() {
+    let mut f = frame(ALICE);
+    let snapshot = world(ALICE);
+    let items = catalog();
+    let check = |f: &FrontierSnapshot| f.validate_for(Survival, ALICE, &snapshot, &items);
+    let notices = |f: &FrontierSnapshot| {
+        f.notices
+            .validate_for(&f.scene, snapshot.body.position, NOW, f.private.as_deref())
+    };
+
+    f.private.as_mut().unwrap().tracking.total = 0;
+    let original = std::mem::replace(&mut f.notices, Notices::new(vec![]).unwrap());
+    assert_eq!(check(&f), Err(Error::Private(private::Error::Page)));
+    assert_eq!(notices(&f), Err(notices::Error::ResidentMismatch));
+    f.notices = original;
+    assert_eq!(
+        notices(&f),
+        Err(notices::Error::Private(private::Error::Page))
+    );
+
+    f.private.as_mut().unwrap().tracking.total = 1;
+    f.private.as_mut().unwrap().tracking.rows[0].position[0] += 0.25;
+    assert_eq!(
+        check(&f),
+        Err(Error::Private(private::Error::ResidentMismatch))
+    );
+    f.private.as_mut().unwrap().tracking.rows[0].position = resident().position;
+    check(&f).unwrap();
+    notices(&f).unwrap();
+}
+
+#[test]
 fn cargo_requires_same_revision_and_login_catalog_even_with_valid_old_replies() {
     let items = catalog();
     let mut f = frame(BOB);
     let check = |f: &FrontierSnapshot| f.validate_for(Survival, BOB, &world(BOB), &items);
     check(&f).unwrap();
+    for (id, revision) in [
+        (0, TARGET.revision),
+        (TARGET.id, VehicleTarget::MAX_REVISION + 1),
+    ] {
+        cargo(&mut f).target = VehicleTarget { id, revision };
+        assert_eq!(
+            f.private.as_ref().unwrap().validate(),
+            Err(private::Error::Cargo)
+        );
+        assert_eq!(check(&f), Err(Error::Private(private::Error::Cargo)));
+    }
+    cargo(&mut f).target = TARGET;
     cargo(&mut f).target.revision -= 1;
     assert_eq!(check(&f), Err(Error::Private(private::Error::Cargo)));
     cargo(&mut f).target = TARGET;
