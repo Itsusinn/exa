@@ -82,10 +82,7 @@ impl DistantCache {
             if self.desired.contains(key) {
                 tile.last_used = self.clock;
             }
-            roots.contains(&DistantTileKey {
-                origin: key.origin.map(|v| v.div_euclid(512) * 512),
-                stride: 32,
-            })
+            roots.contains(&key.root())
         });
         // Retain older fine children until their coarser replacement is ready.
         // Closed tile borders have no mesh dependency on the current neighbor LOD.

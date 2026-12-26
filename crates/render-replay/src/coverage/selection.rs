@@ -67,7 +67,7 @@ struct Tree<'a> {
 
 impl Tree<'_> {
     fn mark(&mut self, mut tile: Tile) {
-        while self.present.insert(tile) && tile.stride < 32 {
+        while self.present.insert(tile) && tile.stride < Tile::ROOT_STRIDE {
             tile = ancestor(tile, tile.stride * 2);
         }
     }
@@ -112,7 +112,7 @@ impl Display {
     }
 
     fn build_cut(&self, roots: Option<&BTreeSet<Tile>>) -> Cut {
-        let included = |tile| roots.is_none_or(|set| set.contains(&ancestor(tile, 32)));
+        let included = |tile: Tile| roots.is_none_or(|set| set.contains(&tile.root()));
         let mut counts = BTreeMap::<Tile, usize>::new();
         let mut visible_near = BTreeSet::new();
         for (&s, r) in &self.near {
@@ -173,7 +173,7 @@ impl Display {
         }
         let dirty = dirty.filter(|roots| roots.len() < self.roots.len());
         let next = self.build_cut(dirty);
-        let replace = |key| dirty.is_none_or(|set| set.contains(&ancestor(key, 32)));
+        let replace = |key: Tile| dirty.is_none_or(|set| set.contains(&key.root()));
         for tile in next.far.difference(&self.cut.far) {
             self.far.get_mut(tile).unwrap().since_ms = self.now;
         }
@@ -217,10 +217,10 @@ impl Display {
             let tile = fine(origin);
             let replaced = self.near.contains_key(&origin)
                 || self.cut.near_columns.contains(&tile)
-                || crate::CAPTURE_STRIDES
+                || Tile::STRIDES
                     .iter()
                     .any(|&s| self.cut.far.contains(&ancestor(tile, s)));
-            if !replaced && self.roots.contains(&ancestor(tile, 32)) {
+            if !replaced && self.roots.contains(&tile.root()) {
                 if self.now - r.since_ms <= FALLBACK_MS {
                     return true;
                 }
@@ -319,7 +319,7 @@ impl Display {
             guard_current,
             roots_total: self.roots.len(),
             roots_covered: self.cut.complete_roots.len(),
-            columns_total: self.roots.len() * 32 * 32,
+            columns_total: self.roots.len() * usize::from(Tile::ROOT_STRIDE).pow(2),
             covered_columns: self.cut.covered_columns,
             wanted: self.wanted.len(),
             received,

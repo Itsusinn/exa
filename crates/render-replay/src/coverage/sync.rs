@@ -87,7 +87,7 @@ impl Display {
         self.network = network;
         self.center = center;
         self.far.retain(|&tile, old| {
-            if self.roots.contains(&ancestor(tile, 32)) {
+            if self.roots.contains(&tile.root()) {
                 return true;
             }
             changes.released.insert(old.ticket);
@@ -104,7 +104,7 @@ impl Display {
                 if version.mesh_revision > stamp.mesh_revision {
                     *stamp = version;
                     if self.far.contains_key(&tile) {
-                        changed.insert(ancestor(tile, 32));
+                        changed.insert(tile.root());
                     }
                 }
             }
@@ -133,7 +133,7 @@ impl Display {
                 return true;
             }
             if let Some(resident) = self.near.remove(&s) {
-                changed.insert(ancestor(fine(s), 32));
+                changed.insert(fine(s).root());
                 removed.push((s, resident));
             }
             false
@@ -147,7 +147,7 @@ impl Display {
                     && !matches!(old, Some(Ticket::Near { network: n, .. }) if *n == self.network))
             {
                 if installed.is_some() {
-                    changed.insert(ancestor(fine(origin), 32));
+                    changed.insert(fine(origin).root());
                 }
                 self.serial += 1;
                 self.targets.insert(

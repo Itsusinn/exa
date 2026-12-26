@@ -1,4 +1,4 @@
-use crate::valid_column;
+use crate::{valid_column, CHUNK_EDGE};
 use std::collections::BTreeSet;
 
 pub const FAR_DISTANCE: i32 = 2048;
@@ -8,6 +8,22 @@ pub const MAX_DISTANT_CACHE_BYTES: usize = 48 * 1024 * 1024;
 
 mod layout;
 pub use layout::*;
+
+impl DistantTileKey {
+    pub const ROOT_STRIDE: u8 = 32;
+    pub const STRIDES: [u8; 6] = [1, 2, 4, 8, 16, Self::ROOT_STRIDE];
+    const ROOT_SPAN: i32 = CHUNK_EDGE * Self::ROOT_STRIDE as i32;
+
+    /// The same root owns the raw tile and all of its displayed versions.
+    pub fn root(self) -> Self {
+        Self {
+            origin: self
+                .origin
+                .map(|v| v.div_euclid(Self::ROOT_SPAN) * Self::ROOT_SPAN),
+            stride: Self::ROOT_STRIDE,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct DistantPlan {
@@ -21,23 +37,24 @@ pub fn distant_plan(center: [i32; 2]) -> DistantPlan {
     if !valid_column(center) {
         return DistantPlan::default();
     }
-    let world = center.map(|v| v * 16 + 8);
-    let root = world.map(|v| v.div_euclid(512));
+    let world = center.map(|v| v * CHUNK_EDGE + CHUNK_EDGE / 2);
+    let span = DistantTileKey::ROOT_SPAN;
+    let root = world.map(|v| v.div_euclid(span));
     let mut plan = DistantPlan::default();
-    let root_radius = FAR_DISTANCE / 512;
+    let root_radius = FAR_DISTANCE / span;
     for z in -root_radius..=root_radius {
         for x in -root_radius..=root_radius {
             let key = DistantTileKey {
-                origin: [(root[0] + x) * 512, (root[1] + z) * 512],
-                stride: 32,
+                origin: [(root[0] + x) * span, (root[1] + z) * span],
+                stride: DistantTileKey::ROOT_STRIDE,
             };
             if distant_tile_block_count(key).is_some() {
                 plan.roots.push(key);
             }
         }
     }
-    for key in plan.roots.clone() {
-        visit(key, center, world, &mut plan);
+    for i in 0..plan.roots.len() {
+        visit(plan.roots[i], center, world, &mut plan);
     }
     debug_assert!(plan.nodes.len() <= MAX_WANTED_TILES);
     plan

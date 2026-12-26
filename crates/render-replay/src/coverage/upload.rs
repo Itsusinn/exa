@@ -107,7 +107,7 @@ impl Display {
     fn preferred(&self) -> Option<Tile> {
         for &child in self.far.keys().filter(|k| !self.wanted.contains(k)) {
             let mut key = child;
-            while key.stride < 32 {
+            while key.stride < Tile::ROOT_STRIDE {
                 key = ancestor(key, key.stride * 2);
                 if self.coarsenable(key)
                     && self.raw.contains_key(&key)
@@ -207,8 +207,8 @@ impl Display {
                 .iter()
                 .chain(&changes.released)
                 .map(|t| match *t {
-                    Ticket::Far { tile, .. } => ancestor(tile, 32),
-                    Ticket::Near { origin, .. } => ancestor(fine(origin), 32),
+                    Ticket::Far { tile, .. } => tile.root(),
+                    Ticket::Near { origin, .. } => fine(origin).root(),
                 })
                 .collect();
             self.select(&mut changes, Some(&roots));
