@@ -299,6 +299,31 @@ pub(super) fn ray_target(
     water: bool,
     obstacles: Obstacles<'_>,
 ) -> Option<WorldHit> {
+    let ray = trace(map, feet, yaw, pitch, |_| water)?;
+    let hit = ray.surface?;
+    (hit.known(map) && !obstacles.blocks_target(map, ray.eye, ray.direction, &hit)).then_some(hit)
+}
+
+impl WorldHit {
+    pub(super) fn known(&self, map: &Grid) -> bool {
+        self.equipment.is_some() || map.get(self.position) != 255
+    }
+}
+
+/// Keep unknown cells in the trace so a miss can be distinguished from an occlusion.
+pub(super) struct Ray {
+    pub eye: [f32; 3],
+    pub direction: [f32; 3],
+    pub surface: Option<WorldHit>,
+}
+
+pub(super) fn trace(
+    map: &Grid,
+    feet: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    water: impl FnMut(WorldHit) -> bool,
+) -> Option<Ray> {
     if !feet.iter().all(|v| v.is_finite()) || !PlayerInput::valid_view(yaw, pitch) {
         return None;
     }
@@ -337,12 +362,13 @@ pub(super) fn ray_target(
             }
         }
     }
-    match terrain_hit(map, eye, direction, distance.min(BLOCK_REACH), water, None) {
-        Some(hit) if map.get(hit.position) == 255 => None,
-        hit => hit
-            .or(closest)
-            .filter(|hit| !obstacles.blocks_target(map, eye, direction, hit)),
-    }
+    let surface =
+        trace_terrain(map, eye, direction, distance.min(BLOCK_REACH), water, None).or(closest);
+    Some(Ray {
+        eye,
+        direction,
+        surface,
+    })
 }
 
 /// DDA visits cells in entry order. Intersect individual parts inside a
@@ -353,6 +379,17 @@ pub(super) fn terrain_hit(
     direction: [f32; 3],
     reach: f32,
     water: bool,
+    ignored: Option<[i32; 3]>,
+) -> Option<WorldHit> {
+    trace_terrain(map, eye, direction, reach, |_| water, ignored)
+}
+
+fn trace_terrain(
+    map: &Grid,
+    eye: [f32; 3],
+    direction: [f32; 3],
+    reach: f32,
+    mut water: impl FnMut(WorldHit) -> bool,
     ignored: Option<[i32; 3]>,
 ) -> Option<WorldHit> {
     let mut cell = eye.map(|v| v.floor() as i32);
@@ -375,7 +412,7 @@ pub(super) fn terrain_hit(
     let mut t = 0.0;
     while t <= reach {
         let block = map.get(cell);
-        if Some(cell) != ignored && block != AIR && (water || block != WATER) {
+        if Some(cell) != ignored && block != AIR {
             let hit = if let Some(parts) = exa_model::furniture::block_parts(block) {
                 parts
                     .iter()
@@ -389,12 +426,15 @@ pub(super) fn terrain_hit(
                 Some((t, normal))
             };
             if let Some((distance, normal)) = hit {
-                return Some(WorldHit {
+                let hit = WorldHit {
                     position: cell,
                     normal,
                     equipment: None,
                     distance,
-                });
+                };
+                if block != WATER || water(hit) {
+                    return Some(hit);
+                }
             }
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;

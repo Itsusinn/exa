@@ -10,8 +10,8 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-pub use blocks::{narrow_pit, BlockHint, Blocked, Harvest, Placement};
-pub use exa_client::presentation::{equipment_ports, process_capacity_m3};
+pub use blocks::{narrow_pit, BlockHint, Blocked, Crosshair, Harvest, Placement};
+pub use exa_client::presentation::{equipment_ports, process_capacity_m3, ActorHint};
 pub(super) use route::State;
 pub use route::{Anchor, Operation, Receipt, Request, Route};
 
@@ -138,15 +138,21 @@ impl Build<'_> {
 }
 
 impl Host {
-    pub(crate) fn block_hint(&self, view: View) -> Option<BlockHint> {
-        if !self.building_allowed()
-            || self.session.selected_equipment().is_some()
-            || self.session.pipe_mode()
-            || self.session.pipe_pending().is_some()
-        {
+    pub(crate) fn crosshair(&self, view: View) -> Option<Crosshair> {
+        let items = self.inventory(view)?;
+        let m = &self.session.model;
+        if !m.ready || m.hp <= 0 {
             return None;
         }
-        BlockHint::read(&self.session.model, view)
+        let preview = self.building_allowed()
+            && self.session.selected_equipment().is_none()
+            && !self.session.pipe_mode()
+            && self.session.pipe_pending().is_none();
+        let mut aim = Crosshair::read(m, view, preview)?;
+        if m.survival.is_none() || items.provision_pending() {
+            aim.gather = None;
+        }
+        Some(aim)
     }
 
     fn building_allowed(&self) -> bool {
@@ -163,16 +169,32 @@ impl Host {
         self.building_allowed().then(|| self.build_view(view))
     }
 
+    pub(crate) fn industry_aim(&self, view: View, aim: Crosshair) -> Option<Build<'_>> {
+        self.building_allowed()
+            .then(|| self.build_at(view, aim.static_surface))
+    }
+
     fn build_view(&self, view: View) -> Build<'_> {
+        let m = &self.session.model;
+        let hit = presentation::InteractionObstacles::default().target(
+            &m.terrain,
+            m.body.position,
+            view.yaw,
+            view.pitch,
+        );
+        self.build_at(view, hit)
+    }
+
+    fn build_at(&self, view: View, hit: Option<presentation::WorldHit>) -> Build<'_> {
         let s = &self.session;
         let m = &s.model;
         let slot = m.inventory.selected;
         let selected = s.selected_equipment();
-        let target = s.equipment_target(view.yaw, view.pitch);
+        let target = hit.and_then(|h| m.terrain.equipment.get(&h.equipment?));
         let preview = if s.pipe_mode() {
             None
         } else {
-            s.equipment_preview(view.yaw, view.pitch)
+            hit.and_then(|h| s.equipment_preview_at(h))
                 .map(|(device, reason)| Preview {
                     wire_faces: presentation::wiring::faces(
                         device.origin,

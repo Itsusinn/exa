@@ -38,6 +38,7 @@ impl Controller {
             menu_draws: 0,
             deferred: None,
             demo_yaw: 0.,
+            crosshair: Default::default(),
             gesture: None,
             observer: Default::default(),
             fov: settings.values.fov() as f32,

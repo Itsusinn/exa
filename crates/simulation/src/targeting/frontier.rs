@@ -16,6 +16,28 @@ mod tests;
 
 type Point = [f32; 3];
 
+/// One read-only interaction ray. Actor tests never modify the underlying edit surface.
+pub struct Aim {
+    /// Original static ray for tools that apply their own preview rules.
+    pub static_surface: Option<WorldHit>,
+    pub surface: Option<WorldHit>,
+    pub gather: Option<([i32; 3], u8)>,
+    eye: Point,
+    direction: Point,
+    limit: f32,
+}
+
+impl Aim {
+    /// First contact in metres. Terrain, unknown cells and other solid obstacles win ties.
+    pub fn actor_distance(&self, feet: Point) -> Option<f32> {
+        if !valid_position(feet) {
+            return None;
+        }
+        let (t, _) = ray_box(self.eye, self.direction, actor_bounds(feet))?;
+        (t <= exa_model::BLOCK_REACH && t < self.limit).then_some(t)
+    }
+}
+
 /// Borrow current vehicle occupancy and resident feet. No sorting, truncation
 /// or allocation for dynamic tests. Default is for callers with no blockers.
 #[derive(Clone, Copy, Default)]
@@ -85,6 +107,12 @@ impl<'a> Obstacles<'a> {
         if self.is_empty() {
             return false;
         }
+        let limit = Self::entry(map, eye, direction, hit);
+        self.shapes()
+            .any(|shape| ray_box(eye, direction, shape).is_some_and(|(t, _)| t <= limit))
+    }
+
+    fn entry(map: &Grid, eye: Point, direction: Point, hit: &WorldHit) -> f32 {
         // Full cells use accumulated DDA steps. Compare their entry plane
         // with the same single division as ray_box so equal faces tie even
         // on oblique rays. Parts and devices already report ray_box distance.
@@ -97,8 +125,41 @@ impl<'a> Obstacles<'a> {
                 limit = (plane as f32 - eye[i]) / direction[i];
             }
         }
-        self.shapes()
-            .any(|shape| ray_box(eye, direction, shape).is_some_and(|(t, _)| t <= limit))
+        limit
+    }
+
+    /// Resolve the edit surface, gathering (including water) and actor visibility together.
+    pub fn aim(self, map: &Grid, feet: Point, yaw: f32, pitch: f32) -> Option<Aim> {
+        let mut water = None;
+        let equipment::Ray {
+            eye,
+            direction,
+            surface,
+        } = equipment::trace(map, feet, yaw, pitch, |hit| {
+            water.get_or_insert(hit);
+            false
+        })?;
+        let obstacle = self
+            .shapes()
+            .filter_map(|shape| ray_box(eye, direction, shape).map(|(t, _)| t))
+            .fold(f32::INFINITY, f32::min);
+        let entry = |hit: &WorldHit| Self::entry(map, eye, direction, hit);
+        let solid = surface.as_ref().map_or(f32::INFINITY, entry);
+        let limit = obstacle.min(solid);
+        let static_surface = surface.filter(|hit| hit.known(map));
+        let surface = static_surface.filter(|_| solid < obstacle);
+        let gather = water
+            .filter(|hit| entry(hit) < obstacle)
+            .or(surface)
+            .and_then(|hit| equipment::gather_hit(map, hit));
+        Some(Aim {
+            static_surface,
+            surface,
+            gather,
+            eye,
+            direction,
+            limit,
+        })
     }
 
     /// First static surface, unless a dynamic box is nearer or tied. Water

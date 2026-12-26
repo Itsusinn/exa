@@ -928,6 +928,15 @@ impl Session {
 
     /// Local feedback only: the server repeats all reach, occupancy and inventory checks.
     pub fn equipment_preview(&self, yaw: f32, pitch: f32) -> Option<(Equipment, &'static str)> {
+        let hit = equipment::target(&self.model.terrain, self.model.body.position, yaw, pitch)?;
+        self.equipment_preview_at(hit)
+    }
+
+    /// Reuse a current-frame static hit without changing placement or authorizing an edit.
+    pub fn equipment_preview_at(
+        &self,
+        hit: equipment::WorldHit,
+    ) -> Option<(Equipment, &'static str)> {
         if !self.model.ready || self.demo() {
             return None;
         }
@@ -935,7 +944,6 @@ impl Session {
         if kind.is_column() && self.column_design.is_none() {
             return None;
         }
-        let hit = equipment::target(&self.model.terrain, self.model.body.position, yaw, pitch)?;
         let device = Equipment {
             id: 1,
             revision: 0,

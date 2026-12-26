@@ -5,6 +5,7 @@ use exa_native_client::item_name;
 use exa_native_client::{
     industry::{Operation, Route},
     input::Capture,
+    inventory::Target,
 };
 use std::time::Duration;
 
@@ -134,6 +135,13 @@ fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
     let world = game.frame().world;
     let inspect = b
         .target
+        .filter(|device| {
+            game.crosshair().and_then(|aim| aim.target)
+                == Some(Target::Equipment {
+                    id: device.id,
+                    revision: device.revision,
+                })
+        })
         .map(|d| format!("E 查看{} #{}", item_name(world, d.kind.item_id()), d.id));
     let Some(kind) = b.selected else {
         return inspect.map(|text| (text, false));

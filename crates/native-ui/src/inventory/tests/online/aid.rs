@@ -17,7 +17,7 @@ fn unlocked(d: &Driver) {
     });
 }
 
-fn button(d: &mut Driver, key: Key, edge: Edge) {
+pub(super) fn button(d: &mut Driver, key: Key, edge: Edge) {
     let out = d.game.event(
         input::Event::Key {
             physical: key,
@@ -40,7 +40,7 @@ fn acquire(d: &mut Driver) {
     assert_eq!(d.game.capture(), Capture::Captured);
 }
 
-fn encounter(d: &mut Driver) {
+pub(super) fn approach(d: &mut Driver) {
     acquire(d);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -86,6 +86,10 @@ fn encounter(d: &mut Driver) {
     for key in [Key::W, Key::Space] {
         button(d, key, Edge::Release);
     }
+}
+
+fn encounter(d: &mut Driver) {
+    approach(d);
     let scope = d.game.frame().scope;
     assert_eq!(
         d.game

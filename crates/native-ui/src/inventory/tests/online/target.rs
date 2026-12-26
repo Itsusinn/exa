@@ -121,3 +121,132 @@ fn survival_target_pixels() {
     assert!(!d.game.target_details_held() && d.game.block_hint().is_none());
     exit(&mut d);
 }
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires Vulkan hardware, CJK fonts and isolated survival loopback"]
+fn zombie_target_pixels() {
+    use exa_native_client::industry::ActorHint;
+    let probe = pollster::block_on(crate::painter::Probe::isolated("zombies")).unwrap();
+    let mut d = Driver::new(true);
+    d.recording = Some(Box::new(Recording {
+        probe,
+        frame: Default::default(),
+        captures: 0,
+    }));
+    theme::fonts::install_for_test(&d.ctx).unwrap();
+    d.wait(|f| f.local_running && f.world.ready && f.world.body.grounded);
+    super::aid::approach(&mut d);
+    d.wait(|f| f.world.body.grounded);
+    let m = d.game.frame().world;
+    let [x, y, z] = m.body.position;
+    let enemy = m
+        .actors
+        .iter()
+        .filter(|a| a.kind == 1 && a.hp > 0)
+        .min_by_key(|a| (a.position[0] - x).hypot(a.position[2] - z).to_bits())
+        .unwrap();
+    let (id, full, max_hp) = (enemy.id, enemy.hp, enemy.max_hp);
+    let [dx, dy, dz] = [
+        enemy.position[0] - x,
+        enemy.position[1] - y - 0.58,
+        enemy.position[2] - z,
+    ];
+    let view = d.game.camera().unwrap().view;
+    let _ = d.game.event(
+        input::Event::Motion {
+            dx: f64::from(dx.atan2(-dz) - view.yaw) / 0.0025,
+            dy: f64::from(view.pitch - dy.atan2(dx.hypot(dz))) / 0.0025,
+        },
+        false,
+    );
+    let reading = |d: &Driver, expected| {
+        let hit = d.game.crosshair().unwrap();
+        let Some(ActorHint::Zombie {
+            hp,
+            max_hp: max,
+            distance,
+        }) = hit.actor
+        else {
+            panic!("Missing live target {hit:?}")
+        };
+        assert_eq!((hp, max), (expected, max_hp));
+        assert!(hit.target.is_none() && hit.gather.is_none());
+        assert!((0.0..=exa_protocol::BLOCK_REACH).contains(&distance));
+        eprintln!("Zombie {hp}/{max} at {distance:.2} m");
+        format!("距目标表面 {distance:.2} 米")
+    };
+    assert_eq!(full, max_hp);
+    reading(&d, full);
+    d.pixels = [1280, 800];
+    capture(
+        &mut d,
+        "full",
+        &["丧尸", &format!("{full}/{max_hp}"), "F 近战", "Shift 详情"],
+    );
+    for edge in [Edge::Press, Edge::Release] {
+        super::aid::button(&mut d, Key::F, edge);
+    }
+    let _ = d.game.tick(1. / 30.);
+    d.wait(|f| f.world.actors.iter().any(|a| a.id == id && a.hp < full));
+    let hp = d
+        .game
+        .frame()
+        .world
+        .actors
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
+        .hp;
+    assert!(hp > 0);
+    let detail = reading(&d, hp);
+    shift(&mut d, Edge::Press);
+    let labels = ["丧尸", &format!("{hp}/{max_hp}"), &detail, "F 近战"];
+    d.scale = 1.875;
+    capture(&mut d, "hurt", &labels);
+    d.pixels = [430, 370];
+    d.scale = 1.25;
+    capture(&mut d, "narrow", &labels);
+    shift(&mut d, Edge::Release);
+    capture(&mut d, "compact", &["丧尸", "Shift 详情", "F 近战"]);
+    let _ = d
+        .game
+        .event(input::Event::Motion { dx: 0., dy: -2000. }, false);
+    assert!(d.game.crosshair().unwrap().actor.is_none());
+    let out = d.render(vec![], |full| {
+        assert!(!full.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(t) if ["丧尸", "F 近战", "距目标表面", labels[1]].contains(&t.galley.text())
+        )));
+    });
+    d.apply(out);
+    capture(&mut d, "away", &["HP "]);
+    let _ = d.game.event(
+        input::Event::Motion {
+            dx: 0.,
+            dy: f64::from(d.game.camera().unwrap().view.pitch - dy.atan2(dx.hypot(dz))) / 0.0025,
+        },
+        false,
+    );
+    reading(&d, hp);
+    shift(&mut d, Edge::Press);
+    let _ = d.game.focus(false);
+    assert!(d.game.crosshair().is_none() && !d.game.target_details_held());
+    let _ = d.game.focus(true);
+    assert!(d.game.crosshair().is_none());
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    reading(&d, hp);
+    shift(&mut d, Edge::Press);
+    let _ = d.game.disconnect();
+    assert!(d.game.crosshair().is_none());
+    d.wait(|f| f.flow == Flow::Home && !f.local_running && !f.shutdown_pending);
+    let _ = d
+        .game
+        .start(&d.start, exa_native_client::settings::Mode::Survival)
+        .unwrap();
+    d.wait(|f| f.local_running && f.world.ready);
+    assert!(d.game.crosshair().is_none() && !d.game.target_details_held());
+    exit(&mut d);
+    assert!(d.game.crosshair().is_none());
+}

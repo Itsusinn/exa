@@ -4,6 +4,7 @@ use egui::{Context, Id, Pos2, RawInput, Rect, TextEdit, Ui};
 use exa_native_client::{
     audio::Cue,
     controller::{self, Effects},
+    industry::ActorHint,
     input::{Capture, Focus, Panel},
     inventory::{Gather, Target},
     settings::Settings,
@@ -66,6 +67,7 @@ pub struct View<'a> {
     pub gather: Option<Gather>,
     provision_pending: bool,
     block: Option<exa_native_client::industry::BlockHint>,
+    actor: Option<ActorHint>,
     details: bool,
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
@@ -78,17 +80,19 @@ pub struct View<'a> {
 impl<'a> View<'a> {
     pub fn new(game: &'a Controller, panel: Panel, settings: &'a Settings) -> Self {
         let capture = game.capture();
-        let items = (capture == Capture::Captured && panel == Panel::None)
-            .then(|| game.inventory())
-            .flatten();
+        let aim = (panel == Panel::None)
+            .then(|| game.crosshair())
+            .flatten()
+            .unwrap_or_default();
         Self {
             settings,
             panel,
             capture,
-            target: items.as_ref().and_then(|i| i.target()),
-            gather: items.as_ref().and_then(|i| i.gather_hint()),
+            target: aim.target,
+            gather: aim.gather,
+            actor: aim.actor,
             provision_pending: game.inventory().is_some_and(|i| i.provision_pending()),
-            block: items.as_ref().and_then(|_| game.block_hint()),
+            block: aim.block,
             details: game.target_details_held(),
             hint: None,
             utility: None,
@@ -297,6 +301,13 @@ impl Hud {
             raw.events.clear();
         }
         self.regions.clear();
+        // Actors obscure captions, including separate build and frontier prompts.
+        // The renderer still uses the original placement face and its blockers.
+        if view.actor.is_some() {
+            view.hint = None;
+            view.utility = None;
+            view.block = None;
+        }
         // Reject stale surface data for both the card and the crosshair.
         view.block = view
             .block

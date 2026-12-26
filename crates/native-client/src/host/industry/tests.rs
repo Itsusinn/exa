@@ -69,6 +69,48 @@ fn preview_follows_shared_rotation_and_configured_geometry() {
 }
 
 #[test]
+fn actor_occlusion_hides_device_captions_without_changing_build_previews() {
+    use crate::inventory::Target;
+    let mut h = scene(Kind::Pipe);
+    let mut pipe = h.build_view(AIM).preview.unwrap().device;
+    pipe.id = 52;
+    pipe.revision = 8;
+    pipe.axis = 1;
+    pipe.origin = [5, 4, 6];
+    let view = View { yaw: 0., pitch: 0. };
+    h.session.model.terrain.equipment.insert(pipe.id, pipe);
+    let read = |h: &Host| Crosshair::read(&h.session.model, view, false).unwrap();
+    h.session.model.actors.push(exa_protocol::Actor3d {
+        id: 1 << 31,
+        kind: 1,
+        position: [5.5, 3., 5.5],
+        yaw: 0.,
+        hp: 21,
+        max_hp: 30,
+    });
+    let aim = read(&h);
+    assert_eq!(
+        aim.target,
+        Some(Target::Equipment {
+            id: 52,
+            revision: 8
+        })
+    );
+    assert_eq!(aim.actor, None);
+    h.session.model.actors[0].position[2] = 7.5;
+    let near = read(&h);
+    assert_eq!(near.target, None);
+    assert!(matches!(near.actor, Some(ActorHint::Zombie { hp: 21, .. })));
+    let cached = h.build_at(view, near.static_surface);
+    let original = h.build_view(view);
+    assert_eq!(cached.target, original.target);
+    assert_eq!(
+        cached.preview.unwrap().device,
+        original.preview.unwrap().device
+    );
+}
+
+#[test]
 fn tank_ticket_pins_scope_slot_bag_aim_and_target_revision() {
     let mut h = scene(Kind::Vessel);
     let size = TankSize {

@@ -108,6 +108,83 @@ fn cards_follow_the_surface_and_login_catalog_without_retaining_details() {
     assert!(!d.labels.contains("Shift 详情") && d.labels.contains("首击不采集"));
 }
 
+#[test]
+fn zombie_health_tracks_the_current_frame_and_occludes_unrelated_actions() {
+    let mut d = Driver::new();
+    d.redraw = true;
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.aim(exa_protocol::CHEST, Harvest::EmptyFirst { bag_full: false });
+    for (pixels, dpi) in [
+        ([1280, 800], 1.),
+        ([1280, 800], 1.875),
+        ([430, 370], 1.25),
+        ([430, 370], 1.75),
+    ] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        for hp in [45, 9, 1] {
+            d.actor = Some(ActorHint::Zombie {
+                hp,
+                max_hp: 45,
+                distance: 4.49,
+            });
+            let hint = Hint {
+                text: "E 查看泵 #5",
+                invalid: true,
+            };
+            let _ = d.layout(vec![], Some((hint, None)), |out| {
+                let name = visible(out, "丧尸");
+                let value = visible(out, &format!("{hp}/45"));
+                assert!(!name.intersects(value));
+                let mut bars = out.shapes.iter().filter_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.rect.height() == 9. => Some(r),
+                    _ => None,
+                });
+                let track = bars.next().unwrap();
+                let fill = bars.next().unwrap();
+                assert_eq!(fill.fill, DANGER);
+                assert!((fill.rect.width() / track.rect.width() - hp as f32 / 45.).abs() < 1e-4);
+                assert!(track.rect.right() < value.left());
+                assert!(visible(out, "F 近战").top() > value.bottom());
+            });
+            assert!(!d.labels.contains("箱子") && !d.labels.contains("E 查看"));
+            assert!(!d.labels.contains("左键采集") && !d.labels.contains("右键放置"));
+            shift(&mut d, Edge::Press);
+            d.idle();
+            assert!(d.labels.contains("距目标表面 4.49 米") && !d.labels.contains("坐标"));
+            shift(&mut d, Edge::Release);
+        }
+    }
+    d.actor = Some(ActorHint::Obscured);
+    d.idle();
+    assert!(
+        !d.labels.contains("丧尸") && !d.labels.contains("箱子") && !d.labels.contains("F 近战")
+    );
+    d.actor = Some(ActorHint::Zombie {
+        hp: 9,
+        max_hp: 45,
+        distance: 1.,
+    });
+    d.panel = Panel::Inventory;
+    d.idle();
+    assert!(!d.labels.contains("丧尸"));
+    d.panel = Panel::None;
+    d.focused = false;
+    d.idle();
+    assert!(!d.labels.contains("丧尸"));
+    d.focused = true;
+    d.demo = true;
+    d.idle();
+    assert!(!d.labels.contains("丧尸"));
+    d.demo = false;
+    d.generation += 1;
+    d.actor = None;
+    d.idle();
+    assert!(d.labels.contains("箱子") && !d.labels.contains("丧尸"));
+}
+
 fn critical(d: &mut Driver, clock: WorldClock) {
     d.world.calendar = Some((GameMode::Survival, clock));
     d.world.hp = 30;

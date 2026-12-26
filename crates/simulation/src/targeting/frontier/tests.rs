@@ -531,3 +531,83 @@ fn visible_tank_keeps_outward_free_port_and_reach_checks() {
     assert!(west(&map, near, view).is_err());
     assert!(resolve_anchor(&map, near, -FRAC_PI_2, 0.).is_err());
 }
+
+#[test]
+fn aim_distinguishes_open_air_unknown_and_exact_contact_boundaries() {
+    use crate::RADIUS;
+    use exa_model::BLOCK_REACH;
+    let mut map = Grid::empty();
+    let view = Obstacles::default();
+    let enemy = |z| [10.5, 1., z - RADIUS];
+    let aim = view.aim(&map, FEET, 0., 0.).unwrap();
+    assert_eq!(aim.surface, None);
+    assert_eq!(aim.actor_distance(enemy(6.)), Some(BLOCK_REACH));
+    assert_eq!(aim.actor_distance(enemy(5.999)), None);
+    assert_eq!(aim.actor_distance(FEET), Some(0.));
+    assert_eq!(aim.actor_distance([f32::NAN; 3]), None);
+    assert!(view.aim(&map, FEET, 0., f32::NAN).is_none());
+    for block in [STONE, 255] {
+        map.set(CELL, block);
+        let aim = view.aim(&map, FEET, 0., 0.).unwrap();
+        assert_eq!(aim.surface.is_some(), block == STONE);
+        assert_eq!(aim.actor_distance(enemy(8.)), None);
+        assert_eq!(aim.actor_distance(enemy(7.)), None);
+        assert!(aim.actor_distance(enemy(8.01)).is_some());
+    }
+    let feet = [10.5, 1., 1.5];
+    assert_eq!(
+        view.aim(&map, feet, 0., 0.)
+            .unwrap()
+            .actor_distance(enemy(-1.)),
+        None
+    );
+    assert!(map.apply_chunk([0, 0, -16], &[AIR; 4096]));
+    assert_eq!(
+        view.aim(&map, feet, 0., 0.)
+            .unwrap()
+            .actor_distance(enemy(-1.)),
+        Some(2.5)
+    );
+}
+
+#[test]
+fn aim_shares_surfaces_and_water_with_interactions_but_respects_nearer_obstacles() {
+    let mut map = Grid::empty();
+    map.set(CELL, CHEST);
+    map.set([10, 2, 9], WATER);
+    let residents = [BETWEEN];
+    let vehicles = [face(9.)];
+    let empty = Obstacles::default();
+    for view in [
+        empty,
+        Obstacles::new(&vehicles, &[]).unwrap(),
+        Obstacles::new(&[], &residents).unwrap(),
+    ] {
+        for pitch in [0., -0.1, 0.4] {
+            let aim = view.aim(&map, FEET, 0., pitch).unwrap();
+            assert_eq!(aim.surface, view.target(&map, FEET, 0., pitch));
+            assert_eq!(aim.gather, view.gather_target(&map, FEET, 0., pitch));
+            assert_eq!(aim.static_surface, empty.target(&map, FEET, 0., pitch));
+        }
+        let aim = view.aim(&map, FEET, 0., 0.).unwrap();
+        assert_eq!(
+            aim.actor_distance([10.5, 1., 8.5]).is_some(),
+            view.is_empty()
+        );
+        assert!(aim.actor_distance([10.5, 1., 10.]).is_some());
+    }
+    let view = Obstacles::new(&[], &residents).unwrap();
+    assert_eq!(
+        view.aim(&map, FEET, 0., 0.)
+            .unwrap()
+            .actor_distance(BETWEEN),
+        None
+    );
+    pipe(&mut map);
+    let aim = empty.aim(&map, FEET, 0., 0.).unwrap();
+    assert_eq!(aim.surface.unwrap().equipment, Some(1));
+    assert_eq!(aim.actor_distance([10.5, 1., 8.]), None);
+    assert!(aim.actor_distance(BETWEEN).is_some());
+    let through = empty.aim(&map, [10.1, 1., 10.5], 0., 0.).unwrap();
+    assert!(through.actor_distance([10.1, 1., 8.]).is_some());
+}

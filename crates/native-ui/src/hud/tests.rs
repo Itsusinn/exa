@@ -2,7 +2,7 @@
 //! Run input and clipping checks without system fonts. Missing-glyph boxes cannot verify Chinese rendering.
 use super::*;
 use crate::{theme, Menu};
-use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton};
+use egui::{emath::GuiRounding, vec2, Event, ImeEvent, Key, Modifiers, PointerButton};
 use exa_client::session::Model;
 use exa_native_client::{
     industry::{BlockHint, Harvest},
@@ -38,6 +38,7 @@ struct Driver {
     redraw: bool,
     panel: Panel,
     block: Option<exa_native_client::industry::BlockHint>,
+    actor: Option<ActorHint>,
     content: Option<Rect>,
     labels: String,
 }
@@ -135,6 +136,7 @@ impl Driver {
             redraw: false,
             panel: Panel::None,
             block: None,
+            actor: None,
             content: None,
             labels: String::new(),
         };
@@ -172,6 +174,7 @@ impl Driver {
             .native_pixels_per_point = Some(ratio);
         let f = frame(&self.game, &self.world, self.demo, self.generation);
         let mut view = View::new(&self.game, self.panel, &self.settings);
+        view.actor = self.actor;
         if let Some(block) = self.block {
             view.block = Some(block);
         }
@@ -208,7 +211,10 @@ impl Driver {
             let _ = self.game.set_ui(ui);
         }
         for (i, a) in self.hud.regions.iter().enumerate() {
-            assert!(screen.contains_rect(*a), "{a:?} outside {screen:?}");
+            assert!(
+                screen.round_ui().contains_rect(*a),
+                "{a:?} outside {screen:?}"
+            );
             for b in &self.hud.regions[..i] {
                 assert!(!a.intersects(*b), "{a:?} overlaps {b:?}");
             }

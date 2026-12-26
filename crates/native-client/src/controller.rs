@@ -60,6 +60,7 @@ pub enum Gesture {
 }
 
 pub struct Controller {
+    crosshair: std::cell::OnceCell<Option<industry::Crosshair>>,
     gesture: Option<Gesture>,
     observer: feedback::Observer,
     host: Host,
@@ -172,7 +173,11 @@ impl Controller {
     }
 
     pub fn industry(&self) -> Option<industry::Build<'_>> {
-        self.host.industry(self.input.view())
+        let view = self.input.view();
+        match self.crosshair() {
+            Some(aim) => self.host.industry_aim(view, aim),
+            None => self.host.industry(view),
+        }
     }
 
     /// Apply specifications locally. Right-click in the world to place equipment.
@@ -242,10 +247,16 @@ impl Controller {
     }
 
     pub fn block_hint(&self) -> Option<industry::BlockHint> {
+        self.crosshair()?.block
+    }
+
+    pub fn crosshair(&self) -> Option<industry::Crosshair> {
         if self.capture() != Capture::Captured || self.context.panel != Panel::None {
             return None;
         }
-        self.host.block_hint(self.input.view())
+        *self
+            .crosshair
+            .get_or_init(|| self.host.crosshair(self.input.view()))
     }
 
     pub fn capture(&self) -> Capture {
@@ -528,6 +539,8 @@ impl Controller {
 
     fn consume<'a>(&mut self, out: input::Output<'a>) -> Effects<'a> {
         use input::Command as Key;
+        // Every input event and sync (including each tick) ends the shared HUD/renderer query.
+        self.crosshair.take();
         if out.release_controls {
             self.gesture = None;
             self.observer = Default::default();

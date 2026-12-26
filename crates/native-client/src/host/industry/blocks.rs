@@ -1,7 +1,10 @@
 //! Read-only crosshair suggestions. The server validates every edit against its own snapshot.
-use crate::input::View;
+use crate::{
+    input::View,
+    inventory::{Gather, Target},
+};
 use exa_client::{
-    presentation::{actor_in_front, overlaps_block, InteractionObstacles},
+    presentation::{actor_in_front, overlaps_block, ActorHint, InteractionObstacles, WorldHit},
     session::Model,
 };
 use exa_protocol::{
@@ -34,10 +37,9 @@ fn obstruction(m: &Model, cell: [i32; 3], block: u8) -> Option<Blocked> {
     if overlaps_block(m.body.position, cell, block) {
         return Some(Blocked::SelfCollision);
     }
-    if m.actors
-        .iter()
-        .any(|a| a.hp > 0 && a.id != m.player_id && overlaps_block(a.position, cell, block))
-        || exa_client::presentation::frontier_occupies(m, cell, block)
+    if m.actors.iter().any(|a| {
+        a.hp > 0 && !(a.kind == 0 && a.id == m.player_id) && overlaps_block(a.position, cell, block)
+    }) || exa_client::presentation::frontier_occupies(m, cell, block)
     {
         return Some(Blocked::Actor);
     }
@@ -84,9 +86,18 @@ pub struct BlockHint {
     pub place: Option<Placement>,
 }
 
-impl BlockHint {
-    pub(super) fn read(m: &Model, view: View) -> Option<Self> {
-        let registry = m.item_registry.as_ref()?;
+/// Current captions and the independent placement preview share the same interaction ray.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Crosshair {
+    pub(super) static_surface: Option<WorldHit>,
+    pub actor: Option<ActorHint>,
+    pub target: Option<Target>,
+    pub gather: Option<Gather>,
+    pub block: Option<BlockHint>,
+}
+
+impl Crosshair {
+    pub(super) fn read(m: &Model, view: View, preview: bool) -> Option<Self> {
         let scene = m.online().and_then(|o| o.scene());
         let obstacles = if let Some(scene) = scene {
             if scene.driven_by(m.player_id).is_some() {
@@ -97,33 +108,74 @@ impl BlockHint {
         } else {
             InteractionObstacles::default()
         };
-        let hit = obstacles.target(&m.terrain, m.body.position, view.yaw, view.pitch)?;
-        if hit.equipment.is_some() {
-            return None;
-        }
-        let block = m.terrain.get(hit.position);
-        let harvest = registry
-            .block_item_id(block)
-            .filter(|_| !actor_in_front(m, view.yaw, view.pitch, hit.distance))
-            .map(|id| {
-                if hit.position[1] <= 0 {
-                    return Harvest::Floor;
-                }
-                let bag_full = !m.inventory.slots.iter().any(|slot| {
-                    slot.as_ref().is_none_or(|s| {
-                        s.item_id == id
-                            && s.instance.is_none()
-                            && s.quantity < registry.stack_limit(id)
-                    })
-                });
-                if container_block(block) {
-                    Harvest::EmptyFirst { bag_full }
-                } else if bag_full {
-                    Harvest::Full
-                } else {
-                    Harvest::Available
-                }
+        let aim = obstacles.aim(&m.terrain, m.body.position, view.yaw, view.pitch)?;
+        let static_surface = aim.static_surface;
+        let actor = actor_in_front(m, &aim);
+        let block = aim
+            .surface
+            .filter(|hit| preview && hit.equipment.is_none())
+            .and_then(|hit| BlockHint::surface(m, view, hit, actor.is_none()));
+        if actor.is_some() {
+            return Some(Self {
+                static_surface,
+                actor,
+                block,
+                ..Self::default()
             });
+        }
+        let target = aim.surface.and_then(|hit| {
+            if let Some(id) = hit.equipment {
+                let revision = m.terrain.equipment.get(&id)?.revision;
+                Some(Target::Equipment { id, revision })
+            } else {
+                obstacles
+                    .container_reachable(&m.terrain, m.body.position, hit.position)
+                    .then_some(Target::Container(hit.position))
+            }
+        });
+        let gather = aim.gather.map(|(_, b)| {
+            if b == WATER {
+                Gather::Drink
+            } else {
+                Gather::Berries
+            }
+        });
+        Some(Self {
+            static_surface,
+            actor,
+            target,
+            gather,
+            block,
+        })
+    }
+}
+
+impl BlockHint {
+    #[cfg(test)]
+    fn read(m: &Model, view: View) -> Option<Self> {
+        Crosshair::read(m, view, true)?.block
+    }
+
+    fn surface(m: &Model, view: View, hit: WorldHit, visible: bool) -> Option<Self> {
+        let registry = m.item_registry.as_ref()?;
+        let block = m.terrain.get(hit.position);
+        let harvest = registry.block_item_id(block).filter(|_| visible).map(|id| {
+            if hit.position[1] <= 0 {
+                return Harvest::Floor;
+            }
+            let bag_full = !m.inventory.slots.iter().any(|slot| {
+                slot.as_ref().is_none_or(|s| {
+                    s.item_id == id && s.instance.is_none() && s.quantity < registry.stack_limit(id)
+                })
+            });
+            if container_block(block) {
+                Harvest::EmptyFirst { bag_full }
+            } else if bag_full {
+                Harvest::Full
+            } else {
+                Harvest::Available
+            }
+        });
         let slot = usize::from(m.inventory.selected);
         let place = m
             .inventory
@@ -341,6 +393,112 @@ mod tests {
         );
         assert_eq!(place(&m), p);
         assert_eq!(obstruction(&m, [0, 2, 10], STONE), Some(Blocked::Occupied));
+    }
+
+    fn enemy(id: u32, z: f32, hp: i32) -> exa_protocol::Actor3d {
+        exa_protocol::Actor3d {
+            id: (1 << 31) | id,
+            kind: 1,
+            position: [-2.5, 1., z],
+            yaw: 0.,
+            hp,
+            max_hp: 45,
+        }
+    }
+
+    #[test]
+    fn closest_live_actor_wins_without_revealing_players_or_relying_on_snapshot_order() {
+        let mut m = sample();
+        m.player_id = 7;
+        m.terrain.set(CELL, AIR);
+        m.actors = vec![
+            enemy(2, 6.5, 18),
+            enemy(7, 8.5, 36),
+            exa_protocol::Actor3d {
+                id: 7,
+                kind: 0,
+                ..enemy(1, 10.5, 42)
+            },
+            exa_protocol::Actor3d {
+                id: 2,
+                kind: 0,
+                ..enemy(1, 9.5, 0)
+            },
+        ];
+        let actor = |m: &Model| Crosshair::read(m, AIM, true).unwrap().actor;
+        let Some(ActorHint::Zombie {
+            hp: 36,
+            max_hp: 45,
+            distance,
+        }) = actor(&m)
+        else {
+            panic!("Expected nearest live zombie");
+        };
+        assert!((distance - (2. - exa_simulation::RADIUS)).abs() < 1e-5);
+        m.actors[3].hp = 19;
+        assert_eq!(actor(&m), Some(ActorHint::Obscured));
+        m.actors[3].position = m.actors[1].position;
+        m.actors.reverse();
+        assert_eq!(actor(&m), Some(ActorHint::Obscured));
+        m.actors[0].position[0] += 1.;
+        m.actors[2].hp = 0;
+        assert!(matches!(actor(&m), Some(ActorHint::Zombie { hp: 18, .. })));
+        m.actors.pop();
+        assert_eq!(actor(&m), None);
+        m.actors.push(enemy(4, 8.5, 46));
+        assert_eq!(actor(&m), Some(ActorHint::Obscured));
+        m.actors.last_mut().unwrap().id = 4;
+        m.actors.last_mut().unwrap().hp = 30;
+        assert_eq!(actor(&m), Some(ActorHint::Obscured));
+    }
+
+    #[test]
+    fn captions_stop_at_actors_while_the_placement_face_survives() {
+        use exa_protocol::{FurnitureFacing, FurnitureKind};
+        let mut m = sample();
+        m.terrain.set(CELL, CHEST);
+        let read = |m: &Model| Crosshair::read(m, AIM, true).unwrap();
+        let chest = read(&m);
+        assert_eq!(chest.target, Some(Target::Container(CELL)));
+        m.actors.push(enemy(3, 8.5, 20));
+        let aim = read(&m);
+        assert!(matches!(aim.actor, Some(ActorHint::Zombie { .. })));
+        assert_eq!(aim.target, None);
+        let preview = aim.block.unwrap();
+        assert_eq!(preview.harvest, None);
+        assert_eq!(
+            preview.place.unwrap().cell,
+            chest.block.unwrap().place.unwrap().cell
+        );
+        assert_eq!(preview.place.unwrap().blocked, Some(Blocked::Actor));
+        let near = [-3, 2, 9];
+        m.terrain
+            .set(near, FurnitureKind::Table.block(FurnitureFacing::PosZ));
+        assert_eq!(read(&m).actor, aim.actor);
+        m.body.position[1] += 0.17;
+        assert_eq!(read(&m).actor, None);
+        assert_eq!(read(&m).block.unwrap().cell, near);
+        m.body.position[1] = 1.;
+        m.terrain.set(near, STONE);
+        assert_eq!(read(&m).actor, None);
+        m.terrain.set(near, AIR);
+        m.terrain.set(CELL, exa_protocol::GRASS);
+        assert_eq!(read(&m).gather, None);
+        m.actors.clear();
+        assert_eq!(read(&m).gather, Some(Gather::Berries));
+        m.terrain.set(CELL, AIR);
+        m.terrain.set([-3, 0, 6], STONE);
+        m.actors.push(enemy(3, 8.5, 10));
+        let down = View {
+            yaw: 0.,
+            pitch: -0.41,
+        };
+        let result = Crosshair::read(&m, down, true).unwrap();
+        assert!(result.actor.is_some() && result.block.is_some());
+        assert_eq!(
+            Crosshair::read(&m, down, false).unwrap().actor,
+            result.actor
+        );
     }
 
     #[test]

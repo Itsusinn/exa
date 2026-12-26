@@ -4,27 +4,40 @@ use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
 pub use exa_simulation::equipment::ports as equipment_ports;
 pub use exa_simulation::equipment::{
-    collision_boxes as equipment_collision_boxes, tank_nozzle_length_m,
+    collision_boxes as equipment_collision_boxes, tank_nozzle_length_m, WorldHit,
 };
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 pub use exa_simulation::{overlaps_block, targeting::frontier::Obstacles as InteractionObstacles};
 
-/// Living actors can obscure a caption even though they do not stop the edit ray.
-pub fn actor_in_front(model: &Client3d, yaw: f32, pitch: f32, distance: f32) -> bool {
-    use exa_simulation::{equipment::ray_box, targeting::resident::actor_bounds, EYE_HEIGHT};
-    let [x, y, z] = model.body.position;
-    let eye = [x, y + EYE_HEIGHT, z];
-    let direction = [
-        yaw.sin() * pitch.cos(),
-        pitch.sin(),
-        -yaw.cos() * pitch.cos(),
-    ];
-    model.actors.iter().any(|actor| {
-        actor.hp > 0
-            && actor.id != model.player_id
-            && ray_box(eye, direction, actor_bounds(actor.position))
-                .is_some_and(|(t, _)| t <= distance)
-    })
+/// A player can obscure a caption without exposing their identity or health.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ActorHint {
+    Obscured,
+    Zombie { hp: i32, max_hp: i32, distance: f32 },
+}
+
+pub fn actor_in_front(
+    model: &Client3d,
+    aim: &exa_simulation::targeting::frontier::Aim,
+) -> Option<ActorHint> {
+    let (actor, distance) = model
+        .actors
+        .iter()
+        .filter(|a| a.hp > 0 && !(a.kind == 0 && a.id == model.player_id))
+        .filter_map(|a| aim.actor_distance(a.position).map(|d| (a, d)))
+        // The player ID space wins equal distances, independent of snapshot order.
+        .min_by(|(a, da), (b, db)| da.total_cmp(db).then(a.id.cmp(&b.id)))?;
+    Some(
+        if actor.kind == 1 && actor.id >= 1 << 31 && actor.hp <= actor.max_hp {
+            ActorHint::Zombie {
+                hp: actor.hp,
+                max_hp: actor.max_hp,
+                distance,
+            }
+        } else {
+            ActorHint::Obscured
+        },
+    )
 }
 
 /// A clear ray can still miss a vehicle corner or a resident's reserved standing cell.

@@ -242,6 +242,12 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     if frame.demo || !frame.connected {
         return String::new();
     }
+    if let Some(actor) = view.actor {
+        return match actor {
+            super::ActorHint::Zombie { .. } => "F 近战".into(),
+            super::ActorHint::Obscured => String::new(),
+        };
+    }
     if let Some(hint) = &view.hint {
         return hint.text.into();
     }
