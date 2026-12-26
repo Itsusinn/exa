@@ -456,6 +456,68 @@ fn exact_seams_and_four_column_rotation_use_stable_ids() {
 }
 
 #[test]
+fn nearby_matches_closed_body_and_driver_queries_from_one_point_to_the_whole_world() {
+    let map = road();
+    let mut fleet = Fleet::default();
+    let driver = assembled(&mut fleet, &map, pose(-16.7, 8.));
+    change(&mut fleet, &map, driver, Change::Board(11)).unwrap();
+    for [x, z] in [[-15.3, 8.], [0., 0.], [20., 24.], [-20., -20.], [8., 16.]] {
+        fleet.create(pose(x, z), &map, &[]).unwrap();
+    }
+    // Start on the seam where the first two bodies touch and move above
+    // their roofs: a tall narrow query can hit only the driver's head.
+    let seam = [-16., 4.5, 8.];
+    let head = [-16.7, 5.9, 8.];
+    let ids = |area| fleet.nearby(area).map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(CollisionBox {
+            min: head,
+            max: head
+        }),
+        [driver]
+    );
+    for center in [seam, head, [0.; 3], [16., 4., 16.]] {
+        for radius in [0., 0.01, 1., 16., 48., WORLD_LIMIT as f32, f32::MAX] {
+            let area = CollisionBox {
+                min: center.map(|x| x - radius),
+                max: center.map(|x| x + radius),
+            };
+            let expected: Vec<_> = fleet
+                .all()
+                .filter(|row| {
+                    row.occupancy().any(|bounds| {
+                        (0..3).all(|i| bounds.min[i] <= area.max[i] && bounds.max[i] >= area.min[i])
+                    })
+                })
+                .map(|row| row.id)
+                .collect();
+            assert_eq!(ids(area), expected, "center={center:?}, radius={radius}");
+        }
+    }
+    let world = WORLD_LIMIT as f32;
+    for invalid in [
+        CollisionBox {
+            min: [-world, 5., -world],
+            max: [world, 4.9, world],
+        },
+        CollisionBox {
+            min: [f32::NEG_INFINITY; 3],
+            max: [f32::INFINITY; 3],
+        },
+        CollisionBox {
+            min: [f32::NAN; 3],
+            max: [world; 3],
+        },
+        CollisionBox {
+            min: [f32::MAX; 3],
+            max: [f32::MAX; 3],
+        },
+    ] {
+        assert!(ids(invalid).is_empty());
+    }
+}
+
+#[test]
 fn creation_and_commit_recheck_current_support_neighbors_and_headroom() {
     let mut map = road();
     let mut fleet = Fleet::default();

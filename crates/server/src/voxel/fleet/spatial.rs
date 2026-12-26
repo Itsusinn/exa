@@ -103,7 +103,18 @@ impl Fleet {
                 .max(-LIMIT)
         });
         let last = column_at(area.max).map(|n| n.min(LIMIT - 1));
-        self.in_columns(rectangle(if valid { first } else { [LIMIT; 2] }, last))
+        // A world-sized query can cover millions of empty columns. The
+        // primary map already has the unique ID order of in_columns().
+        let intersects = valid && first[0] <= last[0] && first[1] <= last[1];
+        let scan = intersects && {
+            let [x, z] = [0, 1].map(|i| (last[i] - first[i] + 1) as usize);
+            x * z > self.records.len()
+        };
+        let all = scan.then(|| self.all());
+        let indexed = (intersects && !scan).then(|| self.in_columns(rectangle(first, last)));
+        all.into_iter()
+            .flatten()
+            .chain(indexed.into_iter().flatten())
             .filter(move |v| {
                 v.occupancy()
                     .any(|b| (0..3).all(|i| area.min[i] <= b.max[i] && area.max[i] >= b.min[i]))
