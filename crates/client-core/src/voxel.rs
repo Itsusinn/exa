@@ -1,6 +1,7 @@
 mod crafting;
 mod inputs;
 pub mod online;
+mod replication;
 pub mod transfer;
 
 use exa_protocol::*;
@@ -97,43 +98,6 @@ impl Default for Client3d {
     }
 }
 impl Client3d {
-    fn dirty_section(&mut self, origin: [i32; 3]) {
-        self.dirty_chunks.insert(origin);
-        // Corner AO reads the full one-cell halo, including diagonal sections.
-        for x in [-CHUNK_EDGE, 0, CHUNK_EDGE] {
-            for y in [-CHUNK_EDGE, 0, CHUNK_EDGE] {
-                for z in [-CHUNK_EDGE, 0, CHUNK_EDGE] {
-                    let adjacent = [origin[0] + x, origin[1] + y, origin[2] + z];
-                    if exa_protocol::valid_voxel(adjacent) {
-                        self.dirty_chunks.insert(adjacent);
-                    }
-                }
-            }
-        }
-    }
-    fn dirty_distant_ao(terrain: &Grid, dirty_chunks: &mut BTreeSet<[i32; 3]>, [cx, cz]: [i32; 2]) {
-        if terrain.blocks.is_empty() {
-            return;
-        }
-        // The mesh builder samples fine previews only when the corresponding
-        // authority section is missing. Include the vertical halo at a seam.
-        for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-            if terrain.blocks.contains_key(&[cx, y, cz]) {
-                continue;
-            }
-            for z in -1..=1 {
-                for x in -1..=1 {
-                    for dy in [-CHUNK_EDGE, 0, CHUNK_EDGE] {
-                        let p = [cx + x * CHUNK_EDGE, y + dy, cz + z * CHUNK_EDGE];
-                        if terrain.blocks.contains_key(&p) {
-                            dirty_chunks.insert(p);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// Untagged legacy/offline messages cannot mutate a bound connection.
     pub fn apply(&mut self, message: ServerMessage) {
         if self.online.is_none() {
@@ -143,41 +107,17 @@ impl Client3d {
 
     fn apply_message(&mut self, message: ServerMessage) {
         match message {
-            ServerMessage::DistantView { epoch, center } => {
-                self.distant
-                    .view_with_fine_changes(epoch, center, |origin| {
-                        Self::dirty_distant_ao(&self.terrain, &mut self.dirty_chunks, origin);
-                    });
-            }
+            ServerMessage::Chunk3d { origin, blocks } => self.apply_chunk(origin, blocks),
+            ServerMessage::UnloadColumn { column } => self.unload_column(column),
+            ServerMessage::DistantView { epoch, center } => self.apply_distant_view(epoch, center),
             ServerMessage::DistantTile {
                 epoch,
                 key,
                 revision,
                 blocks,
-            } => {
-                if self.distant.insert(epoch, key, revision, blocks) && key.stride == 1 {
-                    // Never add remote render-only blocks to the gameplay Grid.
-                    Self::dirty_distant_ao(&self.terrain, &mut self.dirty_chunks, key.origin);
-                }
-            }
-            ServerMessage::UnloadColumn { column } => {
-                if !valid_column(column) {
-                    return;
-                }
-                self.terrain.unload_column(column);
-                let blocks = &self.terrain.blocks;
-                if self
-                    .terrain
-                    .equipment
-                    .retain_in_sections(|origin| blocks.contains_key(&origin))
-                {
-                    self.equipment_revision += 1;
-                    self.equipment_geometry_revision += 1;
-                }
-                self.revision += 1;
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    self.dirty_section([column[0] * 16, y, column[1] * 16]);
-                }
+            } => self.apply_distant_tile(epoch, key, revision, blocks),
+            ServerMessage::EquipmentState { revision, devices } => {
+                self.apply_equipment(revision, devices)
             }
             ServerMessage::ItemCatalog(items) => {
                 if self.player_id != 0 && self.calendar.is_some() && self.item_registry.is_none() {
@@ -207,48 +147,6 @@ impl Client3d {
                 *self = Self::default();
                 self.player_id = player_id;
                 self.spawn_rotation = rotation;
-            }
-            ServerMessage::Chunk3d { origin, blocks } => {
-                if self.terrain.apply_owned_chunk(origin, blocks) {
-                    self.revision += 1;
-                    self.dirty_section(origin);
-                }
-            }
-            ServerMessage::EquipmentState { revision, devices } => {
-                if revision < self.equipment_server_revision || devices.len() > MAX_EQUIPMENT {
-                    return;
-                }
-                // Validate and stage the entire subscription before replacing any live facts.
-                let mut next = std::collections::BTreeMap::new();
-                for snapshot in devices {
-                    let Ok(device) = Equipment::try_from(snapshot) else {
-                        return;
-                    };
-                    if next.insert(device.id, device).is_some() {
-                        return;
-                    }
-                }
-                self.equipment_server_revision = revision;
-                if *self.terrain.equipment != next {
-                    // Runtime inventories and readings do not affect collision geometry.
-                    // Replaying movement at each process update would introduce needless
-                    // corrections while a stationary pipe simply transports water.
-                    let geometry_changed = self.terrain.equipment.len() != next.len()
-                        || next.iter().any(|(id, device)| {
-                            self.terrain
-                                .equipment
-                                .get(id)
-                                .is_none_or(|old| old.geometry() != device.geometry())
-                        });
-                    self.terrain.equipment.replace(next);
-                    self.equipment_revision += 1;
-                    if geometry_changed {
-                        self.equipment_geometry_revision += 1;
-                    }
-                    if self.ready && geometry_changed {
-                        self.replay_inputs();
-                    }
-                }
             }
             ServerMessage::PipeRouteReply(reply) if reply.valid() => {
                 self.pipe_reply = Some(reply);
